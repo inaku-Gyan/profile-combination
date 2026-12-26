@@ -1,0 +1,32 @@
+{
+  "name": "profile-combination",
+  "displayName": "Profile Combination",
+  "version": "0.0.1",
+  "private": true,
+  "description": "用于 VS Code Profile 合并与继承的桌面扩展，当前提供运行环境自检。",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/inaku-Gyan/profile-combination.git"
+  },
+  "publisher": "inaku",
+  "type": "module",
+  "scripts": {
+    "fmt": "vp fmt",
+    "check": "vp check --deny-warnings"
+  },
+  "devDependencies": {
+    "@types/mocha": "10.0.10",
+    "@types/node": "26.6.12",
+    "@types/vscode": "1.100.0",
+    "@vscode/test-cli": "0.0.16",
+    "@vscode/test-electron": "4.0.0",
+    "@vscode/vsce": "4.1.1",
+    "typescript": "7.1.2",
+    "vite-plus": "1.12.0"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "packageManager": "pnpm@12.31.0"
+}

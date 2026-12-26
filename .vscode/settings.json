@@ -1,0 +1,11 @@
+{
+  "[typescript][javascript]": {
+    "editor.defaultFormatter": "oxc.oxc-vscode",
+    "editor.formatOnSave": true,
+    "editor.formatOnSaveMode": "file"
+  },
+  "search.exclude": {
+    "**/.vscode-test": true,
+    "**/dist": true
+  }
+}

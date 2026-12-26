@@ -4,15 +4,15 @@
 
 - Phase: Implementation
 - Status: Active
-- Current: 步骤 1 建立单包开发工具链
-- Next: 固定版本、生成锁文件并验证冻结安装
+- Current: 步骤 2 构建并调试最小扩展
+- Next: 添加命令声明、扩展入口、构建和调试任务
 - Constraint: 分阶段做本地提交，本轮不推送、不创建标签、不实际发布
 
 ## 步骤 1 建立单包开发工具链（D3）
 
 - 目标是固定 Node.js、pnpm 和 Vite+，建立清单、锁文件、严格类型配置、静态检查、格式化和忽略规则。
 - 验证版本与锁文件一致，执行冻结安装，检查格式、lint 和类型检查配置。
-- 进度为待实施。
+- 已完成。用 `vp env pin` 固定 Node.js 26.15.1 和 pnpm 12.31.0，`vp --version` 确认项目使用 Vite+ 1.12.0。首次安装遇到 pnpm 存储锁只读和依赖构建审批，授权访问存储并仅允许已核对的 `@vscode/vsce-sign@2.1.1` 后，`pnpm install --frozen-lockfile` 通过。运行 `pnpm fmt` 后，`pnpm check` 与 `pnpm exec tsc --noEmit` 通过。
 
 ## 步骤 2 构建并调试最小扩展（D1、D2、D3）
 
