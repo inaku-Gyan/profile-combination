@@ -1,16 +1,18 @@
 # Profile Combination
 
-面向 VS Code 桌面版的 Profile 合并与继承扩展，目前处于开发初期。当前版本只提供运行环境自检，尚未实现 Profile 合并与继承，也不会读取或修改你的 Profile。
+Profile Combination is a desktop VS Code extension under development for merging profiles and inheriting settings across profiles.
 
-## 运行自检
+**The first build provides a self-check.** It does not read or change your profiles. Merging and inheritance are still in development.
 
-在 VS Code 1.100 或更高版本中，通过命令面板执行 **Profile Combination: Self Check**。成功时，通知会显示当前 VS Code 版本。自检不需要打开文件夹。
+## Try the extension
 
-本地安装可在扩展视图的「…」菜单里选择「从 VSIX 安装…」，再选择打包生成的 `profile-combination-<版本>.vsix`。
+1. In VS Code 1.100 or later, open the Extensions view and choose **Install from VSIX...** from the **…** menu.
+2. Select `profile-combination-<version>.vsix` from a release or a [local build](#develop-locally).
+3. Open the Command Palette and run **Profile Combination: Self Check**. A notification shows the running VS Code version. You can run the command without opening a folder.
 
-## 开发
+## Develop locally
 
-安装 [Vite+](https://viteplus.dev/guide/) 后，在仓库根目录执行以下命令。项目用 `.node-version`、`packageManager` 和锁文件固定 Node.js 26.15.1、pnpm 12.31.0 和 Vite+ 1.12.0。
+Install [Vite+](https://viteplus.dev/guide/) and run these commands from the repository root. The project pins Node.js 26.15.1, pnpm 12.31.0 and Vite+ 1.12.0.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -18,18 +20,47 @@ pnpm check
 pnpm test
 ```
 
-在 VS Code 中打开仓库，按 **F5** 启动扩展开发宿主。预启动任务会先构建扩展。可在 `src/extension.ts` 内设置断点，然后在新窗口中执行自检。持续开发时，另开终端运行 `pnpm watch`，修改后在开发宿主中执行「开发人员: 重新加载窗口」以加载最新产物。
+Open the repository in VS Code and press **F5**. The launch task builds the extension and opens an Extension Development Host. Set a breakpoint in `src/extension.ts` and run the self-check in the new window.
 
-| 命令                  | 用途                                                            |
-| --------------------- | --------------------------------------------------------------- |
-| `pnpm fmt`            | 用 Oxfmt 格式化项目文件                                         |
-| `pnpm check`          | 检查格式、lint 规则和 TypeScript 类型                           |
-| `pnpm build`          | 用 `vp pack` 生成 `dist/extension.cjs` 和源映射                 |
-| `pnpm watch`          | 监听源码并自动重新构建                                          |
-| `pnpm test`           | 用 Vitest 运行单元测试                                          |
-| `pnpm test:extension` | 重新构建，在隔离的 VS Code 1.100.0 宿主中验证按需激活和命令执行 |
-| `pnpm package`        | 重新构建，在根目录生成带版本号的 VSIX                           |
+For repeated edits, run `pnpm watch` in a separate terminal. After each rebuild, run **Developer: Reload Window** in the development host to load the changes.
 
-第一次运行宿主测试会下载 VS Code。测试实例和用户数据保存在已忽略的 `.vscode-test/` 下。在无桌面的 Linux 环境中，安装 Xvfb 后运行 `xvfb-run -a pnpm test:extension`。
+| Command               | Purpose                                                            |
+| --------------------- | ------------------------------------------------------------------ |
+| `pnpm fmt`            | Format the project with Oxfmt.                                     |
+| `pnpm check`          | Check formatting, lint rules and TypeScript types.                 |
+| `pnpm build`          | Build `dist/extension.cjs` and its source map with `vp pack`.      |
+| `pnpm watch`          | Rebuild when source files change.                                  |
+| `pnpm test`           | Run the Vitest unit tests.                                         |
+| `pnpm test:extension` | Build and test activation in an isolated VS Code 1.100.0 instance. |
+| `pnpm package`        | Build a versioned VSIX in the repository root without source maps. |
 
-长期目标和当前行为见[设计规范](docs/design.md)。
+The first extension test downloads VS Code. The test installation and its user data stay in `.vscode-test/`. On headless Linux, install Xvfb and run `xvfb-run -a pnpm test:extension`.
+
+## Continuous integration
+
+[CI](.github/workflows/ci.yml) runs on pull requests and pushes to `main`. It installs dependencies from the lockfile, runs the static checks and both test suites, packages the extension, and verifies the archive and its entry point.
+
+## Publish a release
+
+### Set up Marketplace access
+
+In [Marketplace publisher management](https://marketplace.visualstudio.com/manage/publishers/), select `inaku` and create a [Trusted Publishing policy](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#secure-automated-publishing-to-visual-studio-marketplace) with these settings.
+
+| Field            | Value                 |
+| ---------------- | --------------------- |
+| Repository owner | `inaku-Gyan`          |
+| Repository       | `profile-combination` |
+| Workflow         | `release.yml`         |
+| Environment      | Leave blank           |
+
+The publishing job requests a short-lived OIDC token. No personal access token is required. For a private repository, complete the first token exchange within 48 hours of creating the policy. Limit who can push release tags.
+
+### Publish a version
+
+1. Update `version` in `package.json`, commit the change and push the commit.
+2. Run `pnpm check:tag v1.2.3`, replacing the example with the intended tag. The part after `v` must match the committed version exactly. Use three numeric components without extra leading zeros, prerelease suffixes or build metadata.
+3. When ready to publish, create and push the tag on that commit with `git tag v1.2.3` and `git push origin v1.2.3`, using the same version as above.
+
+Pushing a new tag starts [Release](.github/workflows/release.yml). It validates the tag and calls CI. After the VS Code Marketplace accepts the verified VSIX, the workflow creates a GitHub Release with generated notes and attaches the same file.
+
+If only the GitHub Release job fails, check for an incomplete draft or partially uploaded asset first. Resolve any draft conflict, then choose **Re-run failed jobs** on the original run to reuse the package without uploading it to the Marketplace again.

@@ -22,7 +22,9 @@ Vite+ 统一格式化、静态分析、类型检查、单元测试、构建与�
 
 单元测试可独立运行。官方 VS Code 测试工具在隔离的桌面宿主内验证扩展发现、激活和命令执行。VSIX 仅包含运行与展示所需的文件，避免携带源码、开发依赖、测试、源映射或内部文档。
 
-中文 README 说明安装、开发、测试和本地打包。推送到 `main` 或发起拉取请求时，GitHub Actions 的 CI 工作流复用本地脚本，在 Linux 上执行检查、单元测试、宿主测试和 VSIX 打包，核对压缩包及其入口。发布工作流可调用相同的验证流程，取得已验证的 VSIX。CI 无发布权限，不安装 Git 钩子。
+公开文档、扩展商店描述和自检提示使用英文。README 说明安装、开发、测试、本地打包和发布。内部设计与迭代记录使用中文。
+
+推送到 `main` 或发起拉取请求时，GitHub Actions 的 CI 工作流复用本地脚本，在 Linux 上执行检查、单元测试、宿主测试和 VSIX 打包，核对压缩包及其入口。发布工作流可调用相同的验证流程，取得已验证的 VSIX。CI 无发布权限，不安装 Git 钩子。
 
 ## D5 标签发布
 
@@ -30,8 +32,4 @@ Vite+ 统一格式化、静态分析、类型检查、单元测试、构建与�
 
 发布流程只构建一份 VSIX。VS Code Marketplace 发布成功后，才为同一标签创建 GitHub Release，附上同一份 VSIX 并由 GitHub 自动生成发布说明。这样两个下载渠道的扩展内容保持一致。
 
-Marketplace 用 Trusted Publishing 绑定仓库和工作流，仅发布到 Marketplace 的任务可请求 OIDC 令牌。仅创建 GitHub Release 的任务可写仓库内容。任务分离后，下游失败可复用本次运行的产物单独重试，无需重复向 Marketplace 上传。
-
-### 当前差距
-
-发布工作流、校验与发布说明待建立。
+Marketplace 的发布者 `inaku` 通过 Trusted Publishing 绑定 `inaku-Gyan/profile-combination` 中的 `release.yml`，不指定 Environment。仅发布到 Marketplace 的任务可请求 OIDC 令牌。仅创建 GitHub Release 的任务可写仓库内容。任务分离后，下游失败可复用本次运行的产物单独重试，无需重复向 Marketplace 上传。
