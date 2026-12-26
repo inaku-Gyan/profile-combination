@@ -8,7 +8,7 @@ Profile Combination 的长期目标是支持 VS Code Profile 合并与继承。�
 
 ## D2 身份与激活
 
-扩展名为 `profile-combination`，显示名为 `Profile Combination`。开发、测试、打包和发布统一使用标识 `inaku.profile-combination`。最低支持 VS Code 1.100，扩展清单、API 类型和构建目标应与最低版本兼容。
+扩展名为 `profile-combination`，显示名为 `Profile Combination`。开发、测试、打包和发布统一使用标识 `inaku-Gyan.profile-combination`。最低支持 VS Code 1.100，扩展清单、API 类型和构建目标应与最低版本兼容。
 
 扩展在桌面版 VS Code 的 Node.js 宿主中按需激活。用户通过命令面板运行 `Profile Combination: Self Check` 时可看到成功提示。自检只验证命令可用，无须打开文件夹或准备配置数据。
 
@@ -32,4 +32,4 @@ Vite+ 统一格式化、静态分析、类型检查、单元测试、构建与�
 
 发布流程只构建一份 VSIX。VS Code Marketplace 发布成功后，才为同一标签创建 GitHub Release，附上同一份 VSIX 并由 GitHub 自动生成发布说明。这样两个下载渠道的扩展内容保持一致。
 
-Marketplace 的发布者 `inaku` 通过 Trusted Publishing 绑定 `inaku-Gyan/profile-combination` 中的 `release.yml`，不指定 Environment。仅发布到 Marketplace 的任务可请求 OIDC 令牌。仅创建 GitHub Release 的任务可写仓库内容。任务分离后，下游失败可复用本次运行的产物单独重试，无需重复向 Marketplace 上传。
+Marketplace 的发布者 `inaku-Gyan` 通过 Trusted Publishing 绑定 `inaku-Gyan/profile-combination` 中的 `release.yml`，不指定 Environment。仅发布到 Marketplace 的任务可请求 OIDC 令牌。仅创建 GitHub Release 的任务可写仓库内容。任务分离后，下游失败可复用本次运行的产物单独重试，无需重复向 Marketplace 上传。

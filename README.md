@@ -44,7 +44,7 @@ The first extension test downloads VS Code. The test installation and its user d
 
 ### Set up Marketplace access
 
-In [Marketplace publisher management](https://marketplace.visualstudio.com/manage/publishers/), select `inaku` and create a [Trusted Publishing policy](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#secure-automated-publishing-to-visual-studio-marketplace) with these settings.
+In [Marketplace publisher management](https://marketplace.visualstudio.com/manage/publishers/), select `inaku-Gyan` and verify the [Trusted Publishing policy](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#secure-automated-publishing-to-visual-studio-marketplace) for `inaku-Gyan.profile-combination` against these settings.
 
 | Field            | Value                 |
 | ---------------- | --------------------- |

@@ -3,7 +3,7 @@ const vscode = require("vscode");
 
 suite("Profile Combination", () => {
   test("the self-check command activates the extension on demand", async () => {
-    const extension = vscode.extensions.getExtension("inaku.profile-combination");
+    const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
     assert.ok(extension, "The extension must be discoverable before activation");
     assert.equal(extension.isActive, false);
 

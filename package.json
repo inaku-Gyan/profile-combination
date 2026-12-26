@@ -9,7 +9,7 @@
     "type": "git",
     "url": "https://github.com/inaku-Gyan/profile-combination.git"
   },
-  "publisher": "inaku",
+  "publisher": "inaku-Gyan",
   "files": [
     "dist/extension.cjs",
     "LICENSE"
