@@ -16,7 +16,7 @@
 | MCP 服务器     | 设置中的 `mcp`     | `mcp.json`                | 1.102 起独立，配置可能启动外部进程                            |
 | 语言模型       | 无独立资源         | `chatLanguageModels.json` | 资源类型随版本变化，配置可能包含服务地址和凭据引用            |
 
-依据包括 [1.100.0 资源定义](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/userDataProfile/common/userDataProfile.ts#L23-L56)、[1.151.1 资源与路径](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/userDataProfile/common/userDataProfile.ts#L188-L213)、[MCP 迁移](https://github.com/microsoft/vscode-docs/blob/main/release-notes/v1_102.md#L298-L313)和[快捷键匹配规则](https://code.visualstudio.com/docs/configure/keybindings#keyboard-rules)。
+依据包括 [1.100.0 资源定义](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/userDataProfile/common/userDataProfile.ts#L23-L56)、[1.151.1 资源与路径](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/userDataProfile/common/userDataProfile.ts#L188-L213)、[MCP 迁移](https://github.com/microsoft/vscode-docs/blob/main/release-notes/v1_102.md#L298-L313)和[快捷键匹配规则](https://code.visualstudio.com/docs/configure/keybindings#_keyboard-rules)。
 
 [Profiles 编辑器](https://code.visualstudio.com/docs/configure/profiles)支持复制内容、按整类复用 Default、将个别设置或扩展应用到所有 Profile。整类共享会把资源位置直接指向 Default，向该位置写入可能影响其他 Profile。普通复制不会维持与源的联系。名称、图标和工作区关联是元数据。
 
@@ -43,3 +43,59 @@
 可选现有本机 Profile、独立维护的配置文件和扩展清单、同时支持两者。用户选择直接使用已有的本机 VS Code Profile，避免维护第二套配置。允许只读解析本地目录和登记信息，遇到未知结构时暂停并提示。
 
 [稳定扩展 API](https://code.visualstudio.com/api/references/vscode-api) 没有提供原生 Profile 的枚举接口。桌面版通过[本地登记信息](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/userDataProfile/node/userDataProfile.ts#L30-L60)读取已保存 Profile 的名称、目录和共享标志。默认项单独构造。常规 Profile 的 ID 取自位置，允许显示名改变。文件结构属于内部实现，需隔离版本差异。扩展宿主使用[默认的全局存储根目录](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/services/extensions/electron-sandbox/localProcessExtensionHost.ts#L480)，不能根据 `globalStorageUri` 直接判断当前窗口使用的 Profile。
+
+## Q6 扩展继承到什么程度
+
+可选提示后补装、只自动补装、自动补装并清理失去来源的继承项，或扩展到启禁状态。用户选择自动补装并清理失去来源的继承项。为避免误删，必须区分目标自有项与补装成功的继承项，并检查是否仍有其他来源需要它。
+
+[命令行](https://code.visualstudio.com/docs/configure/command-line#_working-with-extensions)可以指定 Profile 列举和增删用户扩展，列举结果不包含每个扩展的启用状态。[内置命令](https://code.visualstudio.com/api/references/commands)也提供安装和卸载能力。当前宿主的 `vscode.extensions.all` 无法替代其他 Profile 的完整清单，`isActive` 仅表示扩展代码是否已经激活。
+
+## Q7 是否按来源选择资源
+
+可选所有来源统一继承两类，或每个来源单独勾选。用户选择按来源分别选，支持只取某个专项 Profile 的扩展，避免同时引入其设置。
+
+## Q8 继承层级
+
+可选一个目标只组合独立来源，或允许来源也有自己的来源。用户选择多层继承并禁止循环。中间 Profile 关闭时，目标需要根据祖先和中间层的覆盖重新计算，避免复制中间层过期的结果。
+
+## Q9 Default 与共享资源的写入范围
+
+用户要求先研究实现和效果，尚未决定。可让 Default 仅作来源、允许它作为可能影响多个 Profile 的目标，或首版完全排除 Default。
+
+在 VS Code 1.100.0 桌面宿主使用隔离的用户数据、扩展目录和合成 Profile 实测。普通配置 Independent 使用独立资源，Shared 沿用 Default 的设置及扩展。以下为 VS Code 原生行为，不涉及项目合并代码。
+
+| 操作                                                               | 观察结果                                                         |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| 在 Independent 用 `ConfigurationTarget.Global` 把字号从 20 改到 21 | 仅改变 Independent，Default 仍为 14                              |
+| 把「应用到所有 Profile」的 `editor.tabSize` 从 2 改到 4            | 更改落在 Default，Independent 未出现该键                         |
+| 在 Shared 把字号改为 16                                            | Default 变为 16，Shared 自己未使用的文件保持原值 25              |
+| 用 CLI 指定 Shared 安装本地测试 VSIX，再卸载                       | Default 同时出现和失去该扩展，Independent 没有安装               |
+| 在合成登记数据中移除共享标志后重新打开 Shared                      | 字号恢复到独立文件中的 25，单独共享的缩进宽度仍为 Default 中的 6 |
+
+整类共享、[单项跨 Profile 应用](https://code.visualstudio.com/docs/configure/profiles#_apply-a-setting-to-all-profiles)和[应用级设置](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/services/configuration/browser/configurationService.ts#L496-L503)都可能扩大写入范围。建议按资源分别判断，在独立目标上跳过共享项。通过 [Profiles 编辑器](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/workbench/contrib/userDataProfile/browser/userDataProfilesEditor.ts#L1750-L1777)切回独立存储后会重新使用自己的资源，原有文件可能重新生效。切换可能重启宿主，需核对本扩展仍可用、原清单中的扩展仍已安装。
+
+隔离宿主还验证了 `vscode://schemas/settings/profile` 可读。它排除了 `extensions.autoUpdate` 等应用级项，但仍列出被用户设为跨 Profile 共用的 `editor.tabSize` 和旧版的 `mcp`。因此只看 schema 不足以决定可写范围，还需要检查共享标志、具体的共享键和资源边界。此 [schema 的生成](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/services/configuration/browser/configurationService.ts#L1177-L1210)依赖当前注册的设置，属于内部实现。
+
+## Q10 设置名、子键和替换粒度
+
+用户要求研究字段差异和点号含义，尚未决定。VS Code 对[设置名建树](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/configuration/common/configuration.ts#L236-L280)与对[值对象做跨作用域合并](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/configuration/common/configurationModels.ts#L147-L243)是不同步骤。文件根或语言块下的设置名如 `editor.fontSize` 在写回 JSONC 时保留为一个键。值对象内部按原始键匹配，不能对每层都用点号拆分。
+
+在隔离的 VS Code 1.100.0 宿主分别设置合成用户层和工作区层，比较 `inspect()` 与 `get()`。这是研究[原生设置优先级](https://code.visualstudio.com/docs/configure/settings#_settings-precedence)的对照实验，产品的继承对象仍为 Profile 级用户设置。
+
+| 设置                                  | 观察结果与设计影响                                                                                    |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `editor.rulers`                       | 用户层 `[80]`、工作区层 `[120]` 得到 `[120]`，JavaScript 专用值仍为 `[90]`                            |
+| `files.exclude`、`files.associations` | 两层不同模式并存，`**/*.js` 可被后层的 `false` 覆盖，`*.conf.json` 保持完整                           |
+| `editor.codeActionsOnSave`            | `source.fixAll.eslint` 与 `source.organizeImports` 两个完整动作名并存                                 |
+| `workbench.colorCustomizations`       | 从对象取 `["editor.background"]` 得到颜色，继续拼点号作为设置路径读不到。同一主题中的不同颜色可以并存 |
+| `terminal.integrated.profiles.linux`  | 两层同名 Tools 配置合并后，Zsh 路径配上了 Bash 的 `--norc` 参数，并继承了双方的环境变量               |
+
+可完全沿用原生对象递归规则、统一整项替换，或按设置值的含义选择粒度。第三种可避免把不同程序的参数拼接起来，代价是要维护例外清单，并明确未知扩展设置的默认行为。
+
+## Q11 目标改动与恢复
+
+可选自动记住排除、删除后立即回到来源值，或在另一个清单维护覆盖。用户选择自动识别。关联前已有的内容归目标自己，改动继承值形成覆盖，删除或卸载继承项形成排除。提供恢复继承的操作，避免自动更新反复撤销用户的修改。
+
+## Q12 配置入口
+
+可选命令面板逐步选择、直接编辑 JSON 或使用图形管理界面。用户要求同时支持后两种入口，既能批量编辑，也能直观看到关系。数据来源需要一致，以避免两套规则产生分歧。
