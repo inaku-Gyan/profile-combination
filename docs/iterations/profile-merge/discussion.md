@@ -24,7 +24,7 @@
 
 ## Q1 合并后是否保持关联
 
-可选一次性复制、保留来源后手动更新、保留来源并自动更新。用户选择持续关联，来源变化后自动更新，避免逐个维护目标。一次性导出的快照无法独立感知原始 Profile 的变化。
+可选一次性复制、保留来源后手动更新、保留来源并自动更新。用户起初选择持续关联并自动更新，随后保留来源关系，改为执行命令后手动同步，详见 Q20。一次性导出的快照无法独立感知原始 Profile 的变化。
 
 ## Q2 首版合并哪些资源
 
@@ -36,7 +36,7 @@
 
 ## Q4 由谁在何时更新目标
 
-讨论了目标打开时持续跟进、任一运行中的窗口写入所有目标、只在打开时更新一次三种方案。用户选择目标打开时自动跟进，关闭时等下一次打开再补齐。由目标窗口负责，避免要求每个来源都运行本扩展。打开时的检查也能补上所有 VS Code 窗口关闭期间发生的变化。
+讨论了目标打开时持续跟进、任一运行中的窗口写入所有目标、只在打开时更新一次三种方案。起初选择目标打开时跟进，重开时补齐。用户随后明确取消自动更新，这一决定已被 Q20 的手动命令取代。
 
 ## Q5 来源从哪里取得
 
@@ -46,7 +46,7 @@
 
 ## Q6 扩展继承到什么程度
 
-可选提示后补装、只自动补装、自动补装并清理失去来源的继承项，或扩展到启禁状态。用户选择自动补装并清理失去来源的继承项。为避免误删，必须区分目标自有项与补装成功的继承项，并检查是否仍有其他来源需要它。
+可选提示后补装、只自动补装、自动补装并清理失去来源的继承项，或扩展到启禁状态。用户选择补装并清理失去来源的继承项。根据 Q20 和 Q21，仅在手动发起并确认的同步中执行。为避免误删，必须区分目标自有项与补装成功的继承项，并检查是否仍有其他来源需要它。
 
 [命令行](https://code.visualstudio.com/docs/configure/command-line#_working-with-extensions)可以指定 Profile 列举和增删用户扩展，列举结果不包含每个扩展的启用状态。[内置命令](https://code.visualstudio.com/api/references/commands)也提供安装和卸载能力。当前宿主的 `vscode.extensions.all` 无法替代其他 Profile 的完整清单，`isActive` 仅表示扩展代码是否已经激活。
 
@@ -60,7 +60,7 @@
 
 ## Q9 Default 与共享资源的写入范围
 
-用户要求先研究实现和效果，尚未决定。可让 Default 仅作来源、允许它作为可能影响多个 Profile 的目标，或首版完全排除 Default。
+讨论了只作来源、允许作目标或完全排除 Default 三种选择。根据下述实验，用户决定首版 Default 只作来源，保护共享资源与全局单项，避免误改其他 Profile。
 
 用户进一步询问 Default 与打开新工作区时采用的 Profile 有何区别。内置 Default 有[固定身份与独立存储位置](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/userDataProfile/common/userDataProfile.ts#L352-L355)，也是整类共享资源的提供者。[新窗口偏好](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/windows/electron-main/windowsMainService.ts#L1581-L1587)可以指定其他 Profile，已有的[工作区关联](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/windows/electron-main/windowsMainService.ts#L1824-L1828)仍可决定该工作区使用哪个 Profile。改变启动偏好不会改变共享关系。
 
@@ -94,11 +94,11 @@
 
 可完全沿用原生对象递归规则、统一整项替换，或按设置值的含义选择粒度。第三种可避免把不同程序的参数拼接起来，代价是要维护例外清单，并明确未知扩展设置的默认行为。
 
-用户决定让使用者在配置中指定粒度，优先讨论规则格式。语法和缺省策略仍待定。
+用户决定让使用者在配置中指定粒度，语法和缺省策略见 Q17–Q19。
 
 ## Q11 目标改动与恢复
 
-可选自动记住排除、删除后立即回到来源值，或在另一个清单维护覆盖。用户选择自动识别。关联前已有的内容归目标自己，改动继承值形成覆盖，删除或卸载继承项形成排除。提供恢复继承的操作，避免自动更新反复撤销用户的修改。
+可选自动记住排除、删除后立即回到来源值，或在另一个清单维护覆盖。用户选择自动识别。关联前已有的内容归目标自己，改动继承值形成覆盖，删除或卸载继承项形成排除。提供恢复继承的操作，避免下次同步撤销用户的修改。
 
 ## Q12 配置入口
 
@@ -110,13 +110,13 @@
 
 ## Q14 配置存放位置
 
-用户要求比较以下方案，尚未决定。
+用户比较以下方案后选择各 Profile 自己的 settings.json。继承关系随目标配置就地维护，扩展需从合并输入中剔除控制项。
 
 - 家目录独立目录便于版本管理，但需要区分 Stable、Insiders、测试等不同用户数据目录中的 Profile。
 - 本机扩展数据目录与 VS Code 的用户数据目录对应，便于集中读取多层关系、检测循环和隔离测试。路径较深，可在管理界面提供打开文件的操作。
 - 各自的 `settings.json` 易于就地编辑，但继承规则与合并输出共用同一文件。沿用 Default 设置的 Profile 很难独立声明扩展来源，复制设置也可能一起复制关系。
 
-建议在扩展的 `globalStorageUri` 中用 `config.jsonc` 保存可编辑关系与规则，自动维护的本机状态另存。它与 `globalState` 的作用域不同。[本地宿主](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts#L540)传入 Default 的存储根目录，[扩展 API 实现](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/api/common/extHostStoragePaths.ts#L80-L86)再按扩展 ID 分目录。
+讨论过的集中式 `config.jsonc` 方案未采用。本机运行记录仍可与可编辑配置分开，扩展的 `globalStorageUri` 与 `globalState` 的作用域不同。[本地宿主](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts#L540)传入 Default 的存储根目录，[扩展 API 实现](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/api/common/extHostStoragePaths.ts#L80-L86)再按扩展 ID 分目录。
 
 ## Q15 扩展版本与启禁状态
 
@@ -127,3 +127,67 @@
 可选一律保留扩展包，或确认影响范围后自动清理。用户选择后者。VS Code 的卸载可递归涉及已安装的扩展包成员，检查依赖关系也无法阻止一个目标自有成员被包带走。仅在整个受影响集合都允许卸载时执行，其他情况保留并说明原因。始终保护本扩展、内置和全局共享项。
 
 依据为 [1.100 卸载检查](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/extensionManagement/common/abstractExtensionManagementService.ts#L788-L807)、[1.151.1 递归查找成员](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/extensionManagement/common/abstractExtensionManagementService.ts#L997-L1018)和[工作台卸载命令](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/workbench/contrib/extensions/browser/extensionsActions.ts#L3544-L3559)。该命令接收扩展 ID，无法附加归属、版本等前置条件。自动处理需要在调用前重新核对，并在调用后再次读取实际结果。
+
+## Q17 自定义规则的格式
+
+用户选择常用规则只写策略名，需要例外时，使用 `strategy` 和 `children` 指定各层的行为。下例中 `example.options` 为假设的扩展设置。
+
+```jsonc
+{
+  "profileCombination.mergeRules": {
+    "editor.rulers": "replace",
+    "files.exclude": "shallow",
+    "terminal.integrated.profiles.linux": "shallow",
+    "workbench.colorCustomizations": "deep",
+    "example.options": {
+      "strategy": "deep",
+      "children": {
+        "runner": "replace",
+        "ui.palette": "shallow",
+      },
+    },
+  },
+}
+```
+
+在这个方案中，`ui.palette` 是完整子键。进入 `ui` 下面的 `palette` 需要增加一层 `children`。另一种方案是按路径数组列出规则，能直接区分 `["ui.palette"]` 和 `["ui", "palette"]`，但会重复写设置名。也可以只支持每个设置一个策略，代价是无法表达对象内部的例外。
+
+## Q18 策略与默认行为
+
+用户确认三种策略及内置规则。`replace` 整项替换，`shallow` 逐个合并直接子键且同名子项整条替换，`deep` 在双方都是对象时递归合并。数组、显式 `null` 和类型变化均整体替换。文件匹配规则、保存动作和终端配置默认浅合并，工作台颜色默认深合并，其他设置默认替换。备选方案是未配置对象一律深合并或一律替换，或增加专门的数组策略。
+
+## Q19 规则的作用范围
+
+用户选择所有目标和语言块共用按设置名指定的规则，语言块保留完整分组。同一设置的合并单位在多层继承中保持一致。允许各目标或语言单独指定规则可提高灵活性，但同一个上级的覆盖和排除可能需要在不同粒度之间转换。
+
+## Q20 改为手动命令及一次同步的范围
+
+用户明确取消自动更新，取代 Q1、Q4 的自动触发方式。保留已记录的来源与优先级。比较只处理当前窗口、每次全部同步和默认全选且可调整后，用户选择第三种。用户在一个窗口运行命令就能更新未打开的目标，未选中的中间层只参与计算。
+
+原计划中由目标窗口监听变化和打开时补齐的步骤改为一次性读取、预览和执行。扩展补装与卸载只在手动同步中发生。需要验证保存配置、变更来源和重新打开目标均不会静默改动继承内容。
+
+## Q21 同步前预览
+
+可选直接执行、只在删除时确认或每次预览后一次确认。用户选择每次先预览，按目标显示增改删和跳过项，取消不写入。一次确认覆盖本次选择，避免逐项打断。
+
+## Q22 共享设置时如何声明关系
+
+沿用 Default 设置的 Profile 打开用户设置时得到 Default 的文件，无法仅为自己声明来源。可以额外引入存储，也可以要求目标先拥有独立设置。用户选择后一种。仍希望获取 Default 设置时，可在切回独立存储后显式将它添加为来源。扩展清单的共享状态仍单独判断。
+
+## Q23 手写来源引用
+
+可选直接配置 ID、始终只认名称或配置名称并在本机校验 ID。用户选择第三种，在手写可读性和身份核验之间取得平衡。来源改名、同名重建或失联时提示重新绑定。
+
+## Q24 各自来源和统一规则的保存位置
+
+用户选择在目标的 `settings.json` 保存 `profileCombination.sources` 与 `profileCombination.exclude`，将 `profileCombination.mergeRules` 注册为应用级设置，避免逐个目标重复配置或另行管理规则文件。应用级规则由用户在 Default 的设置中维护。同步不会把它们带到其他 Profile。
+
+普通 Profile 可以用 [Open Application Settings (JSON)](https://code.visualstudio.com/docs/configure/settings#_profile-settings) 访问应用级设置。稳定接口提供的[配置作用域](https://code.visualstudio.com/api/references/contribution-points#contributes.configuration)不足以区分所有共享关系。工作区的有效值不能用来决定本机扩展的安装与卸载。
+
+## Q25 图形管理界面
+
+比较侧栏树配原生选择框和在编辑器区域集中管理后，用户选择后者。左侧列出 Profile，右侧编辑来源和排除项，查看来源链、值的出处、恢复继承或打开 JSON。同步预览和结果沿用同一页面，便于检查影响并返回修改规则。
+
+## Q26 主动移除与来源异常
+
+可选清理继承项或把它们转为自有项，失败时可整批停止或按目标隔离。用户选择仅在主动移除来源时清理失去来源的继承项，先预览再执行。读取失败、名称指向另一个 ID、循环和无法判断归属时仅暂停受影响的目标，防止将异常当作删除，同时保留其他目标的同步能力。
