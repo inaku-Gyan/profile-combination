@@ -7,7 +7,7 @@ Profile Combination is a desktop VS Code extension under development for merging
 ## Try the extension
 
 1. In VS Code 1.100 or later, open the Extensions view and choose **Install from VSIX...** from the **…** menu.
-2. Select `profile-combination-<version>.vsix` from a release or a [local build](#develop-locally).
+2. Select `profile-combination-<version>.vsix` from a release or a [local build](#development).
 3. Open the Command Palette and run **Profile Combination: Self Check**. A notification shows the running VS Code version. You can run the command without opening a folder.
 
 ## Development
