@@ -4,8 +4,8 @@
 
 - Phase: Implementation
 - Status: Active
-- Current: 步骤 5 配置自动验证
-- Next: 编写 CI 工作流，检查工作流并在本地复跑命令
+- Current: 步骤 6 配置独立发布流程
+- Next: 验证标签规则和权限，说明 OIDC 绑定与重试
 - Constraint: 分阶段做本地提交，本轮不推送、不创建标签、不实际发布
 
 ## 步骤 1 建立单包开发工具链（D3）
@@ -36,7 +36,7 @@
 
 - 推送到 main 或发起拉取请求时，在 GitHub Actions 的 Ubuntu 环境用 setup-vp 初始化工具链，复用本地脚本，在 Xvfb 下运行宿主测试。
 - 校验工作流，按 CI 顺序在本地运行冻结安装、静态检查、单元测试、宿主测试和打包。
-- 进度为待实施。
+- 已完成。只读 CI 支持主分支、拉取请求和工作流调用。`actionlint` 1.7.12 校验通过。按 CI 顺序执行 `pnpm install --frozen-lockfile`、`pnpm check`、`pnpm test`、`pnpm test:extension`、`pnpm package` 及 VSIX 完整性和入口比对，全部通过。本地使用 WSL 的显示服务，GitHub 的 Ubuntu 运行器使用 Xvfb。
 
 ## 步骤 6 配置独立发布流程（D2、D4、D5）
 
