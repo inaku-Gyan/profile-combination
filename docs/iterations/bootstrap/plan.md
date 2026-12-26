@@ -4,8 +4,8 @@
 
 - Phase: Implementation
 - Status: Active
-- Current: 步骤 4 提供本地 VSIX 和开发说明
-- Next: 限定打包内容，编写 README，检查实际 VSIX
+- Current: 步骤 5 配置自动验证
+- Next: 编写 CI 工作流，检查工作流并在本地复跑命令
 - Constraint: 分阶段做本地提交，本轮不推送、不创建标签、不实际发布
 
 ## 步骤 1 建立单包开发工具链（D3）
@@ -30,7 +30,7 @@
 
 - 配置本地打包，编写中文 README，说明安装、开发、调试、验证和打包。
 - 生成 VSIX，核对扩展清单、入口和文件列表，排除源码、测试、映射和开发依赖。
-- 进度为待实施。
+- 已完成。`pnpm package` 生成 `profile-combination-0.0.1.vsix`，`unzip -t` 通过。仅包含 2 个 VSIX 元数据文件、清单、README、许可证和扩展入口。清单标识和版本正确，`cmp` 确认入口与构建产物相同。解包到隔离目录后以其中的扩展为加载路径，VS Code 1.100.0 自检测试通过。中文 README 已覆盖开发与本地使用。
 
 ## 步骤 5 配置自动验证（D3、D4）
 

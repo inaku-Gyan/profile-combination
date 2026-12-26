@@ -10,13 +10,18 @@
     "url": "https://github.com/inaku-Gyan/profile-combination.git"
   },
   "publisher": "inaku",
+  "files": [
+    "dist/extension.cjs",
+    "LICENSE"
+  ],
   "type": "module",
   "main": "./dist/extension.cjs",
   "scripts": {
     "build": "vp pack",
     "watch": "vp pack --watch",
     "test": "vp test run",
-    "test:extension": "pnpm run build && vscode-test",
+    "test:extension": "pnpm run build && vscode-test --fail-zero",
+    "package": "pnpm run build && vsce package --no-dependencies --githubBranch main",
     "fmt": "vp fmt",
     "check": "vp check --deny-warnings"
   },
