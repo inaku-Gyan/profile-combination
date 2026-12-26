@@ -10,7 +10,7 @@ Profile Combination is a desktop VS Code extension under development for merging
 2. Select `profile-combination-<version>.vsix` from a release or a [local build](#develop-locally).
 3. Open the Command Palette and run **Profile Combination: Self Check**. A notification shows the running VS Code version. You can run the command without opening a folder.
 
-## Develop locally
+## Development
 
 Install [Vite+](https://viteplus.dev/guide/) and run these commands from the repository root. The project pins Node.js 26.15.1, pnpm 12.31.0 and Vite+ 1.12.0.
 
@@ -36,26 +36,11 @@ For repeated edits, run `pnpm watch` in a separate terminal. After each rebuild,
 
 The first extension test downloads VS Code. The test installation and its user data stay in `.vscode-test/`. On headless Linux, install Xvfb and run `xvfb-run -a pnpm test:extension`.
 
-## Continuous integration
+### Continuous integration
 
 [CI](.github/workflows/ci.yml) runs on pull requests and pushes to `main`. It installs dependencies from the lockfile, runs the static checks and both test suites, packages the extension, and verifies the archive and its entry point.
 
-## Publish a release
-
-### Set up Marketplace access
-
-In [Marketplace publisher management](https://marketplace.visualstudio.com/manage/publishers/), select `inaku-Gyan` and verify the [Trusted Publishing policy](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#secure-automated-publishing-to-visual-studio-marketplace) for `inaku-Gyan.profile-combination` against these settings.
-
-| Field            | Value                 |
-| ---------------- | --------------------- |
-| Repository owner | `inaku-Gyan`          |
-| Repository       | `profile-combination` |
-| Workflow         | `release.yml`         |
-| Environment      | Leave blank           |
-
-The publishing job requests a short-lived OIDC token. No personal access token is required. For a private repository, complete the first token exchange within 48 hours of creating the policy. Limit who can push release tags.
-
-### Publish a version
+### Publish a release
 
 1. Update `version` in `package.json`, commit the change and push the commit.
 2. Run `pnpm check:tag v1.2.3`, replacing the example with the intended tag. The part after `v` must match the committed version exactly. Use three numeric components without extra leading zeros, prerelease suffixes or build metadata.
