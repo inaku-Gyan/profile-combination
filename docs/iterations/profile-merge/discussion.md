@@ -62,6 +62,8 @@
 
 用户要求先研究实现和效果，尚未决定。可让 Default 仅作来源、允许它作为可能影响多个 Profile 的目标，或首版完全排除 Default。
 
+用户进一步询问 Default 与打开新工作区时采用的 Profile 有何区别。内置 Default 有[固定身份与独立存储位置](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/userDataProfile/common/userDataProfile.ts#L352-L355)，也是整类共享资源的提供者。[新窗口偏好](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/windows/electron-main/windowsMainService.ts#L1581-L1587)可以指定其他 Profile，已有的[工作区关联](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/windows/electron-main/windowsMainService.ts#L1824-L1828)仍可决定该工作区使用哪个 Profile。改变启动偏好不会改变共享关系。
+
 在 VS Code 1.100.0 桌面宿主使用隔离的用户数据、扩展目录和合成 Profile 实测。普通配置 Independent 使用独立资源，Shared 沿用 Default 的设置及扩展。以下为 VS Code 原生行为，不涉及项目合并代码。
 
 | 操作                                                               | 观察结果                                                         |
@@ -78,7 +80,7 @@
 
 ## Q10 设置名、子键和替换粒度
 
-用户要求研究字段差异和点号含义，尚未决定。VS Code 对[设置名建树](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/configuration/common/configuration.ts#L236-L280)与对[值对象做跨作用域合并](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/configuration/common/configurationModels.ts#L147-L243)是不同步骤。文件根或语言块下的设置名如 `editor.fontSize` 在写回 JSONC 时保留为一个键。值对象内部按原始键匹配，不能对每层都用点号拆分。
+用户要求研究字段差异和点号含义。VS Code 对[设置名建树](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/configuration/common/configuration.ts#L236-L280)与对[值对象做跨作用域合并](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/configuration/common/configurationModels.ts#L147-L243)是不同步骤。文件根或语言块下的设置名如 `editor.fontSize` 在写回 JSONC 时保留为一个键。值对象内部按原始键匹配，不能对每层都用点号拆分。
 
 在隔离的 VS Code 1.100.0 宿主分别设置合成用户层和工作区层，比较 `inspect()` 与 `get()`。这是研究[原生设置优先级](https://code.visualstudio.com/docs/configure/settings#_settings-precedence)的对照实验，产品的继承对象仍为 Profile 级用户设置。
 
@@ -92,6 +94,8 @@
 
 可完全沿用原生对象递归规则、统一整项替换，或按设置值的含义选择粒度。第三种可避免把不同程序的参数拼接起来，代价是要维护例外清单，并明确未知扩展设置的默认行为。
 
+用户决定让使用者在配置中指定粒度，优先讨论规则格式。语法和缺省策略仍待定。
+
 ## Q11 目标改动与恢复
 
 可选自动记住排除、删除后立即回到来源值，或在另一个清单维护覆盖。用户选择自动识别。关联前已有的内容归目标自己，改动继承值形成覆盖，删除或卸载继承项形成排除。提供恢复继承的操作，避免自动更新反复撤销用户的修改。
@@ -99,3 +103,27 @@
 ## Q12 配置入口
 
 可选命令面板逐步选择、直接编辑 JSON 或使用图形管理界面。用户要求同时支持后两种入口，既能批量编辑，也能直观看到关系。数据来源需要一致，以避免两套规则产生分歧。
+
+## Q13 共同上级的优先级
+
+若「通用」设为 14，「前端」改为 16，「后端」原样继承 14，逐个合入完整结果会让后者把字号改回 14。用户选择共同上级只参与一次，结果为 16，避免重复继承抹去分支的显式覆盖。
+
+## Q14 配置存放位置
+
+用户要求比较以下方案，尚未决定。
+
+- 家目录独立目录便于版本管理，但需要区分 Stable、Insiders、测试等不同用户数据目录中的 Profile。
+- 本机扩展数据目录与 VS Code 的用户数据目录对应，便于集中读取多层关系、检测循环和隔离测试。路径较深，可在管理界面提供打开文件的操作。
+- 各自的 `settings.json` 易于就地编辑，但继承规则与合并输出共用同一文件。沿用 Default 设置的 Profile 很难独立声明扩展来源，复制设置也可能一起复制关系。
+
+建议在扩展的 `globalStorageUri` 中用 `config.jsonc` 保存可编辑关系与规则，自动维护的本机状态另存。它与 `globalState` 的作用域不同。[本地宿主](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/workbench/services/extensions/electron-browser/localProcessExtensionHost.ts#L540)传入 Default 的存储根目录，[扩展 API 实现](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/api/common/extHostStoragePaths.ts#L80-L86)再按扩展 ID 分目录。
+
+## Q15 扩展版本与启禁状态
+
+可选继承安装清单、仅继承启用项、跟踪版本或同步禁用状态。用户选择只继承安装清单，包含来源中已禁用的项。保留目标已有版本及状态，缺少的交给 VS Code 安装兼容稳定版。该选择无须读取私有状态库，代价是来源的禁用选择不会传递给目标。
+
+## Q16 扩展包和依赖的卸载保护
+
+可选一律保留扩展包，或确认影响范围后自动清理。用户选择后者。VS Code 的卸载可递归涉及已安装的扩展包成员，检查依赖关系也无法阻止一个目标自有成员被包带走。仅在整个受影响集合都允许卸载时执行，其他情况保留并说明原因。始终保护本扩展、内置和全局共享项。
+
+依据为 [1.100 卸载检查](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/extensionManagement/common/abstractExtensionManagementService.ts#L788-L807)、[1.151.1 递归查找成员](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/extensionManagement/common/abstractExtensionManagementService.ts#L997-L1018)和[工作台卸载命令](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/workbench/contrib/extensions/browser/extensionsActions.ts#L3544-L3559)。该命令接收扩展 ID，无法附加归属、版本等前置条件。自动处理需要在调用前重新核对，并在调用后再次读取实际结果。
