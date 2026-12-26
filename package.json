@@ -11,7 +11,12 @@
   },
   "publisher": "inaku",
   "type": "module",
+  "main": "./dist/extension.cjs",
   "scripts": {
+    "build": "vp pack",
+    "watch": "vp pack --watch",
+    "test": "vp test run",
+    "test:extension": "pnpm run build && vscode-test",
     "fmt": "vp fmt",
     "check": "vp check --deny-warnings"
   },
@@ -24,6 +29,15 @@
     "@vscode/vsce": "4.1.1",
     "typescript": "7.1.2",
     "vite-plus": "1.12.0"
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "profileCombination.selfCheck",
+        "category": "Profile Combination",
+        "title": "Self Check"
+      }
+    ]
   },
   "engines": {
     "vscode": "^1.100.0"
