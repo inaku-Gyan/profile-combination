@@ -59,6 +59,10 @@ export async function checkDir(path: string): Promise<void> {
 function profileFolder(root: string, value: unknown): string {
   let folder: string;
   if (typeof value === "string") {
+    // VS Code moved its internal Agents profile under builtin/. Keep its ID
+    // for collision checks without allowing nested paths for user profiles.
+    if (value === "builtin/agents" || value === "builtin\\agents")
+      return join(root, "builtin", "agents");
     check(/^[a-z0-9_-]+$/i.test(value), "Unrecognized profile location.");
     folder = join(root, value);
   } else {

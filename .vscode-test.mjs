@@ -11,6 +11,7 @@ const data = join(temp, "user-data"),
 process.once("exit", () => rmSync(temp, { recursive: true, force: true, maxRetries: 3 }));
 const profiles = [
   { location: "aa11", name: "Base" },
+  { location: "builtin/agents", name: "Agents" },
   { location: "bb22", name: "Work" },
 ];
 mkdirSync(join(user, "globalStorage"), { recursive: true });
@@ -23,6 +24,7 @@ writeFileSync(join(extensions, "extensions.json"), "[]");
 for (const { name, location } of profiles) {
   const dir = join(user, "profiles", location);
   mkdirSync(dir, { recursive: true });
+  if (location === "builtin/agents") continue;
   writeFileSync(join(dir, "extensions.json"), "[]");
   const settings =
     name === "Base"

@@ -110,6 +110,12 @@ suite("Desktop profiles", () => {
     for (let count = 0; count < 100 && !api.ready(); count++)
       await new Promise((resolve) => setTimeout(resolve, 50));
     assert.ok(api.ready(), "The packaged Webview must load its script and send ready.");
+    /** @type {import("../../src/review.js").View} */
+    const managed = api.session().view();
+    assert.deepEqual(
+      managed.profiles.map((p) => p.name),
+      ["Default", "Base", "Work"],
+    );
     const env = await api.environment();
     assert.match(env.user, /isolated-[^/\\]+[/\\]user-data[/\\]User$/);
     assert.ok(env.application.includes("extensions.autoUpdate"));

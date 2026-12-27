@@ -3,7 +3,27 @@ import { join } from "node:path";
 import { test, expect } from "vite-plus/test";
 import { config, parseSettings, patch, rules } from "../../src/config.js";
 import { builtIn, discover, lookup, writable } from "../../src/profiles.js";
+import { Session } from "../../src/session.js";
+import { validate } from "../../src/validation.js";
 import { fixture } from "./fixtures.js";
+
+test.each(["agents", "builtin/agents", "builtin\\agents"])(
+  "Manage Profiles ignores the built-in Agents window profile at %s",
+  async (location) => {
+    const f = await fixture({ Work: {} });
+    await f.register([...f.entries, { name: "Agents", location }]);
+    const session = await Session.start(f.env);
+    expect(session.view().profiles.map((p) => p.id)).toEqual([builtIn, "Work"]);
+    expect(await validate(f.env)).toMatchObject({ checked: 2, findings: [] });
+  },
+);
+
+test("the internal Agents name still counts when checking CLI profile names", async () => {
+  const f = await fixture({ work: {} }, { work: "Agents" });
+  await f.register([{ name: "Agents", location: "builtin/agents" }, ...f.entries]);
+  const cat = await discover(f.user);
+  expect(() => lookup(cat, { profile: "Agents" })).toThrow(/Duplicate or reserved/);
+});
 
 test("the built-in profile and exact CLI name are protected independently of display language", async () => {
   const f = await fixture(
@@ -73,6 +93,11 @@ test("rejects unknown registry shapes, escaping directories and linked files", a
   for (const bad of [
     null,
     [{ name: "a", location: ".." }],
+    [{ name: "Agents", location: "../agents" }],
+    [{ name: "Agents", location: "builtin/other" }],
+    [{ name: "Agents", location: "other/agents" }],
+    [{ name: "Agents", location: "builtin/../agents" }],
+    [{ name: "Agents", location: "builtin\\..\\agents" }],
     [{ name: "a", location: "a", useDefaultFlags: { settings: 1 } }],
   ]) {
     await f.register(bad);
