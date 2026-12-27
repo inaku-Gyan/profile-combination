@@ -37,7 +37,13 @@ export function display(
         inherited: string[] = [];
       for (const key of item.raw.keys()) {
         if (setting(key)) continue;
-        if (state?.actual[key] && state.upstream[key] && !p.config.extensions.install.includes(key))
+        if (
+          roleName === "target" &&
+          !p.sharedExtensions &&
+          state?.actual[key] &&
+          state.upstream[key] &&
+          !p.config.extensions.install.includes(key)
+        )
           inherited.push(key);
         else owned.push(key);
       }

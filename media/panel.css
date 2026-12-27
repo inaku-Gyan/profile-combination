@@ -584,6 +584,8 @@ button.picked {
 .extension code {
   color: var(--subtle);
   font-size: 0.9em;
+  padding: 0;
+  background: transparent;
 }
 .extension code:only-child {
   color: inherit;

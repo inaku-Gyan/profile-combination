@@ -42,14 +42,24 @@ Requires desktop VS Code 1.100 or later. For a downloaded VSIX, run **Extensions
 
 ## Pick the direction
 
-| What changed                                                                                                        | What to run                                                                                                                       |
-| ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| You edited a root's settings or installed extensions, or changed a target's definition                              | **Apply Definitions** recalculates managed targets in inheritance order.                                                          |
-| You edited a target's ordinary settings, including through the Settings editor, or changed its installed extensions | **Import Current Settings** captures those changes. Run **Apply Definitions** separately to pass them downstream.                 |
-| You want to check files without changing anything                                                                   | **Validate Configuration** reports issues in Problems and the Profile Combination output channel.                                 |
-| You want a preview or want to change a relationship visually                                                        | **Manage Profiles** opens the editor. Select a configured profile, edit its definition, or switch to the apply or import preview. |
+| What changed                                                                                                        | What to run                                                                                                          |
+| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| You edited a root's settings or installed extensions, or changed a target's definition                              | **Apply Definitions** recalculates managed targets in inheritance order.                                             |
+| You edited a target's ordinary settings, including through the Settings editor, or changed its installed extensions | **Import Current Settings** captures those changes. Run **Apply Definitions** separately to pass them downstream.    |
+| You want to check files without changing anything                                                                   | **Validate Configuration** reports issues in Problems and the Profile Combination output channel.                    |
+| You want a preview or want to change a relationship visually                                                        | **Manage Profiles** opens the editor. Add a profile to management, edit a definition or review the inheritance tree. |
 
 **Both write commands cover every managed target, including closed profiles.** They run immediately when the inputs are valid and unambiguous. Saving a file, switching profiles and opening a window never trigger an update. To review first, open **Manage Profiles** and use its preview tabs. Canceling a preview leaves files alone. Saving configuration changes only the definition.
+
+## Explore and edit profiles
+
+Run **Profile Combination: Manage Profiles**. The sidebar lists persistent profiles on this desktop. **Default** is a read-only source. **Managed** includes roots, targets and profiles with rules or configuration issues. **Unmanaged** profiles stay outside validation, apply and import while you browse.
+
+1. Select an unmanaged profile. Choose **Use as a root** to share its current settings and installed extensions, or **Use as a target** to start with an empty source list. **Save definition** keeps existing settings and installations intact. A profile sharing Default's settings needs its own settings first.
+2. For a target, select **Edit definition** to add and reorder sources, choose resources and edit local rules. Use **Open JSON** for direct edits. After saving changes outside the manager, select **Refresh**. For a target with existing content, preview **Import current settings** before the first apply.
+3. Open **Inheritance tree** in the sidebar. Arrows run from sources to targets. Each number is the source's position in that target's list. Filter by **Settings** or **Extensions** to trace one resource. Select a node to open its details.
+
+Use **Validate** to check saved definitions and any unsaved user settings visible in the current window. **CLI Guide** opens the read-only instructions. Both leave your manager draft and preview choices intact.
 
 ### What lives in settings.json
 
@@ -139,6 +149,10 @@ Suppose Base and Work both used `14`. You change Base to `16` and directly edit 
 **Force affects all managed targets.** Forced apply discards unimported edits in favor of definitions. Forced import rebuilds local choices from current contents. Even a different target that still shows an old inherited `14` can acquire a fixed override of `14`. Force preserves identity, sources, ignore rules, shared resources and uninstall safeguards. The baseline cannot undo these changes.
 
 ## Extensions and local scope
+
+Select a profile in **Manage Profiles** to see missing requirements first. Filter by display name or extension ID. Names and icons come from verified local extension manifests when available. Browsing the list makes no Marketplace requests.
+
+Select an extension to open its details in VS Code. If the editor fails to open, you can choose **Open Marketplace**. Selecting a profile in the manager leaves the active VS Code profile unchanged. **Check the active window's profile and the installation location before installing.**
 
 - **Install missing extensions manually.** Apply lists missing IDs by profile and continues updating settings. A requirement remains valid while the extension is absent. Installed but disabled extensions count as present. Versions and enablement stay under VS Code's control.
 - **Uninstalls can run during apply.** A known inherited extension can be removed when it loses its last source. Personal copies require an explicit removal. The desktop CLI checks the target profile. Unknown dependencies, protected extensions and unapproved extension pack removals block execution.

@@ -73,3 +73,24 @@ test("missing and invalid metadata never expose external resources or file links
   await setManifest(path, { version: "2", displayName: "Invalid" });
   expect(await listings(await snapshot(f.env))).toEqual({});
 });
+
+test("a new root owns its extensions even before its former target baseline is cleared", async () => {
+  const f = await fixture({
+    Base: root,
+    Work: { "profileCombination.sources": [source("Base", false, true)] },
+  });
+  await f.installed("Base", ["pub.tool"]);
+  await f.installed("Work", ["pub.tool"]);
+  const session = await Session.start(f.env);
+  const ui = { confirm: async () => true, open: async () => {} };
+  await session.handle({ action: "apply" }, ui);
+  const work = () => session.view().profiles.find((p) => p.name === "Work");
+  expect(work()?.inherited).toEqual(["pub.tool"]);
+  await session.handle({ action: "save", id: "Work", config: { root: true } }, ui);
+  expect(work()).toMatchObject({
+    role: "root",
+    owned: ["pub.tool"],
+    inherited: [],
+    clearing: true,
+  });
+});

@@ -13,6 +13,7 @@ const profiles = [
   { location: "aa11", name: "Base" },
   { location: "builtin/agents", name: "Agents" },
   { location: "bb22", name: "Work" },
+  { location: "cc33", name: "Scratch" },
 ];
 mkdirSync(join(user, "globalStorage"), { recursive: true });
 writeFileSync(
@@ -27,9 +28,13 @@ for (const { name, location } of profiles) {
   if (location === "builtin/agents") continue;
   writeFileSync(join(dir, "extensions.json"), "[]");
   const settings =
-    name === "Base"
-      ? { "profileCombination.root": true, "editor.fontSize": 14, "extensions.autoUpdate": false }
-      : { "profileCombination.sources": [{ profile: "Base", settings: true, extensions: false }] };
+    name === "Scratch"
+      ? { "editor.tabSize": 3 }
+      : name === "Base"
+        ? { "profileCombination.root": true, "editor.fontSize": 14, "extensions.autoUpdate": false }
+        : {
+            "profileCombination.sources": [{ profile: "Base", settings: true, extensions: false }],
+          };
   writeFileSync(join(dir, "settings.json"), JSON.stringify(settings));
 }
 export default defineConfig({

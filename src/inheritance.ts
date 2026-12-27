@@ -47,8 +47,11 @@ export function inheritance(catalog: Catalog, bindings: Bindings) {
       }
     });
   }
-  for (const [id] of parents) {
-    if (!connected.has(id) && !catalog.profiles.get(id)!.config.sources.length) standalone.push(id);
+  for (const [id, sources] of parents) {
+    const p = catalog.profiles.get(id)!;
+    // An extensions-only reference cannot supply a profile sharing Default's
+    // extension list. Keep that target visible even without any active edges.
+    if (!connected.has(id) && sources.size === p.config.sources.length) standalone.push(id);
   }
   // Remove only edges inside a cycle. A valid edge out of that component
   // can still be shown. Cross-resource cycles are invalid before filtering.

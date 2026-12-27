@@ -125,6 +125,14 @@ suite("Desktop profiles", () => {
       managed.profiles.map((p) => p.name),
       ["Default", "Base", "Work"],
     );
+    assert.deepEqual(
+      managed.unmanaged.map((p) => p.name),
+      ["Scratch"],
+    );
+    assert.deepEqual(managed.tree.edges, [
+      { source: "aa11", target: "bb22", order: 1, settings: true, extensions: false },
+    ]);
+    assert.ok((await vscode.commands.getCommands()).includes("extension.open"));
     const env = await api.environment();
     assert.match(env.user, /isolated-[^/\\]+[/\\]user-data[/\\]User$/);
     assert.ok(env.application.includes("extensions.autoUpdate"));
@@ -133,6 +141,9 @@ suite("Desktop profiles", () => {
     const current = async (id = "bb22") => JSON.parse(await readFile(file(id), "utf8"));
     const session = api.session();
     const view = session.view();
+    await vscode.commands.executeCommand("profileCombination.showCliGuide");
+    assert.equal(vscode.window.activeTextEditor?.document.uri.scheme, "profile-combination-guide");
+    await vscode.commands.executeCommand("profileCombination.manage");
     assert.deepEqual(await vscode.commands.executeCommand("profileCombination.validate"), {
       checked: 3,
       errors: 0,
@@ -200,6 +211,7 @@ suite("Desktop profiles", () => {
     assert.equal((await current())["editor.fontSize"], 18);
     assert.equal((await current("aa11"))["editor.fontSize"], 16);
     assert.equal((await current())["profileCombination.settings"].override["editor.fontSize"], 18);
+    assert.deepEqual(await current("cc33"), { "editor.tabSize": 3 });
   });
 });
 
