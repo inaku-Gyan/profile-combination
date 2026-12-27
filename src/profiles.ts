@@ -1,0 +1,201 @@
+import { lstat, readFile } from "node:fs/promises";
+import { basename, dirname, join, normalize, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  check,
+  config,
+  fromSettings,
+  object,
+  parseSettings,
+  prefix,
+  reason,
+  refKey,
+  rules,
+  sharedKey,
+  type Config,
+  type Document,
+  type Reference,
+  type Rules,
+} from "./config.js";
+
+export const builtIn = "__default__profile__";
+export interface Profile {
+  id: string;
+  name: string;
+  dir: string;
+  sharedSettings: boolean;
+  sharedExtensions: boolean;
+  text: string | undefined;
+  data: Document;
+  config: Config;
+  problems: string[];
+}
+export interface Catalog {
+  profiles: Map<string, Profile>;
+  rules: Rules;
+  shared: Set<string>;
+  registry: string;
+}
+
+export async function readOptional(path: string): Promise<string | undefined> {
+  try {
+    const stat = await lstat(path);
+    check(
+      stat.isFile() && stat.nlink === 1,
+      "Expected a regular, unlinked file: " + basename(path),
+    );
+    return await readFile(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
+  }
+}
+
+export async function checkDir(path: string): Promise<void> {
+  const stat = await lstat(path);
+  check(stat.isDirectory(), "Unsafe or missing directory: " + basename(path));
+}
+
+function profileFolder(root: string, value: unknown): string {
+  let folder: string;
+  if (typeof value === "string") {
+    check(/^[a-z0-9_-]+$/i.test(value), "Unrecognized profile location.");
+    folder = join(root, value);
+  } else {
+    check(
+      object(value) &&
+        value.scheme === "file" &&
+        typeof value.path === "string" &&
+        !value.authority,
+      "Expected a local profile.",
+    );
+    const url = new URL("file:///");
+    url.pathname = value.path;
+    folder = normalize(fileURLToPath(url));
+  }
+  check(
+    dirname(folder) === root && /^[a-z0-9_-]+$/i.test(basename(folder)),
+    "Unrecognized profile directory.",
+  );
+  return folder;
+}
+
+export async function discover(user: string, application: Iterable<string> = []): Promise<Catalog> {
+  user = resolve(user);
+  await checkDir(user);
+  await checkDir(join(user, "globalStorage"));
+  const registry = await readOptional(join(user, "globalStorage", "storage.json"));
+  check(registry, "Cannot locate the desktop VS Code profile registry.");
+  const storage: unknown = JSON.parse(registry);
+  check(object(storage), "Unknown profile registry format.");
+  const entries = storage.userDataProfiles === undefined ? [] : storage.userDataProfiles;
+  check(Array.isArray(entries), "Unknown profile registry format.");
+  const root = join(user, "profiles");
+  if (entries.length) await checkDir(root);
+  const profiles = new Map<string, Profile>();
+  const names = new Map<string, number>([["Default", 1]]);
+  const aliases = new Map<string, number>();
+  const ids = new Set([builtIn]);
+  const shared = new Set([...application, sharedKey, "mcp"]);
+  const result: Catalog = { profiles, shared, registry, rules: {} };
+  const base = await readProfile(builtIn, "Default", user, false, false);
+  check(!base.problems.length, "Cannot read Default settings. " + base.problems.join(" "));
+  profiles.set(builtIn, base);
+  const common = base.data[sharedKey];
+  if (common !== undefined) {
+    check(
+      Array.isArray(common) && common.every((x) => typeof x === "string"),
+      "Invalid shared settings list.",
+    );
+    for (const key of common) shared.add(key as string);
+  }
+  check(
+    ![...shared].some((key) => key.startsWith(prefix) && key !== prefix + "mergeRules"),
+    "Profile Combination controls cannot be applied to all profiles.",
+  );
+  if (base.data[prefix + "mergeRules"] !== undefined)
+    result.rules = rules(base.data[prefix + "mergeRules"]);
+  for (const entry of entries) {
+    check(
+      object(entry) &&
+        typeof entry.name === "string" &&
+        entry.name.trim() &&
+        !/[\0\r\n]/.test(entry.name),
+      "Invalid registered profile.",
+    );
+    const name = entry.name;
+    names.set(name, (names.get(name) ?? 0) + 1);
+    const dir = profileFolder(root, entry.location);
+    const id = basename(dir);
+    check(!ids.has(id.toLowerCase()), "Duplicate native profile ID.");
+    ids.add(id.toLowerCase());
+    if (id === "agents" || entry.isInternal || entry.isTransient) continue;
+    const flags = entry.useDefaultFlags === undefined ? {} : entry.useDefaultFlags;
+    check(
+      object(flags) && Object.values(flags).every((x) => typeof x === "boolean"),
+      "Unknown sharing flags.",
+    );
+    const p = await readProfile(id, name, dir, flags.settings === true, flags.extensions === true);
+    if (p.sharedSettings) p.data = base.data;
+    profiles.set(id, p);
+    const key = p.config.id;
+    if (key) aliases.set(key, (aliases.get(key) ?? 0) + 1);
+  }
+  for (const p of profiles.values()) {
+    if (p.id === builtIn) continue;
+    if (names.get(p.name)! > 1)
+      p.problems.push("Duplicate or reserved name. Rename this profile in VS Code.");
+    if ((aliases.get(p.config.id) ?? 0) > 1) p.problems.push("Duplicate custom ID: " + p.config.id);
+  }
+  return result;
+}
+
+async function readProfile(
+  id: string,
+  name: string,
+  dir: string,
+  sharedSettings: boolean,
+  sharedExtensions: boolean,
+): Promise<Profile> {
+  const p: Profile = {
+    id,
+    name,
+    dir,
+    sharedSettings,
+    sharedExtensions,
+    text: undefined,
+    data: {},
+    config: config({}),
+    problems: [],
+  };
+  try {
+    await checkDir(dir);
+    if (!sharedSettings) {
+      p.text = await readOptional(join(dir, "settings.json"));
+      if (p.text !== undefined) p.data = parseSettings(p.text);
+      if (id !== builtIn) p.config = fromSettings(p.data);
+    }
+  } catch (e) {
+    p.problems.push(reason(e));
+  }
+  return p;
+}
+
+export function writable(p: Profile) {
+  check(
+    p.id !== builtIn && !p.sharedSettings && !p.problems.length,
+    p.name + " is unavailable. " + p.problems.join(" "),
+  );
+}
+
+export function lookup(catalog: Catalog, ref: Reference): Profile {
+  const matches = [...catalog.profiles.values()].filter((p) =>
+    "builtin" in ref
+      ? p.id === builtIn
+      : p.id !== builtIn && ("profile" in ref ? p.name === ref.profile : p.config.id === ref.id),
+  );
+  check(matches.length === 1, "Missing or ambiguous source: " + refKey(ref));
+  const p = matches[0]!;
+  check(!p.problems.length, p.name + ": " + p.problems.join(" "));
+  return p;
+}

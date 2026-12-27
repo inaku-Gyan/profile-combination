@@ -1,0 +1,48 @@
+import { mkdtemp, mkdir, writeFile, rm, readFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach } from "vite-plus/test";
+import type { Source } from "../../src/config.js";
+const temp: string[] = [];
+afterEach(async () => {
+  for (const dir of temp.splice(0)) await rm(dir, { force: true, recursive: true });
+});
+export const source = (profile: string, settings = true, extensions = false): Source => ({
+  profile,
+  settings,
+  extensions,
+});
+export const sources = (...names: string[]) => ({
+  "profileCombination.sources": names.map((n) => source(n)),
+});
+export async function fixture(data: Record<string, unknown>, names: Record<string, string> = {}) {
+  const dir = await mkdtemp(join(tmpdir(), "profile-combination-"));
+  temp.push(dir);
+  const user = join(dir, "User");
+  const extensions = join(dir, "extensions");
+  const registry = join(user, "globalStorage", "storage.json");
+  await mkdir(join(user, "globalStorage"), { recursive: true });
+  await mkdir(extensions);
+  await writeFile(join(extensions, "extensions.json"), "[]");
+  const profile = (id: string) => (id === "Default" ? user : join(user, "profiles", id));
+  const path = (id: string) => join(profile(id), "settings.json");
+  const put = async (id: string, value: unknown) => {
+    await mkdir(profile(id), { recursive: true });
+    await writeFile(path(id), typeof value === "string" ? value : JSON.stringify(value));
+    if (id !== "Default")
+      await writeFile(join(profile(id), "extensions.json"), "[]", { flag: "wx" }).catch(
+        (e: NodeJS.ErrnoException) => {
+          if (e.code !== "EEXIST") throw e;
+        },
+      );
+  };
+  const get = async (id: string) =>
+    JSON.parse(await readFile(path(id), "utf8")) as Record<string, unknown>;
+  const entries = Object.keys(data)
+    .filter((id) => id !== "Default")
+    .map((location) => ({ location, name: names[location] ?? location }));
+  for (const [id, value] of Object.entries(data)) await put(id, value);
+  const register = (all: unknown) => writeFile(registry, JSON.stringify({ userDataProfiles: all }));
+  await register(entries);
+  return { dir, user, profile, extensions, entries, register, put, get, path, registry };
+}
