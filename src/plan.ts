@@ -1,5 +1,5 @@
 import { check, withList, listOf, reason, refKey, type Config } from "./config.js";
-import { filtered, overlaps, recordedIgnore } from "./ignore.js";
+import { filtered, overlaps, protectedChild, recordedIgnore } from "./ignore.js";
 import { operations, type Operations } from "./extensions.js";
 import {
   pathFrom,
@@ -207,6 +207,7 @@ function buildPlan(
     selections,
     block,
     snap.globalExtensions,
+    p.data,
   );
   markConflicts(graph, snap, preview.rows);
   const state: State = {
@@ -298,7 +299,8 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
     try {
       check(!graph.order.some((p) => batch.errors.has(p.id)), "A required profile is unavailable.");
       const plan = buildPlan(snap, graph, defs, request.decisions?.get(id), waiting);
-      defs.set(id, plan.state.definition);
+      const def = plan.state.definition;
+      defs.set(id, { ...def, own: regroup(def.own, snap.catalog.rules) });
       batch.plans.push(plan);
       const undecided = plan.rows.filter((r) => !r.choice);
       batch.pending += undecided.length;
@@ -338,27 +340,28 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
   const defs = new Map<string, Definition>();
   for (const [id, node] of snap.items) {
     const previous = node.state?.definition;
-    const conf: Config = previous
-      ? {
-          id: node.p.config.id,
-          sources: previous.sources,
-          settings: previous.settings,
-          extensions: previous.extensions,
-        }
-      : node.p.config;
+    if (!previous) {
+      profiles.set(id, node.p);
+      if (id === builtIn || node.p.sharedSettings)
+        defs.set(id, definition(withList(node.p.config, "ignore", asList(node.ignore)), node.raw));
+      continue;
+    }
+    // A missing backup for a formerly ignored item is not a deletion.
+    const scope = new Set([...node.ignore, ...recordedIgnore(previous)]);
+    const removals = listKeys(listOf(previous, "remove")).filter(
+      (k) => !snap.globalExtensions.has(k) && !overlaps(scope, k),
+    );
+    const conf: Config = withList(
+      withList({ ...node.p.config, sources: previous.sources }, "ignore", asList(scope)),
+      "remove",
+      asList(removals),
+    );
     profiles.set(id, { ...node.p, config: conf });
-    if (previous)
-      defs.set(id, {
-        ...previous,
-        extensions: {
-          ...previous.extensions,
-          remove: previous.extensions.remove.filter((k) => !snap.globalExtensions.has(k)),
-        },
-        own: regroup(previous.own, snap.catalog.rules),
-      });
-    else if (id === builtIn || node.p.sharedSettings) defs.set(id, definition(conf, node.raw));
+    defs.set(id, definition(conf, filtered(regroup(previous.own, snap.catalog.rules), scope)));
   }
   const own = defs.get(p.id)!;
+  const scope = recordedIgnore(own);
+  item = { ...item, raw: filtered(item.raw, scope), ignore: scope };
   const graph = trace({ ...snap.catalog, profiles }, profiles.get(p.id)!, snap.bindings);
   checkSourceFiles(graph, snap);
   const globalIssue = snap.items.get(builtIn)!.extensionIssue;
@@ -373,12 +376,15 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
     );
   }
   const from = combine(graph, defs, undefined, snap.globalExtensions);
-  const final: Units = new Map(from.values);
+  const upstream = filtered(from.values, scope);
+  const final: Units = new Map(upstream);
   for (const key of listKeys(listOf(own, "remove"))) remove(final, key);
   for (const [key, value] of own.own)
     if (!snap.globalExtensions.has(key)) overlay(final, key, value);
   const global = snap.items.get(builtIn)!.installed;
-  for (const key of final.keys()) {
+  for (const [key, value] of final) {
+    const child = protectedChild(scope, p.data, key, value);
+    check(!child, "Cannot restore a value that would replace the ignored setting " + child + ".");
     if (setting(key))
       check(
         managed(pathOf(key), snap.catalog.shared),
@@ -407,7 +413,11 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
     notes.push(
       "Only the definition was recorded. Restoring can apply inherited content for the first time.",
     );
-  if (differences(result, item.state!.result).some((key) => !snap.globalExtensions.has(key)))
+  if (
+    differences(result, item.state!.result).some(
+      (key) => !snap.globalExtensions.has(key) && !overlaps(scope, key),
+    )
+  )
     notes.push(
       "Recalculation differs from the previous result. Check the latest confirmed sources and current global rules.",
     );
@@ -429,11 +439,11 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
     final,
     state: {
       definition: own,
-      globalExtensions: [...snap.globalExtensions].sort(),
+      globalExtensions: [...snap.globalExtensions].filter((id) => !scope.has(id)).sort(),
       content: settingContent(final),
       tracksExtensions: item.state!.tracksExtensions && !issue,
-      installed: item.state!.installed,
-      upstream: digests(from.values),
+      installed: item.state!.installed.filter((id) => !scope.has(id)),
+      upstream: digests(upstream),
       result,
       observed: observed(graph, snap, item.ignore),
       sourceOnly: false,

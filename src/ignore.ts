@@ -1,7 +1,16 @@
-import { listOf, object, prefix, type Controls, type ItemList } from "./config.js";
+import { listOf, object, prefix, type Controls, type Document, type ItemList } from "./config.js";
 import { setting, type Units } from "./graph.js";
 import { builtIn, type Catalog, type Profile } from "./profiles.js";
-import { ancestors, independent, listKeys, pathOf, showKey, unit, within } from "./units.js";
+import {
+  ancestors,
+  independent,
+  listKeys,
+  pathOf,
+  showKey,
+  unit,
+  valueAt,
+  within,
+} from "./units.js";
 
 export function sharedIgnore(catalog: Catalog, p: Profile): ItemList {
   const base = catalog.profiles.get(builtIn)!.config;
@@ -37,6 +46,25 @@ export function filtered(values: Units, keys: ReadonlySet<string>): Units {
     result.set(key, value);
   }
   return result;
+}
+
+// An indivisible upstream value would overwrite the entire branch. A new
+// array would also leave the saved path inside an indivisible value.
+export function protectedChild(
+  keys: ReadonlySet<string>,
+  data: Document,
+  key: string,
+  value: unknown,
+) {
+  if (!setting(key) || value === undefined || object(value)) return;
+  for (const path of keys) {
+    if (
+      path !== key &&
+      within(path, key) &&
+      (Array.isArray(value) || valueAt(data, pathOf(path)) !== undefined)
+    )
+      return showKey(path);
+  }
 }
 
 export interface RuleIssue {

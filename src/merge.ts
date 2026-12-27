@@ -1,5 +1,5 @@
-import { refKey, listOf, withList, type Config } from "./config.js";
-import { filtered, ignored, overlaps, recordedIgnore } from "./ignore.js";
+import { refKey, listOf, withList, type Config, type Document } from "./config.js";
+import { filtered, ignored, protectedChild, overlaps, recordedIgnore } from "./ignore.js";
 import { builtIn } from "./profiles.js";
 import {
   differences,
@@ -93,6 +93,8 @@ export function combine(
 }
 export interface Decision {
   protectLocal?: boolean;
+  protectedChild?: string;
+  preventRemove?: boolean;
   restoreOwn?: boolean;
   waitingFor?: string;
   conflict?: string[];
@@ -124,11 +126,13 @@ export function compare(
   selected: Map<string, Selection> = new Map(),
   blocked: Set<Resource> = new Set(),
   globalExtensions: ReadonlySet<string> = new Set(),
+  data: Document = {},
 ): Preview {
   // A former source gets first-sync choices, but still owns its pre-sharing extensions.
   const previous = recorded?.sourceOnly ? undefined : recorded;
   const scope = recordedIgnore(config);
   const untracked = previous ? recordedIgnore(previous.definition) : new Set<string>();
+  for (const key of untracked) if (ignored(scope, key)) untracked.delete(key);
   const local = filtered(raw, scope);
   const source = filtered(from.values, scope);
   const waiting = new Map([...(from.waiting ?? [])].filter(([k]) => !ignored(scope, k)));
@@ -235,7 +239,15 @@ export function compare(
         choice = "inherit";
       } else group = "review";
     } else choice = ex ? "delete" : existingOwn ? "override" : "inherit";
+    const child = protectedChild(scope, data, key, offered);
+    const preventRemove = overlaps(scope, key);
+    if (child && choice === "inherit") {
+      group = "review";
+      choice = undefined;
+    }
     const signature = fingerprint([
+      child,
+      preventRemove,
       localHashes[key],
       sourceHashes[key],
       provider,
@@ -245,11 +257,12 @@ export function compare(
     ]);
     const pick = selected.get(key);
     const protectLocal =
-      local.has(key) && !source.has(key) && (first || existingOwn || !before[key]);
+      !!child || (local.has(key) && !source.has(key) && (first || existingOwn || !before[key]));
     if (
       !waitingFor &&
       pick?.signature === signature &&
       !(pick.choice === "inherit" && protectLocal) &&
+      !(pick.choice === "delete" && preventRemove) &&
       (pick.choice !== "override" || local.has(key) || restoreOwn)
     ) {
       choice = pick.choice;
@@ -258,6 +271,8 @@ export function compare(
     rows.push({
       key,
       protectLocal,
+      preventRemove,
+      ...(child ? { protectedChild: child } : {}),
       restoreOwn,
       local: value,
       ...(waitingFor ? { waitingFor } : {}),

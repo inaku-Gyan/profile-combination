@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import {
   prefix,
   reason,
   type Config,
+  type Rules,
   type Edit,
   resourceNames,
   listOf,
@@ -28,7 +30,16 @@ import {
   type Snapshot,
 } from "./snapshot.js";
 import { decode, encode, stateKey, type State } from "./state.js";
-import { settings, settingsEdits, settingContent } from "./units.js";
+import {
+  settings,
+  settingsEdits,
+  settingContent,
+  regroup,
+  valueAt,
+  unit,
+  pathOf,
+  showKey,
+} from "./units.js";
 import type { Batch, Plan } from "./plan.js";
 
 async function replace(path: string, old: string | undefined, text: string, env: Environment) {
@@ -157,7 +168,7 @@ export interface Result {
   ok: boolean;
   message: string;
 }
-function prepare(plan: Plan): Edit[] {
+function prepare(plan: Plan, rules: Rules): Edit[] {
   const { item, state, final } = plan;
   const conf = withList(
     { ...item.p.config, sources: state.definition.sources },
@@ -170,7 +181,7 @@ function prepare(plan: Plan): Edit[] {
   for (const op of plan.ops.actions) if (op.install) installed.add(op.id);
   const linked = [...installed].filter((k) => !state.definition.own.has(k) && final.has(k));
   return [
-    ...settingsEdits(item.p.data, item.raw, final),
+    ...settingsEdits(item.p.data, item.raw, regroup(final, rules)),
     ...configEdits(item.p.config, conf),
     { path: [stateKey], value: encode({ ...state, installed: linked }) },
   ];
@@ -197,6 +208,14 @@ function checkedText(snap: Snapshot, id: string, edits: Edit[], state: State) {
   const text = patch(p.text ?? "{}\n", edits);
   const candidate = parseSettings(text);
   const { rules, shared } = snap.catalog;
+  for (const entry of state.definition.settings.ignore) {
+    const key = unit(entry),
+      path = pathOf(key);
+    check(
+      isDeepStrictEqual(valueAt(candidate, path), valueAt(p.data, path)),
+      "This edit would change the ignored setting " + showKey(key) + " in " + p.name + ".",
+    );
+  }
   check(
     decode(candidate) &&
       settingContent(
@@ -222,8 +241,12 @@ export async function preflight(snap: Snapshot, batch: Batch) {
   const texts = new Map<string, string>();
   for (const plan of batch.plans) {
     const id = plan.item.p.id;
+    check(
+      plan.ops.actions.every((op) => !plan.state.definition.extensions.ignore.includes(op.id)),
+      "This operation would change an ignored extension.",
+    );
     check(!plan.ops.actions.length || snap.env.run, "Local desktop CLI unavailable.");
-    texts.set(id, checkedText(now, id, prepare(plan), plan.state));
+    texts.set(id, checkedText(now, id, prepare(plan, now.catalog.rules), plan.state));
   }
   for (const [id, state] of batch.metadata)
     texts.set(id, checkedText(now, id, [{ path: [stateKey], value: encode(state) }], state));

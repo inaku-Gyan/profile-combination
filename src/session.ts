@@ -139,7 +139,7 @@ export class Session {
       const pick = message.choice;
       check(
         (pick === "inherit" && !row.protectLocal) ||
-          pick === "delete" ||
+          (pick === "delete" && !row.preventRemove) ||
           (pick === "override" && (row.local !== undefined || row.restoreOwn)),
         "Invalid decision.",
       );
