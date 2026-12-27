@@ -1,7 +1,7 @@
 {
   "name": "profile-combination",
   "displayName": "Profile Combination",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Manage local VS Code profiles with reusable definitions. Apply inherited settings, import local edits and review extension requirements.",
   "license": "MIT",
