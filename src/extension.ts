@@ -60,10 +60,9 @@ async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
 }
 
 const interaction: Interaction = {
-  async confirm(title, detail) {
+  async confirm(title, detail, label = "Confirm") {
     return (
-      (await vscode.window.showWarningMessage(title, { modal: true, detail }, "Confirm")) ===
-      "Confirm"
+      (await vscode.window.showWarningMessage(title, { modal: true, detail }, label)) === label
     );
   },
   async open(path, exists) {
@@ -105,12 +104,12 @@ export function activate(context: vscode.ExtensionContext) {
   let mode = "manage";
   let busy = false;
   let ready = false;
-  async function open(view: "manage" | "sync") {
+  async function open(view: "manage" | "sync" | "restore") {
     if (busy) return;
     busy = true;
     try {
       const env = await desktop(context);
-      session = await Session.start(env);
+      session = await Session.start(env, view === "restore");
       mode = view;
       if (panel) {
         panel.reveal();
@@ -171,6 +170,7 @@ export function activate(context: vscode.ExtensionContext) {
     }),
     vscode.commands.registerCommand("profileCombination.manage", () => open("manage")),
     vscode.commands.registerCommand("profileCombination.sync", () => open("sync")),
+    vscode.commands.registerCommand("profileCombination.restore", () => open("restore")),
     { dispose: () => panel?.dispose() },
   );
   if (context.extensionMode === vscode.ExtensionMode.Test)

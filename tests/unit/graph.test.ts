@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { conflicts, differences, digests, layers, trace, type Units } from "../../src/graph.js";
+import { pathFrom, differences, digests, layers, trace, type Units } from "../../src/graph.js";
 import { discover } from "../../src/profiles.js";
 import { fixture, source, sources } from "./fixtures.js";
 
@@ -14,33 +14,9 @@ test("ordered multi-level branches visit each common ancestor once per resource"
   const g = trace(c, c.profiles.get("Work")!);
   expect(layers(g, "settings").map((p) => p.id)).toEqual(["Base", "Web", "Back"]);
   expect(layers(g, "extensions").map((p) => p.id)).toEqual(["Back"]);
-  expect(
-    conflicts(
-      g,
-      new Map([
-        ["Web", ["a"]],
-        ["Back", ["a"]],
-      ]),
-    ),
-  ).toEqual([]);
-  expect(
-    conflicts(
-      g,
-      new Map([
-        ["Base", ['["font"]']],
-        ["Work", ["x.plugin"]],
-      ]),
-    ),
-  ).toEqual([{ path: ["Base", "Web", "Work"], upstream: ['["font"]'], downstream: ["x.plugin"] }]);
-  expect(
-    conflicts(
-      g,
-      new Map([
-        ["Base", ["a"]],
-        ["Back", ["b"]],
-      ]),
-    )[0]?.path,
-  ).toEqual(["Base", "Back"]);
+  expect(pathFrom(g, "Base", "settings")).toEqual(["Base", "Web", "Work"]);
+  expect(pathFrom(g, "Base", "extensions")).toBeUndefined();
+  expect(pathFrom(g, "Back", "extensions")).toEqual(["Back", "Work"]);
 });
 test("a cycle or a native ID replacement blocks only dependent graphs", async () => {
   const f = await fixture({

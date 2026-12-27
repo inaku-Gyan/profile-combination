@@ -1,7 +1,8 @@
 import { check, reason, refKey, type Config } from "./config.js";
 import { operations, type Operations } from "./extensions.js";
 import {
-  conflicts,
+  pathFrom,
+  fingerprint,
   differences,
   digests,
   layers,
@@ -16,14 +17,31 @@ import {
   combine,
   compare,
   definition,
+  kind,
   type Decision,
   type Definition,
   type Selection,
 } from "./merge.js";
 import { builtIn, writable, type Profile } from "./profiles.js";
-import { eligible, type Local, type Snapshot } from "./snapshot.js";
+import {
+  sourceUpdate,
+  eligible,
+  invalidExclusions,
+  globalExclusionMessage,
+  type Local,
+  type Snapshot,
+} from "./snapshot.js";
 import { checkpoint, type State } from "./state.js";
-import { managed, pathOf, excluded, overlay, regroup, remove, settingContent } from "./units.js";
+import {
+  within,
+  managed,
+  pathOf,
+  excluded,
+  overlay,
+  regroup,
+  remove,
+  settingContent,
+} from "./units.js";
 
 export interface Plan {
   item: Local;
@@ -36,14 +54,14 @@ export interface Plan {
   restore: boolean;
 }
 export interface Batch {
+  mode: "sync" | "restore";
   plans: Plan[];
   errors: Map<string, string>;
   conflicts: Conflict[];
-  metadata: Set<string>;
+  metadata: Map<string, State>;
   pending: number;
 }
 export interface Request {
-  targets?: Set<string>;
   restore?: Set<string>;
   decisions?: Map<string, Map<string, Selection>>;
 }
@@ -64,7 +82,7 @@ function observed(graph: Graph, snap: Snapshot) {
     }
   return seen;
 }
-export function direct(graph: Graph, snap: Snapshot) {
+function direct(graph: Graph, snap: Snapshot) {
   const changed = new Map<string, string[]>();
   const root = snap.items.get(graph.root.id)!;
   for (const p of graph.order) {
@@ -85,7 +103,36 @@ export function direct(graph: Graph, snap: Snapshot) {
     );
     if (delta.length) changed.set(p.id, delta);
   }
-  return conflicts(graph, changed);
+  return changed;
+}
+
+function markConflicts(graph: Graph, snap: Snapshot, rows: Decision[]) {
+  const changed = direct(graph, snap);
+  const edits = changed.get(graph.root.id);
+  if (!edits) return;
+  for (const row of rows) {
+    if (row.waitingFor || !row.localChange || !row.sourceChange) continue;
+    const key = row.key;
+    const related = (k: string) => within(k, key) || within(key, k);
+    if (!edits.some(related)) continue;
+    // Values compare by canonical content. For extensions only membership matters.
+    if (
+      setting(key)
+        ? row.local === row.upstream ||
+          (row.local !== undefined &&
+            row.upstream !== undefined &&
+            fingerprint(row.local) === fingerprint(row.upstream))
+        : (row.local === undefined) === (row.upstream === undefined)
+    )
+      continue;
+    const resource = kind(key);
+    const origin = layers(graph, resource)
+      .reverse()
+      .find((p) => changed.get(p.id)?.some(related));
+    if (!origin) continue;
+    const path = pathFrom(graph, origin.id, resource);
+    if (path) row.conflict = path;
+  }
 }
 export function definitions(snap: Snapshot) {
   const defs = new Map<string, Definition>();
@@ -117,6 +164,7 @@ export function buildPlan(
   graph: Graph,
   defs: Map<string, Definition>,
   selections?: Map<string, Selection>,
+  waiting?: ReadonlyMap<string, string[]>,
 ): Plan {
   const p = graph.root;
   writable(p);
@@ -135,7 +183,6 @@ export function buildPlan(
     // An unreadable inventory is not an empty source. Preserve the complete recovery point.
     check(
       p.sharedExtensions ||
-        !snap.env.extensions ||
         !(
           p.config.sources.some((s) => s.extensions) ||
           old?.definition.sources.some((s) => s.extensions)
@@ -149,8 +196,9 @@ export function buildPlan(
     )
       notes.push(extIssue);
   }
-  const from = combine(graph, defs, old, snap.globalExtensions);
+  const from = combine(graph, defs, old, snap.globalExtensions, waiting);
   const preview = compare(p.config, item.raw, from, old, selections, block, snap.globalExtensions);
+  markConflicts(graph, snap, preview.rows);
   const state: State = {
     ...preview.baseline,
     content: settingContent(preview.final),
@@ -183,61 +231,80 @@ export function buildPlan(
 
 export function preview(snap: Snapshot, request: Request = {}): Batch {
   const batch: Batch = {
+    mode: request.restore === undefined ? "sync" : "restore",
     plans: [],
     conflicts: [],
     errors: new Map(),
-    metadata: new Set(),
+    metadata: new Map(),
     pending: 0,
   };
-  const graphs: Graph[] = [];
-  for (const item of snap.items.values()) {
-    const p = item.p;
-    if (!eligible(item)) continue;
-    try {
-      const graph = trace(snap.catalog, p, snap.bindings);
-      batch.conflicts.push(...direct(graph, snap));
-      if (!request.targets || request.targets.has(p.id)) graphs.push(graph);
-    } catch (e) {
-      batch.errors.set(p.id, reason(e));
-    }
-  }
-  if (batch.conflicts.length) {
-    const involved = new Set(batch.conflicts.flatMap((c) => [c.path[0]!, c.path.at(-1)!]));
-    for (const id of request.restore ?? []) {
-      if (!involved.has(id)) continue;
+  // An empty or invalid restore selection must never fall through to sync.
+  if (request.restore !== undefined) {
+    for (const id of request.restore) {
       try {
-        batch.plans.push(restorePlan(snap, snap.items.get(id)!));
+        const item = snap.items.get(id);
+        check(item, "Unknown recovery target.");
+        batch.plans.push(restorePlan(snap, item));
       } catch (e) {
         batch.errors.set(id, reason(e));
       }
     }
     return batch;
   }
+  const graphs: Graph[] = [];
+  const base = snap.items.get(builtIn)!;
+  if (base.p.problems.length) batch.errors.set(builtIn, base.p.problems.join(" "));
+  for (const item of snap.items.values()) {
+    const p = item.p;
+    if (p.uncertainScope) batch.errors.set(p.id, p.problems.join(" "));
+    if (!eligible(item)) continue;
+    try {
+      const graph = trace(snap.catalog, p, snap.bindings);
+      for (const node of graph.order) {
+        const invalid = invalidExclusions(snap, node.config);
+        if (invalid.length)
+          batch.errors.set(node.id, invalid.map(globalExclusionMessage).join(" "));
+        if (node.config.exclude.extensions.length && base.extensionIssue)
+          batch.errors.set(node.id, "Cannot verify global extensions. " + base.extensionIssue);
+      }
+      graphs.push(graph);
+    } catch (e) {
+      batch.errors.set(p.id, reason(e));
+    }
+  }
   const defs = definitions(snap);
-  const selected = new Set(graphs.map((g) => g.root.id));
+  const waiting = new Map<string, string[]>();
   for (const graph of graphs.sort((a, b) => a.order.length - b.order.length)) {
     const id = graph.root.id;
+    if (batch.errors.has(id)) continue;
     try {
       check(!graph.order.some((p) => batch.errors.has(p.id)), "A required profile is unavailable.");
-      const plan = buildPlan(snap, graph, defs, request.decisions?.get(id));
+      const plan = buildPlan(snap, graph, defs, request.decisions?.get(id), waiting);
       defs.set(id, plan.state.definition);
       batch.plans.push(plan);
-      batch.pending += plan.rows.filter((r) => !r.choice).length;
-      for (const p of graph.order) {
-        if (
-          !selected.has(p.id) &&
-          !p.sharedSettings &&
-          p.id !== builtIn &&
-          (!snap.items.get(p.id)!.state ||
-            snap.items.get(p.id)!.state?.sourceOnly ||
-            !eligible(snap.items.get(p.id)!))
-        )
-          batch.metadata.add(p.id);
-      }
+      const undecided = plan.rows.filter((r) => !r.choice);
+      batch.pending += undecided.length;
+      waiting.set(
+        id,
+        undecided.map((r) => r.key),
+      );
+      for (const row of undecided)
+        if (row.conflict) batch.conflicts.push({ key: row.key, path: row.conflict });
+      for (const p of graph.order)
+        if (p.id !== builtIn && !p.sharedSettings && !eligible(snap.items.get(p.id)!)) {
+          const state = sourceUpdate(snap, p.id);
+          if (state) batch.metadata.set(p.id, state);
+        }
     } catch (e) {
       batch.errors.set(id, reason(e));
     }
   }
+  for (const plan of batch.plans)
+    if (plan.ops.skipped.size)
+      batch.errors.set(
+        plan.item.p.id,
+        [...plan.ops.skipped].map(([key, message]) => key + " · " + message).join(" "),
+      );
   return batch;
 }
 
@@ -298,7 +365,11 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
   check(!ops.actions.length || snap.env.run, "The local CLI is required to restore this profile.");
   const result = digests(final);
   const notes = ["Restore sources and exclusions from the last confirmed definition."];
-  if (differences(result, item.state!.result).length)
+  if (item.state!.sourceOnly)
+    notes.push(
+      "Only the definition was recorded. Restoring can apply inherited content for the first time.",
+    );
+  if (differences(result, item.state!.result).some((key) => !snap.globalExtensions.has(key)))
     notes.push(
       "Recalculation differs from the previous result. Check the latest confirmed sources and current global rules.",
     );

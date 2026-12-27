@@ -31,6 +31,7 @@ export interface Contribution {
   values: Units;
   by: Map<string, string>;
   fresh: Set<string>;
+  waiting?: Map<string, string>;
 }
 export function definition(config: Config, values: Units, baseline?: Baseline): Definition {
   const own: Units = new Map();
@@ -52,7 +53,13 @@ export function combine(
   definitions: Map<string, Definition>,
   previous?: Baseline,
   globalExtensions: ReadonlySet<string> = new Set(),
+  pending: ReadonlyMap<string, string[]> = new Map(),
 ): Contribution {
+  const waiting = new Map<string, string>();
+  function supplied(key: string, id: string) {
+    for (const k of waiting.keys()) if (within(k, key)) waiting.delete(k);
+    by.set(key, id);
+  }
   const values: Units = new Map();
   const by = new Map<string, string>();
   const fresh = new Set<string>();
@@ -73,22 +80,26 @@ export function combine(
       for (const key of excluded(def.exclude))
         if (kind(key) === resource && !globalExtensions.has(key)) {
           remove(values, key);
-          by.set(key, p.id);
+          supplied(key, p.id);
         }
       for (const [key, value] of def.own)
         if (kind(key) === resource && !globalExtensions.has(key)) {
           overlay(values, key, value);
-          by.set(key, p.id);
+          supplied(key, p.id);
           if (!oldNodes.has(p.id)) fresh.add(key);
           else fresh.delete(key);
         }
+      for (const key of pending.get(p.id) ?? [])
+        if (kind(key) === resource && !globalExtensions.has(key)) waiting.set(key, p.id);
     }
   }
-  return { values, by, fresh };
+  return { values, by, fresh, waiting };
 }
 export interface Decision {
   protectLocal?: boolean;
   restoreOwn?: boolean;
+  waitingFor?: string;
+  conflict?: string[];
   key: string;
   local: unknown;
   upstream: unknown;
@@ -148,6 +159,7 @@ export function compare(
     ...Object.keys(upstream),
     ...mask,
     ...previousMask,
+    ...(from.waiting?.keys() ?? []),
     ...previouslyGlobal,
     ...globalExtensions,
   ]);
@@ -167,7 +179,16 @@ export function compare(
     }
     const value = local.get(key),
       offered = source.get(key);
-    const provider = from.by.get(key);
+    const provider =
+      from.by.get(key) ??
+      ancestors(key)
+        .map((a) => from.by.get(a))
+        .find(Boolean);
+    const waitingFor =
+      from.waiting?.get(key) ??
+      (from.waiting?.size
+        ? [...from.waiting].find(([k]) => within(k, key) || within(key, k))?.[1]
+        : undefined);
     const resumed = previouslyGlobal.has(key);
     const localChange = !!previous && !resumed && localChanges.has(key);
     const sourceChange = !!previous && !resumed && sourceChanges.has(key);
@@ -188,7 +209,8 @@ export function compare(
       !existingOwn &&
       !upstream[key] &&
       !previous.installed.includes(key);
-    if (resumed) {
+    if (waitingFor) group = "review";
+    else if (resumed) {
       const wanted = !ex && (existingOwn || source.has(key));
       if (wanted !== local.has(key) || !!ex !== wasExcluded) group = "review";
       else if (!wanted && !ex) continue;
@@ -218,11 +240,19 @@ export function compare(
         choice = "inherit";
       } else group = "review";
     } else choice = ex ? "delete" : existingOwn ? "override" : "inherit";
-    const signature = fingerprint([localHashes[key], sourceHashes[key], provider, ex, group]);
+    const signature = fingerprint([
+      localHashes[key],
+      sourceHashes[key],
+      provider,
+      ex,
+      group,
+      waitingFor,
+    ]);
     const pick = selected.get(key);
     const protectLocal =
       local.has(key) && !source.has(key) && (first || existingOwn || !before[key]);
     if (
+      !waitingFor &&
       pick?.signature === signature &&
       !(pick.choice === "inherit" && protectLocal) &&
       (pick.choice !== "override" || local.has(key) || restoreOwn)
@@ -235,7 +265,8 @@ export function compare(
       protectLocal,
       restoreOwn,
       local: value,
-      upstream: offered,
+      ...(waitingFor ? { waitingFor } : {}),
+      upstream: waitingFor ? undefined : offered,
       provider,
       localChange,
       sourceChange,

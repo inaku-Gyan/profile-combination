@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { findNodeAtLocation, getNodeValue, type Node, type JSONPath } from "jsonc-parser";
 import {
   fromSettings,
+  isExtension,
   object,
   prefix,
   reason,
@@ -13,8 +14,8 @@ import {
   type Source,
   type TextSpan,
 } from "./config.js";
-import { bindingKey, trace, type Bindings } from "./graph.js";
-import { buildPlan, definitions, direct, extensionProblem } from "./plan.js";
+import { bindingKey, type Bindings } from "./graph.js";
+import { preview } from "./plan.js";
 import {
   builtIn,
   candidates,
@@ -25,7 +26,7 @@ import {
 } from "./profiles.js";
 import {
   bindingPath,
-  eligible,
+  globalExclusionMessage,
   fileOf,
   readBindings,
   readSnapshot,
@@ -33,7 +34,7 @@ import {
   type Snapshot,
 } from "./snapshot.js";
 import { stateKey } from "./state.js";
-import { language } from "./units.js";
+import { language, showKey, pathOf } from "./units.js";
 
 export type Category = "error" | "warning" | "blocker";
 export interface Finding {
@@ -157,49 +158,30 @@ function references(catalog: Catalog, bindings: Bindings, report: ReportIssue) {
 }
 
 function readiness(snap: Snapshot, report: ReportIssue) {
-  const defs = definitions(snap);
-  const conflicts = new Set<string>();
-  for (const item of snap.items.values()) {
-    if (!eligible(item)) continue;
-    const p = item.p;
-    let graph;
-    try {
-      graph = trace(snap.catalog, p, snap.bindings);
-    } catch {
-      // The field-level checks already reported the broken node or edge.
-      continue;
-    }
-    const blocked = (message: string) => report(p, "blocker", message, [sourcesKey], true);
-    try {
-      for (const c of direct(graph, snap)) {
-        const key = JSON.stringify(c.path);
-        if (conflicts.has(key)) continue;
-        conflicts.add(key);
-        const names = c.path.map((id) => snap.items.get(id)!.p.name);
-        const child = snap.items.get(c.path.at(-1)!)!.p;
-        report(
-          child,
-          "blocker",
-          "Direct changes on the same path stop sync. Review " +
-            names.join(" → ") +
-            " in Sync Profiles.",
-          [sourcesKey],
-          true,
-        );
-      }
-      if (
-        p.config.sources.some((s) => s.extensions) ||
-        item.state?.definition.sources.some((s) => s.extensions)
-      ) {
-        const problem = extensionProblem(graph, snap);
-        if (problem) blocked(problem);
-        if (problem && !p.sharedExtensions) continue;
-      }
-      const plan = buildPlan(snap, graph, defs);
-      for (const [id, message] of plan.ops.skipped) blocked(id + " · " + message);
-    } catch (error) {
-      blocked(reason(error));
-    }
+  const batch = preview(snap);
+  for (const conflict of batch.conflicts) {
+    const p = snap.items.get(conflict.path.at(-1)!)!.p;
+    const names = conflict.path.map((id) => snap.items.get(id)!.p.name);
+    const key = conflict.key;
+    const path = isExtension(key) ? [sourcesKey] : pathOf(key);
+    report(
+      p,
+      "blocker",
+      "Choose how to resolve " + showKey(key) + " in Sync Profiles. " + names.join(" → "),
+      Object.hasOwn(p.data, path[0]!) ? path : [sourcesKey],
+      true,
+    );
+  }
+  for (const [id, problem] of batch.errors) {
+    const p = snap.items.get(id)!.p;
+    // Invalid references and files already have precise diagnostics.
+    if (p.problems.length || problem === "A required profile is unavailable.") continue;
+    if (
+      ![...snap.items.values()].some(
+        (item) => item.p.problems.length && problem.startsWith(item.p.name + ": "),
+      )
+    )
+      report(p, "blocker", problem, [sourcesKey], true);
   }
 }
 
@@ -276,6 +258,16 @@ export async function validate(
   for (const p of profiles.values()) {
     for (const message of p.problems.slice(initial.get(p)))
       report(p, "error", message, [stateKey], true);
+    const exclude = p.data[prefix + "exclude"];
+    if (!p.sharedSettings && object(exclude) && Array.isArray(exclude.extensions))
+      exclude.extensions.forEach((entry: unknown, index: number) => {
+        if (isExtension(entry) && snap.globalExtensions.has(entry.toLowerCase()))
+          report(p, "error", globalExclusionMessage(entry), [
+            prefix + "exclude",
+            "extensions",
+            index,
+          ]);
+      });
     if (invalid.has(p) && !p.problems.length) p.problems.push("Invalid configuration.");
   }
   if (!invalid.has(base)) readiness(snap, report);

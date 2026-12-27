@@ -10,7 +10,7 @@ const api = acquireVsCodeApi();
 const app = document.querySelector<HTMLElement>("#app")!;
 let state: View;
 let selected = "";
-let mode: "manage" | "sync" = "manage";
+let mode: "manage" | "sync" | "restore" = "manage";
 let busy = false;
 let error = "";
 let focusId = "";
@@ -51,12 +51,14 @@ function send(action: string, data: Record<string, unknown> = {}) {
   app.inert = true;
   api.postMessage({ action, ...data });
 }
-function setMode(next: typeof mode) {
+function setMode(next: typeof mode, id?: string) {
   if (dirty && next !== "manage") {
     error = "Save or discard your profile edits before reviewing changes.";
     render();
     return;
   }
+  const operation = next === "restore" ? "restore" : "sync";
+  if (operation !== state.mode || id) send("mode", { mode: operation, id });
   mode = next;
   error = "";
   window.scrollTo(0, 0);
@@ -78,41 +80,42 @@ function select(p: Profile) {
   render();
 }
 function sidebar() {
-  const recovery = state.conflicts.length > 0;
   const list = el(
     "aside",
     "",
     el(
       "h2",
       "small",
-      mode === "manage" ? "Local profiles" : recovery ? "Restore profiles" : "Sync targets",
+      mode === "restore" ? "Restore profiles" : mode === "sync" ? "All targets" : "Local profiles",
     ),
   );
   for (const p of state.profiles) {
-    if (mode === "sync" && !(recovery ? p.affected : p.eligible)) continue;
+    if (mode === "sync" && !p.eligible && !p.blocked) continue;
     const node =
       mode === "manage"
         ? button(p.name, () => select(p), "name" + (p.id === selected ? " active" : ""))
-        : checkbox(
-            p.name,
-            recovery ? p.restore : p.selected,
-            (checked) => send(recovery ? "restore" : "target", { id: p.id, checked }),
-            !!p.problems.length || (recovery && !p.restorable),
-          );
+        : mode === "restore"
+          ? checkbox(
+              p.name,
+              p.restore,
+              (checked) => send("restore", { id: p.id, checked }),
+              !p.restorable && !p.restore,
+            )
+          : button(
+              p.name,
+              () => document.getElementById("target-" + p.id)?.scrollIntoView({ block: "start" }),
+              "name",
+            );
     const row = div("side-entry", node);
     if (p.builtin) row.append(tag("Built-in"));
-    if (p.problems.length || p.blocked) row.append(tag("Check"));
+    if (mode === "restore" && p.restoreProblem) row.append(note(p.restoreProblem));
+    else if (p.problems.length || p.blocked || p.invalidExclusions.length) row.append(tag("Check"));
+    else if (mode === "sync" && p.affected) row.append(tag("Conflict"));
     list.append(row);
   }
   if (list.children.length === 1) list.append(note("No configured targets."));
-  if (mode === "sync")
-    list.append(
-      note(
-        recovery
-          ? "Choose the profiles to restore. Other profiles keep their edits."
-          : "Only selected targets apply inheritance.",
-      ),
-    );
+  if (mode === "restore")
+    list.append(note("Choose one or more profiles to preview. Others keep their edits."));
   return list;
 }
 function reference(p: Profile): Reference {
@@ -266,7 +269,20 @@ function manage(p: Profile) {
   const panel = el("main");
   const open = button("Open JSON", () => send("json", { id: p.id }));
   open.disabled = dirty;
-  panel.append(div("line", el("h2", "grow", p.name), open));
+  const restore = button("Preview restore", () => setMode("restore", p.id));
+  restore.disabled = dirty || !p.restorable;
+  panel.append(div("line", el("h2", "grow", p.name), open, restore));
+  if (p.restoreProblem) panel.append(note(p.restoreProblem));
+  const inventory = el("section", "", el("h3", "", "Installed extensions"));
+  for (const [label, ids] of [
+    [p.sharedExtensions ? "Shared with Default" : "Owned", p.owned],
+    ["Inherited", p.inherited],
+    ["Provided globally", state.globalExtensions],
+  ] as const) {
+    if (!ids.length) continue;
+    inventory.append(extensionList(p.id + label, label, ids));
+  }
+  if (inventory.children.length > 1) panel.append(inventory);
   if (p.problems.length) {
     for (const msg of p.problems) panel.append(alertBox(msg));
     return panel;
@@ -281,7 +297,14 @@ function manage(p: Profile) {
     );
     return panel;
   }
-  if (p.blocked) {
+  if (p.invalidExclusions.length)
+    panel.append(
+      alertBox(
+        "Remove these globally managed IDs from exclusions or turn off sharing in VS Code · " +
+          p.invalidExclusions.join(", "),
+      ),
+    );
+  if (p.blocked && !p.invalidExclusions.length) {
     panel.append(alertBox(p.blocked));
     if (p.blocked.includes("Rebind"))
       panel.append(button("Review binding", () => send("rebind", { id: p.id, config: draft })));
@@ -330,7 +353,7 @@ function manage(p: Profile) {
     "tools",
     save,
     discard,
-    button("Preview sync", () => setMode("sync")),
+    button("Preview sync for all", () => setMode("sync")),
   );
   panel.append(controls);
   const plan = state.plans.find((v) => v.id === p.id);
@@ -362,10 +385,29 @@ function value(x: unknown, key: string) {
 }
 function decision(plan: Plan, row: Row) {
   const node = div("change");
+  if (row.waitingFor) {
+    node.append(
+      el("strong", "", row.label),
+      note("Waiting for a decision in " + row.waitingFor + "."),
+    );
+    return node;
+  }
+  if (row.conflict) {
+    node.classList.add("conflict");
+    node.append(
+      div(
+        "line",
+        tag(row.choice ? "Conflict resolved" : "Conflict"),
+        text(row.conflict.join(" → ")),
+      ),
+    );
+  }
   const action = row.skip
-    ? "Skipped"
+    ? "Blocked"
     : row.choice === "override"
-      ? "Keep"
+      ? row.restoreOwn
+        ? "Reinstall"
+        : "Keep"
       : row.choice === "delete" || (row.choice === "inherit" && row.upstream === undefined)
         ? "Remove"
         : row.local === undefined && row.upstream !== undefined
@@ -386,7 +428,7 @@ function decision(plan: Plan, row: Row) {
     heading,
     div(
       "columns",
-      div("grow", note("Target"), value(row.local, row.key)),
+      div("grow", note(plan.restore ? "Current" : "Target"), value(row.local, row.key)),
       div(
         "grow",
         note((plan.restore ? "Restored" : "Source") + (row.provider ? " · " + row.provider : "")),
@@ -395,6 +437,10 @@ function decision(plan: Plan, row: Row) {
     ),
   );
   if (row.skip) node.append(alertBox(row.skip));
+  if (row.restoreOwn)
+    node.append(
+      note("Previously owned before global sharing. Choose Reinstall to keep it as your own."),
+    );
   if (!plan.restore) {
     const controls = div("tools decisions");
     for (const choice of ["inherit", "override", "delete"] as const) {
@@ -404,7 +450,9 @@ function decision(plan: Plan, row: Row) {
             ? "Restore inheritance"
             : "Inherit"
           : choice === "override"
-            ? "Override"
+            ? row.restoreOwn
+              ? "Reinstall"
+              : "Override"
             : "Delete & exclude";
       const id = JSON.stringify([plan.id, row.key, choice]);
       const b = button(
@@ -417,7 +465,7 @@ function decision(plan: Plan, row: Row) {
         label + " · " + row.label,
       );
       b.disabled =
-        (choice === "override" && row.local === undefined) ||
+        (choice === "override" && row.local === undefined && !row.restoreOwn) ||
         (choice === "inherit" && !!row.protectLocal);
       b.setAttribute("aria-pressed", String(choice === row.choice));
       b.dataset.choice = id;
@@ -444,8 +492,15 @@ function changes(plan: Plan) {
     div("line", el("h2", "grow", plan.name), tag(plan.restore ? "Restore" : "Sync")),
     chain(plan),
   );
-  for (const msg of plan.notes) part.append(note(msg));
-  if (plan.config) part.append(el("pre", "value", JSON.stringify(plan.config, null, 2)));
+  part.id = "target-" + plan.id;
+  for (const msg of plan.notes)
+    part.append(plan.restore && msg.includes("first time") ? alertBox(msg) : note(msg));
+  if (plan.config) {
+    const { current, restored } = plan.config;
+    for (const key of ["sources", "exclude"] as const)
+      if (JSON.stringify(current[key]) !== JSON.stringify(restored[key]))
+        part.append(configChange(key, current[key], restored[key]));
+  }
   const groups = {
     review: "Review",
     new: "New · inherit together",
@@ -462,62 +517,129 @@ function changes(plan: Plan) {
   if (!plan.rows.length) part.append(note("No item changes."));
   return part;
 }
-function review() {
-  const pane = el("main");
-  const recovery = !!state.conflicts.length;
-  if (recovery) {
-    pane.append(
-      el("h2", "", "Sync stopped"),
-      alertBox(
-        "Multiple profiles on one path changed. No profiles were written. Choose which definitions to restore.",
+function extensionList(id: string, label: string, ids: string[]) {
+  const group = details(id, label, ids.length);
+  for (const key of ids) group.append(el("code", "value", key));
+  return group;
+}
+function configChange(label: string, before: unknown, after: unknown) {
+  return div(
+    "change",
+    el("strong", "", label),
+    div(
+      "columns",
+      div("grow", note("Current"), el("pre", "value", JSON.stringify(before, null, 2))),
+      div("grow", note("Restored"), el("pre", "value", JSON.stringify(after, null, 2))),
+    ),
+  );
+}
+function checkpointChanges(metadata: View["metadata"][number]) {
+  const part = el(
+    "section",
+    "plan",
+    div("line", el("h2", "grow", metadata.name), tag("Source only")),
+    note(
+      "Only the recovery point and comparison data will change. Current settings and installations stay as they are.",
+    ),
+  );
+  const list = metadata.initial
+    ? details("initial-" + metadata.name, "First recovery point", metadata.changes.length)
+    : part;
+  for (const change of metadata.changes)
+    list.append(
+      div(
+        "change",
+        el("strong", "", change.label),
+        div(
+          "columns",
+          div("grow", note("Previous recovery point"), value(change.before, change.key)),
+          div("grow", note("Current value to record"), value(change.after, change.key)),
+        ),
       ),
     );
-    for (const c of state.conflicts)
-      pane.append(
-        div(
-          "change",
-          el("strong", "", c.path.join(" → ")),
-          note(c.path[0] + " · " + c.upstream.join(", ")),
-          note(c.path.at(-1) + " · " + c.downstream.join(", ")),
-        ),
+  if (list !== part) part.append(list);
+  for (const key of ["sources", "exclusions"] as const) {
+    const diff = metadata[key];
+    if (diff)
+      part.append(
+        div("change", el("strong", "", key), el("pre", "value", JSON.stringify(diff, null, 2))),
       );
   }
-  for (const p of state.profiles) {
-    if (p.blocked || p.problems.length)
-      pane.append(alertBox(p.name + " · " + (p.blocked ?? p.problems.join(" "))));
-  }
-  if (!state.plans.length && !recovery)
+  return part;
+}
+function review() {
+  const pane = el("main");
+  const recovery = state.mode === "restore";
+  pane.append(
+    el("h2", "", recovery ? "Restore profiles" : "Sync all profiles"),
+    note(
+      recovery
+        ? "Review what will change when each selected definition is recalculated."
+        : "Review changes from the top of each inheritance chain. All targets share one confirmation.",
+    ),
+  );
+  if (state.globalExtensions.length)
+    pane.append(extensionList("global", "Managed globally by VS Code", state.globalExtensions));
+  if (state.errors.length) {
     pane.append(
-      el("h2", "", "No targets selected"),
-      note("Choose a target or configure a profile in Manage."),
+      alertBox(
+        recovery
+          ? "Resolve the issues or deselect the affected profiles."
+          : "Sync is blocked. Fix these issues and refresh before applying changes.",
+      ),
     );
+    for (const issue of state.errors) {
+      const problem = div("line problem", el("strong", "", issue.name), text(issue.message));
+      if (!state.plans.some((p) => p.id === issue.id)) problem.id = "target-" + issue.id;
+      if (!recovery)
+        problem.append(
+          button("Manage", () => {
+            selected = issue.id;
+            setMode("manage");
+          }),
+        );
+      pane.append(problem);
+    }
+  }
+  if (state.conflicts.length) {
+    pane.append(
+      div(
+        "line",
+        el("h3", "grow", "Resolve conflicts below"),
+        button("Preview restore…", () => setMode("restore")),
+      ),
+    );
+    for (const conflict of state.conflicts)
+      pane.append(note(conflict.path.join(" → ") + " · " + conflict.key));
+  }
+  if (!state.plans.length && !state.errors.length)
+    pane.append(
+      note(
+        recovery
+          ? "Select a profile to see the changes. Nothing is selected."
+          : "No configured profiles or inherited items to sync.",
+      ),
+    );
+  for (const metadata of state.metadata) pane.append(checkpointChanges(metadata));
   for (const plan of state.plans) pane.append(changes(plan));
-  if (state.metadata.length)
-    pane.append(note("Comparison state only · " + state.metadata.join(", ")));
   if (state.plans.length) {
     pane.append(
       note(
-        "State is compressed Base64. It can include previous setting values and sync across devices.",
+        "Recovery data is readable Base64. It can include previous setting values and sync across devices.",
       ),
     );
     const apply = button(
-      recovery ? "Restore definitions" : "Apply changes",
-      () => send("apply"),
+      recovery ? "Restore selected profiles" : "Apply all changes",
+      () => send("apply", { mode: state.mode }),
       "primary",
     );
-    apply.disabled = state.pending > 0;
-    pane.append(
-      div(
-        "footer",
-        text(
-          state.pending
-            ? state.pending + (state.pending === 1 ? " choice remaining" : " choices remaining")
-            : state.plans.length +
-                (state.plans.length === 1 ? " profile ready" : " profiles ready"),
-        ),
-        apply,
-      ),
-    );
+    apply.disabled = !state.canApply;
+    const status = state.errors.length
+      ? "Blocked"
+      : state.pending
+        ? state.pending + " choices remaining"
+        : state.plans.length + (state.plans.length === 1 ? " profile ready" : " profiles ready");
+    pane.append(div("footer", text(status), apply));
   }
   return pane;
 }
@@ -539,7 +661,8 @@ function render() {
       "nav",
       "",
       button("Manage", () => setMode("manage"), mode === "manage" ? "tab active" : "tab"),
-      button("Sync preview", () => setMode("sync"), mode === "sync" ? "tab active" : "tab"),
+      button("Sync all", () => setMode("sync"), mode === "sync" ? "tab active" : "tab"),
+      button("Restore", () => setMode("restore"), mode === "restore" ? "tab active" : "tab"),
     ),
   );
   app.replaceChildren(top);
@@ -569,6 +692,7 @@ window.addEventListener(
     if (message.mode) mode = message.mode;
     if (message.view) {
       state = message.view;
+      if (mode !== "manage" || state.mode === "restore") mode = state.mode;
       dirty = false;
     }
     if (state) render();

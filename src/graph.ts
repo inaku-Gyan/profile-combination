@@ -99,28 +99,21 @@ export function layers(graph: Graph, resource: Resource) {
 
 export interface Conflict {
   path: string[];
-  upstream: string[];
-  downstream: string[];
+  key: string;
 }
 
-// Check ancestry across resources, even if a particular edge only carries settings.
-export function conflicts(graph: Graph, changed: Map<string, string[]>): Conflict[] {
-  const result: Conflict[] = [];
-  for (const child of graph.order) {
-    const downstream = changed.get(child.id);
-    if (!downstream?.length) continue;
-    const seen = new Set<string>();
-    function visit(node: Profile, path: string[]) {
-      for (const { profile: p } of graph.parents.get(node.id) ?? []) {
-        if (seen.has(p.id)) continue;
-        seen.add(p.id);
-        const ids = [p.id, ...path];
-        const upstream = changed.get(p.id);
-        if (upstream?.length) result.push({ path: ids, upstream, downstream: downstream! });
-        visit(p, ids);
-      }
+// Follow only edges which can actually deliver this resource, including diamonds.
+export function pathFrom(graph: Graph, origin: string, resource: Resource) {
+  const seen = new Set<string>();
+  function walk(p: Profile): string[] | undefined {
+    if (p.id === origin) return [p.id];
+    if (seen.has(p.id) || (resource === "extensions" && p.sharedExtensions)) return;
+    seen.add(p.id);
+    for (const edge of graph.parents.get(p.id) ?? []) {
+      if (!edge.source[resource]) continue;
+      const path = walk(edge.profile);
+      if (path) return [...path, p.id];
     }
-    visit(child, [child.id]);
   }
-  return result;
+  return walk(graph.root);
 }

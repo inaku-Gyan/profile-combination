@@ -145,10 +145,43 @@ suite("Desktop profiles", () => {
     }
     await session.handle({ action: "refresh" }, ui);
     assert.equal(session.view().conflicts.length, 1);
-    await session.handle({ action: "restore", id: "bb22", checked: true }, ui);
-    await session.handle({ action: "apply" }, ui);
+    assert.equal(session.view().mode, "sync");
+    assert.equal(session.view().canApply, false);
+    assert.deepEqual(await vscode.commands.executeCommand("profileCombination.validate"), {
+      checked: 3,
+      errors: 0,
+      warnings: 0,
+      blockers: 1,
+    });
+    await session.handle(
+      {
+        action: "choose",
+        id: "bb22",
+        key: JSON.stringify(["editor.fontSize"]),
+        choice: "override",
+      },
+      ui,
+    );
+    assert.equal(session.view().canApply, true);
+    await session.handle({ action: "mode", mode: "restore", id: "bb22" }, ui);
+    await session.handle({ action: "apply", mode: "restore" }, ui);
     assert.equal((await current())["editor.fontSize"], 14);
     assert.equal((await current("aa11"))["editor.fontSize"], 16);
+    assert.equal((await api.session()).view().mode, "restore");
+    await vscode.commands.executeCommand("profileCombination.sync");
+    assert.equal(api.session().view().conflicts.length, 0);
+    await vscode.commands.executeCommand("profileCombination.restore");
+    const restore = api.session();
+    assert.equal(restore.view().mode, "restore");
+    assert.deepEqual(restore.view().plans, []);
+    assert.equal(restore.view().canApply, false);
+    await restore.handle({ action: "restore", id: "aa11", checked: true }, ui);
+    assert.equal(restore.view().plans.length, 1);
+    assert.equal(restore.view().plans[0].restore, true);
+    assert.equal(restore.view().plans[0].name, "Base");
+    await restore.handle({ action: "apply", mode: "restore" }, ui);
+    assert.equal((await current("aa11"))["editor.fontSize"], 14);
+    assert.equal((await current())["editor.fontSize"], 14);
   });
 });
 

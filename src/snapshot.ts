@@ -91,14 +91,17 @@ export async function readSnapshot(
     try {
       if (p.id !== builtIn && !p.sharedSettings) state = decode(p.data);
     } catch (e) {
+      p.uncertainScope = true;
       p.problems.push(reason(e));
     }
     if (
       p.text === undefined &&
       !p.sharedSettings &&
       Object.keys(bindings).some((key) => key.startsWith("[" + JSON.stringify(p.id) + ","))
-    )
+    ) {
+      p.uncertainScope = true;
       p.problems.push("Previously bound settings.json is missing. Restore the file first.");
+    }
     const item: Local = { p, state, skipped, raw, installed: new Map(), extensionIssue: "" };
     items.set(p.id, item);
     if (env.dirty?.(fileOf(p)))
@@ -142,6 +145,27 @@ export function globalExclusionMessage(id: string) {
   );
 }
 
+export function sourceUpdate(snap: Snapshot, id: string) {
+  const item = snap.items.get(id)!;
+  const old = item.state;
+  if (item.extensionIssue && old && Object.keys(old.result).some((k) => !k.startsWith("["))) return;
+  const next = sourceState(item, snap.globalExtensions);
+  if (
+    old?.globalExtensions &&
+    fingerprint([
+      old.result,
+      [old.definition.sources, old.definition.exclude],
+      old.globalExtensions,
+    ]) ===
+      fingerprint([
+        next.result,
+        [next.definition.sources, next.definition.exclude],
+        next.globalExtensions,
+      ])
+  )
+    return;
+  return next;
+}
 export function sourceState(item: Local, globalExtensions: ReadonlySet<string>): State {
   const { p, raw } = item;
   const own = new Map(raw);

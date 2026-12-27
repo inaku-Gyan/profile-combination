@@ -1,109 +1,42 @@
-import { apply, metadataEdit, saveConfig, type Result } from "./apply.js";
+import { apply, preflight, saveConfig, type Result } from "./apply.js";
 import { check, object } from "./config.js";
 import { type Selection } from "./merge.js";
 import { preview, type Batch } from "./plan.js";
 import { builtIn } from "./profiles.js";
-import { eligible, fileOf, snapshot, type Environment, type Snapshot } from "./snapshot.js";
-import { checkpoint } from "./state.js";
-import { showKey } from "./units.js";
-
-function display(
-  snap: Snapshot,
-  batch: Batch,
-  targets: Set<string>,
-  restore: Set<string>,
-  results: Result[],
-) {
-  const affected = new Set(batch.conflicts.flatMap((c) => [c.path[0], c.path.at(-1)]));
-  const name = (id: string) => snap.items.get(id)?.p.name ?? id;
-  return {
-    profiles: [...snap.items.values()].map((item) => {
-      const { p, state } = item;
-      return {
-        id: p.id,
-        name: p.name,
-        builtin: p.id === builtIn,
-        shared: p.sharedSettings,
-        sharedExtensions: p.sharedExtensions,
-        problems: p.problems,
-        config: p.config,
-        eligible: eligible(item),
-        selected: targets.has(p.id),
-        affected: affected.has(p.id),
-        restorable: p.id !== builtIn && !p.sharedSettings && !!checkpoint(state),
-        restore: restore.has(p.id),
-        blocked: batch.errors.get(p.id),
-        extensionIssue: item.extensionIssue,
-      };
-    }),
-    metadata: [...batch.metadata].filter((id) => metadataEdit(snap, id)).map(name),
-    pending: batch.pending,
-    results,
-    conflicts: batch.conflicts.map((c) => ({
-      path: c.path.map(name),
-      upstream: c.upstream.map(showKey),
-      downstream: c.downstream.map(showKey),
-    })),
-    plans: batch.plans.map((plan) => ({
-      id: plan.item.p.id,
-      name: plan.item.p.name,
-      notes: plan.notes,
-      restore: plan.restore,
-      chain: plan.graph.order.map((p) => ({
-        name: p.name,
-        sources: plan.graph.parents.get(p.id)!.map((e) => e.profile.name),
-      })),
-      config: plan.restore
-        ? {
-            current: { sources: plan.item.p.config.sources, exclude: plan.item.p.config.exclude },
-            restored: {
-              sources: plan.state.definition.sources,
-              exclude: plan.state.definition.exclude,
-            },
-          }
-        : undefined,
-      rows: plan.rows.map((r) => ({
-        ...r,
-        label: showKey(r.key),
-        provider: r.provider ? name(r.provider) : undefined,
-        skip: plan.ops.skipped.get(r.key),
-      })),
-    })),
-  };
-}
-export type View = ReturnType<typeof display>;
+import { fileOf, snapshot, type Environment, type Snapshot } from "./snapshot.js";
+import { confirmation, display } from "./review.js";
+export type { View } from "./review.js";
 export interface Interaction {
-  confirm: (title: string, detail: string) => Promise<boolean>;
+  confirm: (title: string, detail: string, label?: string) => Promise<boolean>;
   open: (path: string, exists: boolean) => Promise<void>;
 }
 
 export class Session {
   private snap: Snapshot;
-  private targets = new Set<string>();
+  private recovery = false;
   private restore = new Set<string>();
   private decisions = new Map<string, Map<string, Selection>>();
   private batch!: Batch;
   private results: Result[] = [];
-  constructor(snap: Snapshot) {
+  constructor(snap: Snapshot, recovery = false) {
+    this.recovery = recovery;
     this.snap = snap;
     this.reset(snap);
   }
-  static async start(env: Environment) {
-    return new Session(await snapshot(env));
+  static async start(env: Environment, recovery = false) {
+    return new Session(await snapshot(env), recovery);
   }
   private reset(snap: Snapshot) {
     this.snap = snap;
-    this.targets = new Set([...snap.items.values()].filter(eligible).map((i) => i.p.id));
     this.restore.clear();
     this.decisions.clear();
     this.recalculate();
   }
   private recalculate() {
-    this.batch = preview(this.snap, {
-      targets: this.targets,
-      restore: this.restore,
-      decisions: this.decisions,
-    });
+    this.batch = preview(
+      this.snap,
+      this.recovery ? { restore: this.restore } : { decisions: this.decisions },
+    );
     for (const plan of this.batch.plans) {
       const chosen = this.decisions.get(plan.item.p.id);
       if (!chosen) continue;
@@ -115,7 +48,7 @@ export class Session {
     }
   }
   view() {
-    return display(this.snap, this.batch, this.targets, this.restore, this.results);
+    return display(this.snap, this.batch, this.restore, this.results);
   }
   async handle(message: unknown, ui: Interaction): Promise<void> {
     check(object(message) && typeof message.action === "string", "Invalid request.");
@@ -126,28 +59,36 @@ export class Session {
       this.reset(await snapshot(snap.env));
       return;
     }
+    if (action === "mode") {
+      check(message.mode === "sync" || message.mode === "restore", "Unknown preview mode.");
+      const fresh = await snapshot(snap.env);
+      this.recovery = message.mode === "restore";
+      this.reset(fresh);
+      if (this.recovery && typeof id === "string") {
+        check(fresh.items.has(id), "Unknown profile.");
+        this.restore.add(id);
+        this.recalculate();
+      }
+      return;
+    }
     if (action === "apply") {
-      const recovery = this.batch.conflicts.length > 0;
+      const batch = this.batch;
+      const view = this.view();
       check(
-        !this.batch.pending && this.batch.plans.length > 0,
+        view.canApply && (message.mode === undefined || message.mode === batch.mode),
         "Complete the preview before applying.",
       );
-      const targets = this.batch.plans.map((p) => p.item.p.name).join(", ");
-      const metadata = this.view().metadata;
-      const summary =
-        "Updates will apply to " +
-        targets +
-        (metadata.length
-          ? "\nOnly the comparison state will change in " + metadata.join(", ")
-          : "") +
-        "\nThe state is readable Base64 and may sync with your settings. Review any extension installs and removals.";
+      await preflight(snap, batch);
+      const recovery = batch.mode === "restore";
       if (
         await ui.confirm(
-          recovery ? "Restore the selected definitions?" : "Apply the reviewed changes?",
-          summary,
+          recovery ? "Restore the selected profiles?" : "Apply all reviewed changes?",
+          confirmation(batch, view),
+          recovery ? "Restore selected profiles" : "Apply changes",
         )
       ) {
-        this.results = await apply(snap, this.batch);
+        check(this.batch === batch, "The preview changed. Review it again.");
+        this.results = await apply(snap, batch);
         this.reset(await snapshot(snap.env));
       }
       return;
@@ -180,20 +121,19 @@ export class Session {
       ];
       return;
     }
-    if (action === "target" || action === "restore") {
-      const set = action === "target" ? this.targets : this.restore;
-      if (message.checked === true) set.add(id);
-      else set.delete(id);
-      if (!set.has(id)) this.decisions.delete(id);
+    if (action === "restore") {
+      check(this.recovery, "Open the restore preview first.");
+      if (message.checked === true) this.restore.add(id);
+      else this.restore.delete(id);
     } else if (action === "choose") {
       const entry = this.batch.plans.find((p) => p.item.p.id === id);
       const row = entry?.rows.find((r) => r.key === message.key);
-      check(row && !entry!.restore, "Unknown decision.");
+      check(row && !entry!.restore && !row.waitingFor, "Unknown decision.");
       const pick = message.choice;
       check(
         (pick === "inherit" && !row.protectLocal) ||
           pick === "delete" ||
-          (pick === "override" && row.local !== undefined),
+          (pick === "override" && (row.local !== undefined || row.restoreOwn)),
         "Invalid decision.",
       );
       const choices = this.decisions.get(id) ?? new Map<string, Selection>();

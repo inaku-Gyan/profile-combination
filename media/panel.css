@@ -278,6 +278,19 @@ summary {
   cursor: pointer;
   font-weight: 500;
 }
+.change.conflict {
+  border-inline-start: 3px solid var(--vscode-editorWarning-foreground, #da9c39);
+}
+.problem {
+  margin: 8px 0;
+}
+.side-entry .note {
+  flex-basis: 100%;
+  margin: 0 0 6px 6px;
+}
+.plan {
+  scroll-margin-top: 16px;
+}
 .decisions {
   gap: 5px;
 }

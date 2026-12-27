@@ -29,6 +29,7 @@ export interface Profile {
   data: Document;
   config: Config;
   problems: string[];
+  uncertainScope?: boolean;
 }
 export interface Catalog {
   profiles: Map<string, Profile>;
@@ -170,8 +171,13 @@ export async function discover(user: string, application: Iterable<string> = [])
     try {
       if (p.sharedSettings) p.data = base.data;
       else if (p.text !== undefined) p.data = parseSettings(p.text);
-      if (p !== base && !p.sharedSettings) p.config = fromSettings(p.data);
+      if (p !== base && !p.sharedSettings)
+        p.config = fromSettings(p.data, ([field], msg) => {
+          if (field === "sources") p.uncertainScope = true;
+          p.problems.push(msg);
+        });
     } catch (e) {
+      p.uncertainScope = true;
       p.problems.push(reason(e));
     }
     const key = p.config.id;
@@ -210,6 +216,7 @@ async function readProfile(
     await checkDir(dir);
     if (!sharedSettings) p.text = await readOptional(join(dir, "settings.json"));
   } catch (e) {
+    p.uncertainScope = true;
     p.problems.push(reason(e));
   }
   return p;

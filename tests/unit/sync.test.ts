@@ -3,7 +3,7 @@ import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { apply, saveConfig } from "../../src/apply.js";
 import { config, prefix } from "../../src/config.js";
-import { preview, type Batch, type Request } from "../../src/plan.js";
+import { preview, type Batch } from "../../src/plan.js";
 import { snapshot } from "../../src/snapshot.js";
 import { checkpoint, decode, stateKey } from "../../src/state.js";
 import { unit } from "../../src/units.js";
@@ -21,8 +21,7 @@ function choose(b: Batch, choice: Choice = "inherit") {
     );
   return { decisions };
 }
-const only = (...ids: string[]): Request => ({ targets: new Set(ids) });
-test("a preview makes no changes. Partial sync follows unopened intermediates, updates state only and is idempotent", async () => {
+test("full preview is read-only and applies unopened intermediates before their children", async () => {
   const f = await fixture({
     Base: { font: 14 },
     Web: sources("Base"),
@@ -31,12 +30,12 @@ test("a preview makes no changes. Partial sync follows unopened intermediates, u
   const before = await readFile(f.path("Work"), "utf8");
   const s = await snapshot(f.env);
   expect(preview(s).plans.map((p) => p.item.p.name)).toEqual(["Web", "Work"]);
-  const b = preview(s, only("Work"));
+  const b = preview(s);
   expect(await readFile(f.path("Work"), "utf8")).toBe(before);
   expect(b.plans[0]?.final.get(unit("font"))).toBe(14);
   const result = await apply(s, b);
   expect(result.every((r) => r.ok)).toBe(true);
-  expect((await f.get("Web")).font).toBeUndefined();
+  expect((await f.get("Web")).font).toBe(14);
   expect((await f.get("Base")).font).toBe(14);
   const data = await f.get("Work");
   expect(data.font).toBe(14);
@@ -44,7 +43,7 @@ test("a preview makes no changes. Partial sync follows unopened intermediates, u
   expect(state.definition.own.has(unit("font"))).toBe(false);
   expect(state.definition.own.get(unit("local"))).toBe(2);
   const next = await snapshot(f.env);
-  const repeat = preview(next, only("Work"));
+  const repeat = preview(next);
   expect(repeat.plans[0]!.rows.every((r) => r.group === "unchanged")).toBe(true);
   await apply(next, repeat);
   expect((await f.get("Work"))[stateKey]).toBe(data[stateKey]);
@@ -89,7 +88,7 @@ test.each([undefined, []])(
   },
 );
 
-test("stale source, broken branch and dirty editor do not alter affected targets", async () => {
+test("a broken branch prevents every write, including independent targets", async () => {
   const f = await fixture({
     X: { font: 14 },
     Y: sources("X"),
@@ -101,10 +100,9 @@ test("stale source, broken branch and dirty editor do not alter affected targets
   const b = preview(s);
   expect(b.errors.has("Z")).toBe(true);
   await f.put("X", { font: 22 });
-  const out = await apply(s, b);
-  expect(out.find((r) => r.name === "Y")?.ok).toBe(false);
+  await expect(apply(s, b)).rejects.toThrow();
   expect(await f.get("Y")).toEqual(sources("X"));
-  expect((await f.get("Good")).ok).toBe(true);
+  expect((await f.get("Good")).ok).toBeUndefined();
   const dirty = await snapshot({ ...f.env, dirty: (path) => path === f.path("Y") });
   expect(preview(dirty).errors.has("Y")).toBe(true);
 });
@@ -172,11 +170,12 @@ test("partial CLI failure keeps a complete recovery point. Retry never repeats s
   expect(results.some((r) => !r.ok)).toBe(true);
   const partial = decode(await f.get("B"))!;
   expect(checkpoint(partial)).toEqual(decode({ [stateKey]: old })?.definition);
-  expect(partial.pending).toEqual(["x.error"]);
+  expect((await f.get("B"))[stateKey]).toBe(old);
   fail = false;
   const retry = await snapshot(env);
   const second = preview(retry);
-  expect(second.pending).toBe(1);
+  // The completed install is visible, but its ownership still needs confirmation.
+  expect(second.pending).toBe(2);
   expect((await apply(retry, preview(retry, choose(second)))).every((r) => r.ok)).toBe(true);
   expect(calls).toEqual(["x.ok", "x.error", "x.error"]);
   expect(decode(await f.get("B"))!.pending).toEqual([]);
@@ -196,7 +195,7 @@ test("saving a new source binds it locally and a rebind cannot authorize a diffe
   expect(preview(await snapshot(f.env)).errors.size).toBe(0);
 });
 
-test("new global merge rules do not turn inherited values of an unselected intermediate into overrides", async () => {
+test("new global merge rules do not turn inherited values of an intermediate into overrides", async () => {
   const f = await fixture({
     Default: {},
     A: { options: { font: 14 } },
@@ -207,7 +206,7 @@ test("new global merge rules do not turn inherited values of an unselected inter
   await apply(original, preview(original));
   await f.put("Default", { "profileCombination.mergeRules": { options: "deep" } });
   await f.put("A", { ...(await f.get("A")), options: { font: 16 } });
-  const result = preview(await snapshot(f.env), only("C"));
+  const result = preview(await snapshot(f.env));
   expect(result.conflicts).toEqual([]);
   expect(result.plans[0]?.rows.find((r) => r.key === unit(["options", "font"]))?.upstream).toBe(16);
 });

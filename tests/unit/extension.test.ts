@@ -12,7 +12,7 @@ const host = vi.hoisted(() => ({
 
 vi.mock("vscode", () => host);
 
-test("activation registers only validation, management and sync without starting any of them", () => {
+test("activation registers validation, management, sync and restore without starting any of them", () => {
   const registration = { dispose: vi.fn() };
   host.commands.registerCommand.mockReturnValue(registration);
   const subscriptions: Disposable[] = [];
@@ -20,11 +20,12 @@ test("activation registers only validation, management and sync without starting
 
   expect(host.window.showInformationMessage).not.toHaveBeenCalled();
   expect(subscriptions).toContain(registration);
-  expect(host.commands.registerCommand).toHaveBeenCalledTimes(3);
+  expect(host.commands.registerCommand).toHaveBeenCalledTimes(4);
 
   expect(host.commands.registerCommand.mock.calls.map(([id]) => id)).toEqual([
     "profileCombination.validate",
     "profileCombination.manage",
     "profileCombination.sync",
+    "profileCombination.restore",
   ]);
 });

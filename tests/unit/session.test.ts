@@ -87,8 +87,8 @@ test("blocked names and dependent targets stay untouched even with explicit ID r
   const s = await snapshot(env),
     b = preview(s);
   expect(b.errors.has("B")).toBe(true);
-  await apply(s, b);
-  expect((await f.get("C")).font).toBe(17);
+  await expect(apply(s, b)).rejects.toThrow();
+  expect((await f.get("C")).font).toBeUndefined();
   expect((await f.get("fake"))[stateKey]).toBeUndefined();
   expect((await f.get("B"))[stateKey]).toBeUndefined();
   expect(runner).not.toHaveBeenCalled();
@@ -121,7 +121,7 @@ test("missing extension manifest is safe for a new target, never treated as remo
   expect(blocked.errors.get("B")).toContain("Cannot verify");
 });
 
-test("removing a parent selection recalculates only related rows in the child", async () => {
+test("a child decision must wait for its parent and partial sync is rejected", async () => {
   const f = await fixture({
     A: { font: 14 },
     B: { font: 16, ...sources("A") },
@@ -129,7 +129,11 @@ test("removing a parent selection recalculates only related rows in the child", 
   });
   const session = await Session.start(f.env),
     ui = interaction();
-  await session.handle({ action: "choose", id: "C", key: unit("font"), choice: "override" }, ui);
+  expect(session.view().plans[1]?.rows[0]?.waitingFor).toBe("B");
+  await expect(session.handle({ action: "target", id: "B", checked: false }, ui)).rejects.toThrow();
+  await expect(
+    session.handle({ action: "choose", id: "C", key: unit("font"), choice: "override" }, ui),
+  ).rejects.toThrow();
   await session.handle({ action: "choose", id: "B", key: unit("font"), choice: "inherit" }, ui);
   const child = session.view().plans.find((p) => p.id === "C")!;
   expect(child.rows[0]).toMatchObject({ upstream: 14, choice: undefined });

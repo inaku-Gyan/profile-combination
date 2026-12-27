@@ -38,7 +38,8 @@ test.each([["A"], ["B"], ["A", "B"]])(
     const snap = await snapshot(f.env);
     const b = preview(snap);
     expect(b.conflicts[0]?.path).toEqual(["A", "B"]);
-    expect(b.plans).toEqual([]);
+    expect(b.plans.map((p) => p.item.p.id).sort()).toEqual(["B", "D"]);
+    expect(b.pending).toBeGreaterThan(0);
     await expect(apply(snap, b)).rejects.toThrow();
     expect(
       await Promise.all(["A", "B", "C", "D"].map((id) => readFile(f.path(id), "utf8"))),
@@ -58,23 +59,25 @@ test.each([["A"], ["B"], ["A", "B"]])(
     expect(preview(await snapshot(f.env)).conflicts).toHaveLength(0);
   },
 );
-test("partial selection may advance a source recovery point. Recompute with its last confirmed definition, with a warning", async () => {
+test("recover an older target using the latest confirmed upstream definition with a warning", async () => {
   const f = await fixture({ A: { font: 14 }, B: sources("A"), C: sources("A") });
   const first = await snapshot(f.env);
   await apply(first, preview(first));
   await f.put("A", { ...(await f.get("A")), font: 16 });
   const update = await snapshot(f.env);
-  const req = { targets: new Set(["C"]) };
-  const change = preview(update, req).plans[0]!.rows[0]!;
+  const prior = await f.get("B");
+  const change = preview(update).plans[0]!.rows[0]!;
   await apply(
     update,
     preview(update, {
-      ...req,
       decisions: new Map([
+        ["B", new Map([[change.key, { choice: "inherit", signature: change.signature }]])],
         ["C", new Map([[change.key, { choice: "inherit", signature: change.signature }]])],
       ]),
     }),
   );
+  // Model an older target state arriving via Settings Sync.
+  await f.put("B", prior);
   expect((await f.get("B")).font).toBe(14);
   await f.put("A", { ...(await f.get("A")), font: 17 });
   await f.put("B", { ...(await f.get("B")), font: 18 });
@@ -102,12 +105,13 @@ test("Default never gets state. Its current values are used for recovery. Settin
   await g.put("B", { ...(await g.get("B")), font: 18 });
   const snap = await snapshot(g.env);
   const fix = preview(snap, restore("B"));
-  expect(fix.conflicts.length).toBe(1);
+  expect(preview(snap).conflicts.length).toBe(1);
+  expect(fix.conflicts.length).toBe(0);
   await apply(snap, fix);
   expect((await g.get("B")).font).toBe(16);
   expect(await g.get("Default")).toEqual({ font: 16 });
 });
-test("cross-resource direct edits halt sync. An unavailable VSIX prevents all recovery writes", async () => {
+test("independent changes can sync but an unavailable VSIX prevents recovery writes", async () => {
   const f = await fixture({
     A: { font: 14 },
     B: { "profileCombination.sources": [source("A", true, true)] },
@@ -124,7 +128,7 @@ test("cross-resource direct edits halt sync. An unavailable VSIX prevents all re
   await f.put("A", { ...(await f.get("A")), font: 16 });
   await writeFile(extFile, "[]");
   const fix = preview(await snapshot(f.env), restore("B"));
-  expect(fix.conflicts[0]?.downstream).toEqual(["local.tool"]);
+  expect(preview(await snapshot(f.env)).conflicts).toEqual([]);
   expect(fix.errors.get("B")).toMatch(/manually/);
   expect(fix.plans).toEqual([]);
   expect((await f.get("B")).font).toBe(14);
@@ -159,7 +163,7 @@ test("recovery re-evaluates local values and source definitions using today's me
   await f.put("B", { ...(await f.get("B")), options: { personal: 3 } });
   const conflict = await snapshot(f.env);
   const recovery = preview(conflict, restore("B"));
-  expect(recovery.conflicts).toHaveLength(1);
+  expect(recovery.conflicts).toHaveLength(0);
   expect((await apply(conflict, recovery)).every((r) => r.ok)).toBe(true);
   expect((await f.get("B")).options).toEqual({ remote: 1, personal: 2 });
   expect((await f.get("B")).other).toBeUndefined();
