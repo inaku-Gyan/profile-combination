@@ -1,7 +1,7 @@
 {
   "name": "profile-combination",
   "displayName": "Profile Combination",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "Combine desktop VS Code profiles with ordered settings and extension inheritance, a manual sync preview and conflict recovery.",
   "license": "MIT",
