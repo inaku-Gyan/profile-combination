@@ -40,6 +40,10 @@ export type Graph = {
   order: Profile[];
   bindings: Bindings;
 };
+export function bindingKey(id: string, source: Source) {
+  return JSON.stringify([id, refKey(source)]);
+}
+
 export function trace(catalog: Catalog, root: Profile, saved: Bindings = {}): Graph {
   const parents = new Map<string, Edge[]>();
   const path: Profile[] = [];
@@ -57,7 +61,7 @@ export function trace(catalog: Catalog, root: Profile, saved: Bindings = {}): Gr
     parents.set(p.id, list);
     for (const source of p.config.sources) {
       const profile = lookup(catalog, source);
-      const key = JSON.stringify([p.id, refKey(source)]);
+      const key = bindingKey(p.id, source);
       check(
         !saved[key] || saved[key] === profile.id,
         "Profile identity changed. Rebind " + refKey(source) + " in " + p.name + ".",

@@ -64,7 +64,7 @@ function observed(graph: Graph, snap: Snapshot) {
     }
   return seen;
 }
-function direct(graph: Graph, snap: Snapshot) {
+export function direct(graph: Graph, snap: Snapshot) {
   const changed = new Map<string, string[]>();
   const root = snap.items.get(graph.root.id)!;
   for (const p of graph.order) {
@@ -83,7 +83,7 @@ function direct(graph: Graph, snap: Snapshot) {
   }
   return conflicts(graph, changed);
 }
-function definitions(snap: Snapshot) {
+export function definitions(snap: Snapshot) {
   const defs = new Map<string, Definition>();
   for (const [id, item] of snap.items) {
     const { p, raw, state } = item;
@@ -99,7 +99,7 @@ function definitions(snap: Snapshot) {
   }
   return defs;
 }
-function extensionProblem(graph: Graph, snap: Snapshot) {
+export function extensionProblem(graph: Graph, snap: Snapshot) {
   const p = graph.root;
   if (p.sharedExtensions) return "Extensions are shared with Default.";
   for (const source of [p, ...layers(graph, "extensions")]) {
@@ -108,7 +108,7 @@ function extensionProblem(graph: Graph, snap: Snapshot) {
   }
   return "";
 }
-function buildPlan(
+export function buildPlan(
   snap: Snapshot,
   graph: Graph,
   defs: Map<string, Definition>,

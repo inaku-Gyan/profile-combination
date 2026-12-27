@@ -3,6 +3,7 @@ import {
   getNodeValue,
   modify,
   parseTree,
+  printParseErrorCode,
   type Node,
   type ParseError,
 } from "jsonc-parser";
@@ -40,87 +41,167 @@ export function refKey(ref: Reference) {
   if ("builtin" in ref) return "builtin:default";
   return "id" in ref ? "id:" + ref.id : "profile:" + ref.profile;
 }
-function source(v: unknown): Source {
-  fields(v, ["id", "profile", "builtin", "settings", "extensions"], "source fields");
-  const keys = ["id", "profile", "builtin"].filter((k) => Object.hasOwn(v, k));
-  check(
-    keys.length === 1 && ("builtin" in v ? v.builtin === "default" : label(v.id ?? v.profile)),
-    "Use exactly one of profile, id or builtin (default) per source.",
-  );
-  check(
-    typeof v.settings === "boolean" &&
-      typeof v.extensions === "boolean" &&
-      (v.settings || v.extensions),
-    "Specify both resource switches and enable at least one.",
-  );
-  return v as Source;
-}
-export function exclusions(v: unknown): Exclusions {
-  fields(v, ["settings", "extensions"], "exclude");
-  const { settings = [], extensions = [] } = v;
-  check(
-    Array.isArray(settings) &&
-      settings.every(
-        (x) =>
-          label(x) ||
-          (Array.isArray(x) &&
-            x.length > 0 &&
-            x.every((s) => typeof s === "string" && s.length > 0)),
-      ),
-    "Invalid setting exclusion. Use a setting name or a non-empty path.",
-  );
-  check(Array.isArray(extensions) && extensions.every(isExtension), "Invalid extension exclusion.");
-  return { settings, extensions: extensions.map((id) => id.toLowerCase()) };
-}
-export function config(v: unknown): Config {
+export type Issue = (path: (string | number)[], message: string) => void;
+const reject: Issue = (_, message) => {
+  throw new Error(message);
+};
+
+// Sync stops on the first invalid input. A read-only inspection can instead
+// collect independent errors and retain valid references for graph checks.
+export function config(v: unknown, report: Issue = reject): Config {
   fields(v, ["id", "sources", "exclude"], "profile configuration");
   const { id = "", sources = [], exclude = {} } = v;
-  check(id === "" || label(id), "Invalid custom profile ID.");
-  check(Array.isArray(sources), "Expected a list of sources.");
-  return { id, sources: sources.map(source), exclude: exclusions(exclude) };
-}
-export function fromSettings(settings: Document): Config {
-  return config({
-    id: settings[prefix + "id"],
-    sources: settings[prefix + "sources"],
-    exclude: settings[prefix + "exclude"],
-  });
-}
-export function rules(value: unknown, depth = 0): Rules {
-  check(object(value) && depth < 50, "Invalid merge rules.");
-  for (const v of Object.values(value)) {
-    if (typeof v !== "string") {
-      fields(v, ["strategy", "children"], "merge rule");
-      if (v.children !== undefined) rules(v.children, depth + 1);
+  const result: Config = { id: "", sources: [], exclude: { settings: [], extensions: [] } };
+  if (id === "" || label(id)) result.id = id;
+  else report(["id"], "Use a non-empty custom ID without leading or trailing spaces.");
+  if (!Array.isArray(sources)) report(["sources"], "Expected a list of sources.");
+  else
+    sources.forEach((source: unknown, index) => {
+      const path = ["sources", index];
+      if (!object(source)) return report(path, "Expected a source object.");
+      const refs = ["id", "profile", "builtin"];
+      const switches = ["settings", "extensions"];
+      for (const key of Object.keys(source)) {
+        if (!refs.includes(key) && !switches.includes(key))
+          report(
+            [...path, key],
+            "Unknown source field. Use a reference and both resource switches.",
+          );
+      }
+      const keys = refs.filter((k) => Object.hasOwn(source, k));
+      const valid =
+        keys.length === 1 &&
+        ("builtin" in source ? source.builtin === "default" : label(source.id ?? source.profile));
+      if (!valid)
+        report(
+          keys.length === 1 ? [...path, keys[0]!] : path,
+          "Use exactly one of profile, id or builtin (default) per source.",
+        );
+      for (const key of switches)
+        if (typeof source[key] !== "boolean")
+          report([...path, key], "Set " + key + " to true or false.");
+      if (source.settings === false && source.extensions === false)
+        report(path, "Enable settings, extensions or both for this source.");
+      if (valid) result.sources.push(source as Source);
+    });
+
+  if (!object(exclude))
+    report(["exclude"], "Expected an object with settings and extensions lists.");
+  else
+    for (const [field, items] of Object.entries(exclude)) {
+      const path = ["exclude", field];
+      if (field !== "settings" && field !== "extensions") {
+        report(path, "Unknown exclusion field. Use settings or extensions.");
+      } else if (!Array.isArray(items)) report(path, "Expected a list of exclusions.");
+      else
+        items.forEach((item: unknown, index) => {
+          if (field === "extensions") {
+            if (isExtension(item)) result.exclude.extensions.push(item.toLowerCase());
+            else report([...path, index], "Use an extension ID in publisher.name format.");
+          } else if (
+            label(item) ||
+            (Array.isArray(item) &&
+              item.length > 0 &&
+              item.every((s) => typeof s === "string" && s.length > 0))
+          )
+            result.exclude.settings.push(item);
+          else report([...path, index], "Use a setting name or a non-empty path of literal keys.");
+        });
     }
-    const s = typeof v === "string" ? v : v.strategy;
-    check(s === "replace" || s === "shallow" || s === "deep", "Unknown merge strategy.");
+  return result;
+}
+export function fromSettings(settings: Document, report?: Issue): Config {
+  return config(
+    {
+      id: settings[prefix + "id"],
+      sources: settings[prefix + "sources"],
+      exclude: settings[prefix + "exclude"],
+    },
+    report,
+  );
+}
+export function rules(value: unknown, report?: Issue): Rules {
+  let valid = true;
+  function invalid(path: string[], message: string) {
+    if (!report) throw new Error(message);
+    valid = false;
+    report(path, message);
   }
-  return value as Rules;
+  function visit(input: unknown, path: string[]) {
+    if (!object(input) || path.length >= 100) {
+      invalid(path, "Expected a merge rules object with fewer than 50 levels.");
+      return;
+    }
+    for (const [name, v] of Object.entries(input)) {
+      const here = [...path, name];
+      if (object(v)) {
+        for (const key of Object.keys(v))
+          if (key !== "strategy" && key !== "children")
+            invalid([...here, key], "Unknown merge rule field. Use strategy or children.");
+        if (v.children !== undefined) visit(v.children, [...here, "children"]);
+      }
+      const s = object(v) ? v.strategy : v;
+      if (s !== "replace" && s !== "shallow" && s !== "deep")
+        invalid(
+          object(v) && s !== undefined ? [...here, "strategy"] : here,
+          "Choose a merge strategy of replace, shallow or deep.",
+        );
+    }
+  }
+  visit(value, []);
+  return valid ? (value as Rules) : {};
 }
 
-function validateTree(node: Node, depth = 0) {
-  check(depth < 128, "JSON nesting is too deep.");
+export type TextSpan = { offset: number; length: number };
+type ParseIssue = (span: TextSpan, message: string) => void;
+
+function validateTree(node: Node, report: ParseIssue, depth = 0) {
+  if (depth >= 128) {
+    report(node, "JSON nesting is too deep.");
+    return;
+  }
   if (node.type === "object") {
     const unique = new Set<string>();
     for (const member of node.children ?? []) {
-      const key = member.children![0]!.value as string;
-      check(!unique.has(key), "Duplicate JSON key: " + key);
+      const token = member.children![0]!;
+      const key = token.value as string;
+      if (unique.has(key)) report(token, "Duplicate JSON key: " + key);
       unique.add(key);
     }
   }
-  if (node.type === "number") check(Number.isFinite(node.value), "Non-finite JSON number.");
-  for (const child of node.children ?? []) validateTree(child, depth + 1);
+  if (node.type === "number" && !Number.isFinite(node.value))
+    report(node, "Non-finite JSON number.");
+  for (const child of node.children ?? []) validateTree(child, report, depth + 1);
 }
-export function parseSettings(text: string): Document {
+
+// Positions use the text as displayed by VS Code, without a leading BOM.
+export function settingsTree(text: string, report: ParseIssue) {
   const errors: ParseError[] = [];
   const tree = parseTree(text.replace(/^\uFEFF/, ""), errors, { allowTrailingComma: true });
-  check(
-    !errors.length && tree?.type === "object",
-    "Expected a valid JSONC object. Check settings.json.",
-  );
-  validateTree(tree);
-  return getNodeValue(tree) as Document;
+  for (const e of errors) {
+    const problem = printParseErrorCode(e.error)
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .toLowerCase();
+    report(e, "Invalid JSONC. " + problem[0]!.toUpperCase() + problem.slice(1) + ".");
+  }
+  if (errors.length) return;
+  if (tree?.type !== "object") {
+    report(tree ?? { offset: 0, length: 1 }, "Expected a JSONC object in settings.json.");
+    return;
+  }
+  let valid = true;
+  validateTree(tree, (span, message) => {
+    valid = false;
+    report(span, message);
+  });
+  return valid ? tree : undefined;
+}
+
+export function parseSettings(text: string): Document {
+  const tree = settingsTree(text, (_, message) => {
+    throw new Error(message);
+  });
+  return getNodeValue(tree!) as Document;
 }
 
 export type Edit = { path: string[]; value: unknown };

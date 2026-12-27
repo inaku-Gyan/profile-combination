@@ -62,13 +62,24 @@ export function stamp(item: Local) {
   ]);
 }
 
-export async function snapshot(env: Environment): Promise<Snapshot> {
-  const catalog = await discover(env.user, env.application);
+export async function readBindings(env: Environment): Promise<Bindings> {
   const bindings: unknown = JSON.parse((await readOptional(bindingPath(env))) ?? "{}");
   check(
     object(bindings) && Object.values(bindings).every((id) => typeof id === "string"),
     "Invalid local profile bindings.",
   );
+  return bindings as Bindings;
+}
+
+export async function snapshot(env: Environment): Promise<Snapshot> {
+  return readSnapshot(env, await discover(env.user, env.application), await readBindings(env));
+}
+
+export async function readSnapshot(
+  env: Environment,
+  catalog: Catalog,
+  bindings: Bindings,
+): Promise<Snapshot> {
   const items = new Map<string, Local>();
   const global: Inventory = new Map();
   let globalIssue = "";
@@ -112,7 +123,7 @@ export async function snapshot(env: Environment): Promise<Snapshot> {
       if (p.id === builtIn) globalIssue = item.extensionIssue;
     }
   }
-  return { env, catalog, items, bindings: bindings as Bindings };
+  return { env, catalog, items, bindings };
 }
 
 export function sourceState(item: Local): State {

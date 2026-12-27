@@ -79,28 +79,75 @@ function profileFolder(root: string, value: unknown): string {
   return folder;
 }
 
-export async function discover(user: string, application: Iterable<string> = []): Promise<Catalog> {
-  user = resolve(user);
-  await checkDir(user);
+async function registry(user: string) {
   await checkDir(join(user, "globalStorage"));
-  const registry = await readOptional(join(user, "globalStorage", "storage.json"));
-  check(registry, "Cannot locate the desktop VS Code profile registry.");
-  const storage: unknown = JSON.parse(registry);
+  const text = await readOptional(join(user, "globalStorage", "storage.json"));
+  check(text, "Cannot locate the desktop VS Code profile registry.");
+  const storage: unknown = JSON.parse(text);
   check(object(storage), "Unknown profile registry format.");
   const entries = storage.userDataProfiles === undefined ? [] : storage.userDataProfiles;
   check(Array.isArray(entries), "Unknown profile registry format.");
-  const root = join(user, "profiles");
-  if (entries.length) await checkDir(root);
+  if (entries.length) await checkDir(join(user, "profiles"));
+  return entries as unknown[];
+}
+
+// Only read the registered local files here. Validation can inspect the remaining
+// profiles after an error, while sync requires an intact registry.
+export async function readProfiles(user: string, report?: (message: string) => void) {
+  user = resolve(user);
+  await checkDir(user);
   const profiles = new Map<string, Profile>();
   const names = new Map<string, number>([["Default", 1]]);
-  const aliases = new Map<string, number>();
   const ids = new Set([builtIn]);
+  profiles.set(builtIn, await readProfile(builtIn, "Default", user, false, false));
+  let entries: unknown[];
+  try {
+    entries = await registry(user);
+  } catch (error) {
+    if (!report) throw error;
+    report("Cannot read the local profile registry. Only Default could be checked.");
+    return profiles;
+  }
+  for (const [index, entry] of entries.entries()) {
+    try {
+      check(
+        object(entry) &&
+          typeof entry.name === "string" &&
+          entry.name.trim() &&
+          !/[\0\r\n]/.test(entry.name),
+        "Invalid registered profile.",
+      );
+      const name = entry.name;
+      names.set(name, (names.get(name) ?? 0) + 1);
+      const dir = profileFolder(join(user, "profiles"), entry.location);
+      const id = basename(dir);
+      check(!ids.has(id.toLowerCase()), "Duplicate native profile ID.");
+      ids.add(id.toLowerCase());
+      if (id === "agents" || entry.isInternal || entry.isTransient) continue;
+      const flags = entry.useDefaultFlags === undefined ? {} : entry.useDefaultFlags;
+      check(
+        object(flags) && Object.values(flags).every((x) => typeof x === "boolean"),
+        "Unknown sharing flags.",
+      );
+      profiles.set(
+        id,
+        await readProfile(id, name, dir, flags.settings === true, flags.extensions === true),
+      );
+    } catch (error) {
+      if (!report) throw error;
+      report("Cannot verify registry entry " + (index + 1) + ". " + reason(error));
+    }
+  }
+  for (const p of profiles.values()) {
+    if (p.id !== builtIn && names.get(p.name)! > 1)
+      p.problems.push("Duplicate or reserved name. Rename this profile in VS Code.");
+  }
+  return profiles;
+}
+
+export function sharedSettings(data: Document, application: Iterable<string> = []) {
   const shared = new Set([...application, sharedKey, "mcp"]);
-  const result: Catalog = { profiles, shared, rules: {} };
-  const base = await readProfile(builtIn, "Default", user, false, false);
-  check(!base.problems.length, "Cannot read Default settings. " + base.problems.join(" "));
-  profiles.set(builtIn, base);
-  const common = base.data[sharedKey];
+  const common = data[sharedKey];
   if (common !== undefined) {
     check(
       Array.isArray(common) && common.every((x) => typeof x === "string"),
@@ -112,41 +159,33 @@ export async function discover(user: string, application: Iterable<string> = [])
     ![...shared].some((key) => key.startsWith(prefix) && key !== prefix + "mergeRules"),
     "Profile Combination controls cannot be applied to all profiles.",
   );
-  if (base.data[prefix + "mergeRules"] !== undefined)
-    result.rules = rules(base.data[prefix + "mergeRules"]);
-  for (const entry of entries) {
-    check(
-      object(entry) &&
-        typeof entry.name === "string" &&
-        entry.name.trim() &&
-        !/[\0\r\n]/.test(entry.name),
-      "Invalid registered profile.",
-    );
-    const name = entry.name;
-    names.set(name, (names.get(name) ?? 0) + 1);
-    const dir = profileFolder(root, entry.location);
-    const id = basename(dir);
-    check(!ids.has(id.toLowerCase()), "Duplicate native profile ID.");
-    ids.add(id.toLowerCase());
-    if (id === "agents" || entry.isInternal || entry.isTransient) continue;
-    const flags = entry.useDefaultFlags === undefined ? {} : entry.useDefaultFlags;
-    check(
-      object(flags) && Object.values(flags).every((x) => typeof x === "boolean"),
-      "Unknown sharing flags.",
-    );
-    const p = await readProfile(id, name, dir, flags.settings === true, flags.extensions === true);
-    if (p.sharedSettings) p.data = base.data;
-    profiles.set(id, p);
+  return shared;
+}
+
+export async function discover(user: string, application: Iterable<string> = []): Promise<Catalog> {
+  const profiles = await readProfiles(user);
+  const base = profiles.get(builtIn)!;
+  const aliases = new Map<string, number>();
+  for (const p of profiles.values()) {
+    try {
+      if (p.sharedSettings) p.data = base.data;
+      else if (p.text !== undefined) p.data = parseSettings(p.text);
+      if (p !== base && !p.sharedSettings) p.config = fromSettings(p.data);
+    } catch (e) {
+      p.problems.push(reason(e));
+    }
     const key = p.config.id;
     if (key) aliases.set(key, (aliases.get(key) ?? 0) + 1);
   }
-  for (const p of profiles.values()) {
-    if (p.id === builtIn) continue;
-    if (names.get(p.name)! > 1)
-      p.problems.push("Duplicate or reserved name. Rename this profile in VS Code.");
+  check(!base.problems.length, "Cannot read Default settings. " + base.problems.join(" "));
+  for (const p of profiles.values())
     if ((aliases.get(p.config.id) ?? 0) > 1) p.problems.push("Duplicate custom ID: " + p.config.id);
-  }
-  return result;
+  const rawRules = base.data[prefix + "mergeRules"];
+  return {
+    profiles,
+    shared: sharedSettings(base.data, application),
+    rules: rawRules === undefined ? {} : rules(rawRules),
+  };
 }
 
 async function readProfile(
@@ -169,11 +208,7 @@ async function readProfile(
   };
   try {
     await checkDir(dir);
-    if (!sharedSettings) {
-      p.text = await readOptional(join(dir, "settings.json"));
-      if (p.text !== undefined) p.data = parseSettings(p.text);
-      if (id !== builtIn) p.config = fromSettings(p.data);
-    }
+    if (!sharedSettings) p.text = await readOptional(join(dir, "settings.json"));
   } catch (e) {
     p.problems.push(reason(e));
   }
@@ -187,12 +222,16 @@ export function writable(p: Profile) {
   );
 }
 
-export function lookup(catalog: Catalog, ref: Reference): Profile {
-  const matches = [...catalog.profiles.values()].filter((p) =>
+export function candidates(catalog: Catalog, ref: Reference) {
+  return [...catalog.profiles.values()].filter((p) =>
     "builtin" in ref
       ? p.id === builtIn
       : p.id !== builtIn && ("profile" in ref ? p.name === ref.profile : p.config.id === ref.id),
   );
+}
+
+export function lookup(catalog: Catalog, ref: Reference): Profile {
+  const matches = candidates(catalog, ref);
   check(matches.length === 1, "Missing or ambiguous source: " + refKey(ref));
   const p = matches[0]!;
   check(!p.problems.length, p.name + ": " + p.problems.join(" "));
