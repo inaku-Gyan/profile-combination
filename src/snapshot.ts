@@ -64,11 +64,14 @@ export async function readBindings(env: Environment): Promise<Bindings> {
   return bindings as Bindings;
 }
 
-export async function snapshot(env: Environment): Promise<Snapshot> {
+export async function snapshot(
+  env: Environment,
+  purpose: "sync" | "manage" = "sync",
+): Promise<Snapshot> {
   const bindings = await readBindings(env);
   return readSnapshot(
     env,
-    await discover(env.user, env.application, bindings, env.buffer),
+    await discover(env.user, env.application, bindings, env.buffer, purpose),
     bindings,
   );
 }

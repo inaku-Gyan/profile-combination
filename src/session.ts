@@ -1,4 +1,4 @@
-import { apply, preflight, saveConfig, type Result } from "./apply.js";
+import { apply, enroll, preflight, saveConfig, type Result } from "./apply.js";
 import { check, object } from "./config.js";
 import { type Direction, type Selection } from "./merge.js";
 import { preview, type Batch } from "./plan.js";
@@ -26,7 +26,7 @@ export class Session {
     this.reset(snap);
   }
   static async start(env: Environment, mode: Direction = "apply") {
-    return new Session(await snapshot(env), mode);
+    return new Session(await snapshot(env, "manage"), mode);
   }
   private reset(snap: Snapshot) {
     this.snap = snap;
@@ -62,12 +62,12 @@ export class Session {
     const snap = this.snap;
     this.results = [];
     if (action === "refresh") {
-      this.reset(await snapshot(snap.env));
+      this.reset(await snapshot(snap.env, "manage"));
       return;
     }
     if (action === "mode") {
       check(message.mode === "apply" || message.mode === "import", "Unknown preview mode.");
-      const fresh = await snapshot(snap.env);
+      const fresh = await snapshot(snap.env, "manage");
       this.mode = message.mode;
       this.reset(fresh);
       return;
@@ -98,7 +98,7 @@ export class Session {
         ) {
           check(this.batch === batch, "The preview changed. Review it again.");
           this.results = await apply(snap, batch);
-          this.reset(await snapshot(snap.env));
+          this.reset(await snapshot(snap.env, "manage"));
         }
       } catch (error) {
         if (this.batch === batch) this.invalidated = true;
@@ -108,12 +108,31 @@ export class Session {
     }
     check(typeof id === "string", "Invalid profile.");
     const item = snap.items.get(id);
-    check(item, "Unknown profile.");
     if (action === "json") {
-      const p = item.p.sharedSettings ? snap.items.get(builtIn)!.p : item.p;
+      const profile = item?.p ?? snap.catalog.unmanaged?.get(id);
+      check(profile, "Unknown profile.");
+      const p = profile.sharedSettings ? snap.items.get(builtIn)!.p : profile;
       await ui.open(fileOf(p), p.text !== undefined);
       return;
     }
+    if (action === "enroll") {
+      const candidate = snap.catalog.unmanaged?.get(id);
+      check(candidate, "Unknown unmanaged profile.");
+      await enroll(snap, id, message.role);
+      this.reset(await snapshot(snap.env, "manage"));
+      this.results = [
+        {
+          ok: true,
+          name: candidate.name,
+          message:
+            message.role === "root"
+              ? "Root definition saved."
+              : "Target definition saved. Import existing settings before the first apply.",
+        },
+      ];
+      return;
+    }
+    check(item, "Unknown profile.");
     if (action === "save" || action === "rebind") {
       if (
         action === "rebind" &&
@@ -124,7 +143,7 @@ export class Session {
       )
         return;
       await saveConfig(snap, id, message.config, action === "rebind");
-      this.reset(await snapshot(snap.env));
+      this.reset(await snapshot(snap.env, "manage"));
       this.results = [
         {
           ok: true,

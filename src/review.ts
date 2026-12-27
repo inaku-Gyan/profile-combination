@@ -15,6 +15,13 @@ export function display(snap: Snapshot, batch: Batch, results: Result[], invalid
     globalIgnore: snap.catalog.globalIgnore,
     mergeRules: snap.catalog.rules,
     globalExtensions: [...snap.globalExtensions].sort(),
+    unmanaged: Array.from(snap.catalog.unmanaged?.values() ?? [], (p) => ({
+      id: p.id,
+      name: p.name,
+      shared: p.sharedSettings,
+      sharedExtensions: p.sharedExtensions,
+      problems: p.problems,
+    })),
     profiles: [...snap.items.values()].map((item) => {
       const { p, state } = item;
       const roleName = role(p);

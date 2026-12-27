@@ -133,6 +133,31 @@ function verify(expected: Snapshot, now: Snapshot, ids: string[]) {
   }
 }
 
+export async function enroll(snap: Snapshot, id: string, kind: unknown) {
+  const before = snap.catalog.unmanaged?.get(id);
+  check(before && (kind === "root" || kind === "target"), "Invalid profile or role.");
+  writable(before);
+  const { env } = snap;
+  await locked(env, async () => {
+    const current = await snapshot(env, "manage");
+    const p = current.catalog.unmanaged?.get(id);
+    check(p && isDeepStrictEqual(p, before), "Profile changed since preview. Refresh first.");
+    writable(p);
+    const file = fileOf(p);
+    check(
+      !env.dirty?.(file) && env.buffer?.(file) === undefined,
+      "Save or discard pending user settings edits first.",
+    );
+    const original = p.text ?? "{}\n";
+    parseSettings(original);
+    const edit =
+      kind === "root"
+        ? { path: [prefix + "root"], value: true }
+        : { path: [prefix + "sources"], value: [] };
+    await replace(file, p.text, patch(original, [edit]), env);
+  });
+}
+
 export async function saveConfig(snap: Snapshot, id: string, value: unknown, rebind = false) {
   const next = config(value);
   const { env } = snap;

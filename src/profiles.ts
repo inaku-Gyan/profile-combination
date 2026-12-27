@@ -38,6 +38,9 @@ export interface Profile {
 }
 export interface Catalog {
   profiles: Map<string, Profile>;
+  // Only the manager retains candidates for explicit enrollment. They never
+  // participate in source lookup, extension inventory or sync.
+  unmanaged?: Map<string, Profile>;
   rules: Rules;
   globalIgnore: ItemList;
   shared: Set<string>;
@@ -236,8 +239,10 @@ export async function discover(
   application: Iterable<string> = [],
   bindings: Record<string, string> = {},
   buffer?: (file: string) => string | undefined,
+  purpose: "sync" | "manage" = "sync",
 ): Promise<Catalog> {
   const profiles = await readProfiles(user);
+  const unmanaged = purpose === "manage" ? new Map(profiles) : undefined;
   const drafts = selectProfiles(profiles, buffer, bindings);
   const base = profiles.get(builtIn)!;
   const aliases = new Map<string, number>();
@@ -269,14 +274,19 @@ export async function discover(
     if (key) aliases.set(key, (aliases.get(key) ?? 0) + 1);
   }
   trimShared(profiles);
-  check(!base.problems.length, "Cannot read Default settings. " + base.problems.join(" "));
+  if (unmanaged) for (const id of profiles.keys()) unmanaged.delete(id);
+  else check(!base.problems.length, "Cannot read Default settings. " + base.problems.join(" "));
   for (const p of profiles.values())
     if ((aliases.get(p.config.id) ?? 0) > 1) p.problems.push("Duplicate custom ID: " + p.config.id);
-  return {
-    profiles,
-    shared: sharedSettings(base.data, application),
-    ...globalConfig(base.data),
-  };
+  const scope = unmanaged ? { profiles, unmanaged } : { profiles };
+  try {
+    return { ...scope, shared: sharedSettings(base.data, application), ...globalConfig(base.data) };
+  } catch (error) {
+    if (!unmanaged) throw error;
+    // Keep the JSON repair entry accessible. The error blocks the entire batch.
+    base.problems.push(reason(error));
+    return { ...scope, shared: sharedSettings({}, application), ...globalConfig({}) };
+  }
 }
 
 async function readProfile(
