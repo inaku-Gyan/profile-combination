@@ -14,7 +14,8 @@
     "dist/extension.cjs",
     "LICENSE",
     "dist/ui/panel.js",
-    "media/panel.css"
+    "media/panel.css",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "type": "module",
   "main": "./dist/extension.cjs",
