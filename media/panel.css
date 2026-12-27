@@ -120,6 +120,21 @@ main > label {
 main > label input {
   max-width: 340px;
 }
+.overrides {
+  width: 100%;
+  display: block;
+  resize: vertical;
+  padding: 10px;
+  margin: 8px 0 16px;
+  border: 1px solid var(--vscode-input-border, var(--line));
+  border-radius: 4px;
+  background: var(--vscode-input-background, #8882);
+  color: var(--vscode-input-foreground, inherit);
+  font: var(--vscode-editor-font-size, 13px)/1.5 var(--vscode-editor-font-family, monospace);
+}
+.overrides:focus {
+  outline: 1px solid var(--accent);
+}
 button,
 input,
 select {

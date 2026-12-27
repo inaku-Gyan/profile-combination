@@ -20,7 +20,6 @@ export interface Installed {
 export type Inventory = Map<string, Installed>;
 export interface Operation {
   id: string;
-  install: boolean;
 }
 export type Runner = (profile: Profile, op: Operation) => Promise<void>;
 const exec = promisify(execFile);
@@ -112,6 +111,7 @@ export function extensionValues(
 export interface Operations {
   actions: Operation[];
   skipped: Map<string, string>;
+  missing: string[];
 }
 export function operations(
   installed: Inventory,
@@ -126,14 +126,9 @@ export function operations(
       (k) => !setting(k) && !desired.has(k) && !global.get(k)?.applicationScoped,
     ),
   );
-  for (const [id, origin] of desired)
-    if (!setting(id) && !current.has(id) && !global.get(id)?.applicationScoped) {
-      if (origin !== "gallery" || !isExtension(id) || id.endsWith(".vsix"))
-        skipped.set(id, "Install manually. Marketplace origin is unconfirmed.");
-      else if (id === extensionId || global.get(id)?.protected || installed.has(id))
-        skipped.set(id, "Protected or already installed.");
-      else actions.push({ id, install: true });
-    }
+  const missing = [...desired.keys()].filter(
+    (id) => !setting(id) && !installed.has(id) && !global.get(id)?.protected && id !== extensionId,
+  );
   // Both manifests may survive a scope change, with different dependencies.
   const all = new Map(installed);
   for (const [id, shared] of global) {
@@ -195,8 +190,8 @@ export function operations(
     order.push(id);
   }
   for (const id of remove) visit(id);
-  for (const id of order) actions.push({ id, install: false });
-  return { actions, skipped };
+  for (const id of order) actions.push({ id });
+  return { actions, skipped, missing };
 }
 
 export function cliArguments(user: string, dir: string, p: Profile, op: Operation) {
@@ -213,9 +208,7 @@ export function cliArguments(user: string, dir: string, p: Profile, op: Operatio
     "--user-data-dir=" + dirname(user),
     "--extensions-dir=" + dir,
     "--profile=" + p.name,
-    ...(op.install
-      ? ["--do-not-include-pack-dependencies", "--install-extension"]
-      : ["--uninstall-extension"]),
+    "--uninstall-extension",
     op.id,
   ];
 }

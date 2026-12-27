@@ -6,16 +6,16 @@ import { prefix } from "../../src/config.js";
 import { preview } from "../../src/plan.js";
 import { bindingPath, snapshot } from "../../src/snapshot.js";
 import { validate } from "../../src/validation.js";
-import { fixture, source, sources } from "./fixtures.js";
+import { fixture, source, sources, root } from "./fixtures.js";
 
-test("every local profile is checked, even when Default and an unconfigured profile are broken", async () => {
+test("all configured profiles are checked and unrelated syntax errors are ignored", async () => {
   const f = await fixture({
     Default: {
       [prefix + "global.settings"]: {
         mergeRules: { theme: { strategy: "mistake", children: { "ui.a": "wrong" } } },
       },
     },
-    Base: { [prefix + "id"]: "copy" },
+    Base: { ...root, [prefix + "id"]: "copy" },
     Work: {
       [prefix + "id"]: "copy",
       [prefix + "sources"]: [
@@ -30,7 +30,7 @@ test("every local profile is checked, even when Default and an unconfigured prof
     Unrelated: '{"key": 1,"key": 2}',
   });
   const { checked, findings } = await validate(f.env);
-  expect(checked).toBe(4);
+  expect(checked).toBe(3);
   expect(findings.filter((d) => d.profile === "Default")).toHaveLength(2);
   expect(findings.filter((d) => d.message.includes("Duplicate custom"))).toHaveLength(2);
   const errors = findings.filter((d) => d.profile === "Work");
@@ -39,7 +39,7 @@ test("every local profile is checked, even when Default and an unconfigured prof
   expect(errors.filter((e) => e.message.includes("publisher.name"))).toHaveLength(2);
   expect(errors.every((e) => e.location?.file === f.path("Work"))).toBe(true);
   expect(JSON.stringify(findings)).not.toContain("private-invalid-state");
-  expect(findings.find((e) => e.profile === "Unrelated")?.message).toContain("Duplicate JSON");
+  expect(findings.find((e) => e.profile === "Unrelated")?.message).toBeUndefined();
 });
 
 test("an unsaved editor wins over disk. BOM, CRLF, non-BMP characters and invalid array entries keep precise positions", async () => {
@@ -61,7 +61,7 @@ test("an unsaved editor wins over disk. BOM, CRLF, non-BMP characters and invali
   expect(await readFile(f.path("Work"), "utf8")).toBe("{broken");
 });
 
-test("unknown controls and misplaced settings warn. Unknown ordinary values and unused exclusions are allowed", async () => {
+test("unknown controls fail and misplaced settings warn. Unknown ordinary values and unused exclusions are allowed", async () => {
   const f = await fixture({
     Default: sources("Not used"),
     Base: {
@@ -76,7 +76,7 @@ test("unknown controls and misplaced settings warn. Unknown ordinary values and 
   });
   const { findings } = await validate(f.env);
   expect(findings).toHaveLength(4);
-  expect(findings.every((x) => x.category === "warning")).toBe(true);
+  expect(findings.filter((x) => x.category === "warning")).toHaveLength(3);
 });
 test("invalid Default JSON does not hide cycles, duplicate sources or identity mismatches", async () => {
   const f = await fixture({
@@ -101,21 +101,21 @@ test("invalid Default JSON does not hide cycles, duplicate sources or identity m
 });
 test("shared settings use Default once and duplicate native names cannot slip through", async () => {
   const f = await fixture(
-    { A: {}, B: {}, C: "{broken", D: {} },
+    { A: root, B: root, C: "{broken", D: root, E: sources("C") },
     { A: "Work", B: "Work", D: "Default" },
   );
   await f.register(
     f.entries.map((entry) => ({ ...entry, useDefaultFlags: { settings: entry.location === "C" } })),
   );
   const { checked, findings } = await validate(f.env);
-  expect(checked).toBe(5);
+  expect(checked).toBe(6);
   expect(findings).toHaveLength(3);
   expect(findings.every((x) => x.message.includes("reserved name"))).toBe(true);
 });
 
 test("checking is read-only, never installs anything and only requires a CLI for an actual change", async () => {
   const f = await fixture({
-    Base: { font: 14 },
+    Base: { ...root, font: 14 },
     Work: { [prefix + "sources"]: [source("Base", true, true)] },
   });
   const data = JSON.stringify([
@@ -128,9 +128,7 @@ test("checking is read-only, never installs anything and only requires a CLI for
   expect((await validate(f.env)).findings).toEqual([]);
   await writeFile(base, data);
   const before = await contents();
-  expect((await validate(f.env)).findings).toMatchObject([
-    { category: "blocker", message: expect.stringContaining("CLI") },
-  ]);
+  expect((await validate(f.env)).findings).toEqual([]);
   const run = vi.fn(async () => {});
   expect((await validate({ ...f.env, run })).findings).toEqual([]);
   expect(run).not.toHaveBeenCalled();
@@ -139,7 +137,11 @@ test("checking is read-only, never installs anything and only requires a CLI for
 });
 
 test("changes requiring a decision are normal. Direct changes along one chain are a sync blocker", async () => {
-  const f = await fixture({ Base: { font: 14 }, Work: sources("Base"), Child: sources("Work") });
+  const f = await fixture({
+    Base: { ...root, font: 14 },
+    Work: sources("Base"),
+    Child: sources("Work"),
+  });
   const snap = await snapshot(f.env);
   await apply(snap, preview(snap));
   await f.put("Base", { ...(await f.get("Base")), font: 16 });
@@ -160,20 +162,20 @@ test("an unreadable registry or binding file reports incomplete checks without e
   const { checked, findings } = await validate(f.env);
   expect(checked).toBe(1);
   expect(findings.filter((x) => x.category === "blocker")).toHaveLength(2);
-  expect(findings.filter((x) => x.category === "warning")).toHaveLength(1);
+  expect(findings.filter((x) => x.category === "error")).toHaveLength(1);
   expect(JSON.stringify(findings)).not.toContain("private-token");
 });
 
-test("an unreadable extension inventory does not expose its contents or block settings-only validation", async () => {
+test("an unreadable extension inventory is reported on the affected source without exposing its contents", async () => {
   const f = await fixture({
-    Base: {},
+    Base: root,
     Work: { [prefix + "sources"]: [source("Base", true, true)] },
     SettingsOnly: sources("Base"),
   });
   await writeFile(join(f.profile("Base"), "extensions.json"), '{"secret": malformed}');
   const { findings } = await validate(f.env);
   expect(findings).toMatchObject([
-    { category: "blocker", profile: "Work", message: expect.stringContaining("extensions list") },
+    { category: "blocker", profile: "Base", message: expect.stringContaining("extensions list") },
   ]);
   expect(JSON.stringify(findings)).not.toContain("secret");
 });

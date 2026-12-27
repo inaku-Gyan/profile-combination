@@ -1,4 +1,4 @@
-import { listOf, object, prefix, type Controls, type Document, type ItemList } from "./config.js";
+import { listOf, object, prefix, type Document, type ItemList } from "./config.js";
 import { setting, type Units } from "./graph.js";
 import { builtIn, type Catalog, type Profile } from "./profiles.js";
 import {
@@ -36,10 +36,6 @@ export function overlaps(keys: ReadonlySet<string>, key: string) {
   return ignored(keys, key) || (setting(key) && [...keys].some((child) => within(child, key)));
 }
 
-export function recordedIgnore(controls: Controls) {
-  return new Set(listKeys(listOf(controls, "ignore")));
-}
-
 // Empty containers left after an ignored edit should not appear as new values.
 export function filtered(values: Units, keys: ReadonlySet<string>): Units {
   const result: Units = new Map();
@@ -68,44 +64,6 @@ export function protectedChild(
     )
       return showKey(path);
   }
-}
-
-// Recovery cannot split a previously ignored child out of a now atomic
-// setting. Preserve the current merge unit until the next successful sync.
-export function recoveryScope(
-  catalog: Catalog,
-  p: Profile,
-  current: ReadonlySet<string>,
-  previous: Controls,
-) {
-  const scope = new Set(current);
-  for (const key of recordedIgnore(previous)) {
-    if (!setting(key)) {
-      scope.add(key);
-      continue;
-    }
-    const path = pathOf(key);
-    while (path.length > 1 && !independent(path, catalog.rules, p.data)) path.pop();
-    scope.add(unit(path));
-  }
-  return scope;
-}
-
-// Narrow a saved parent removal to the siblings that are still managed.
-export function recoveryRemovals(
-  previous: Controls,
-  scope: ReadonlySet<string>,
-  known: Iterable<string>,
-) {
-  const result = new Set<string>();
-  for (const key of listKeys(listOf(previous, "remove"))) {
-    if (!overlaps(scope, key)) result.add(key);
-    else if (!ignored(scope, key)) {
-      for (const sibling of known)
-        if (within(sibling, key) && !overlaps(scope, sibling)) result.add(sibling);
-    }
-  }
-  return result;
 }
 
 export interface RuleIssue {

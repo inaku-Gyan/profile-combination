@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { basename, dirname, resolve } from "node:path";
 import * as vscode from "vscode";
 import { check, extensionId, object, reason } from "./config.js";
+import { operate } from "./operation.js";
+import type { Direction } from "./merge.js";
 import { ValidationCommand } from "./diagnostics.js";
 import { desktopRunner } from "./extensions.js";
 import { Session, type Interaction } from "./session.js";
@@ -61,6 +63,15 @@ async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
       : undefined;
   const same = (a: string, b: string) =>
     process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  function draft(path: string) {
+    return vscode.workspace.textDocuments.find(
+      (d) =>
+        d.isDirty &&
+        !d.uri.authority &&
+        ["file", "vscode-userdata", "untitled"].includes(d.uri.scheme) &&
+        same(d.uri.fsPath, path),
+    );
+  }
   return {
     user,
     storage,
@@ -69,8 +80,8 @@ async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
     run: extensions
       ? desktopRunner(user, extensions, vscode.env.appRoot, process.execPath)
       : undefined,
-    dirty: (path) =>
-      vscode.workspace.textDocuments.some((d) => d.isDirty && same(d.uri.fsPath, path)),
+    buffer: (path) => draft(path)?.getText(),
+    dirty: (path) => !!draft(path),
   };
 }
 
@@ -119,12 +130,12 @@ export function activate(context: vscode.ExtensionContext) {
   let mode = "manage";
   let busy = false;
   let ready = false;
-  async function open(view: "manage" | "sync" | "restore") {
+  async function open(view: "manage" | Direction) {
     if (busy) return;
     busy = true;
     try {
       const env = await desktop(context);
-      session = await Session.start(env, view === "restore");
+      session = await Session.start(env, view === "manage" ? "apply" : view);
       mode = view;
       if (panel) {
         panel.reveal();
@@ -178,6 +189,45 @@ export function activate(context: vscode.ExtensionContext) {
       busy = false;
     }
   }
+  async function execute(op: Direction) {
+    try {
+      const outcome = await operate(await desktop(context), { op });
+      const label = op === "apply" ? "Apply Definitions" : "Import Current Settings";
+      if (outcome.status === "conflict") await open(op);
+      else if (outcome.status !== "ok") {
+        const problem =
+          outcome.message ??
+          outcome.findings?.[0]?.message ??
+          outcome.results?.find((r) => !r.ok)?.message ??
+          "Review the affected profiles.";
+        const details = outcome.results?.map((r) => r.name + " · " + r.message).join("\n");
+        void vscode.window
+          .showErrorMessage(label + " · " + (details || problem), "Review")
+          .then((choice) => {
+            if (choice) void open(op);
+          });
+      } else {
+        const missing =
+          outcome.missing?.map(
+            (m) => "Install manually in " + m.profile + " · " + m.extensions.join(", "),
+          ) ?? [];
+        const messages = [...(outcome.warnings ?? []), ...missing];
+        const summary =
+          label + " · " + (outcome.results?.length ? "Completed." : "No configured targets.");
+        if (messages.length)
+          void vscode.window
+            .showWarningMessage([summary, ...messages].join("\n"), "Review")
+            .then((choice) => {
+              if (choice) void open(op);
+            });
+        else void vscode.window.showInformationMessage(summary);
+      }
+      return outcome;
+    } catch (error) {
+      void vscode.window.showErrorMessage("Profile Combination · " + reason(error));
+      return { status: "failed", message: reason(error) };
+    }
+  }
   context.subscriptions.push(
     vscode.commands.registerCommand("profileCombination.validate", () => {
       if (!validation) {
@@ -187,8 +237,8 @@ export function activate(context: vscode.ExtensionContext) {
       return validation.run(() => desktop(context));
     }),
     vscode.commands.registerCommand("profileCombination.manage", () => open("manage")),
-    vscode.commands.registerCommand("profileCombination.sync", () => open("sync")),
-    vscode.commands.registerCommand("profileCombination.restore", () => open("restore")),
+    vscode.commands.registerCommand("profileCombination.apply", () => execute("apply")),
+    vscode.commands.registerCommand("profileCombination.import", () => execute("import")),
     { dispose: () => panel?.dispose() },
   );
   if (context.extensionMode === vscode.ExtensionMode.Test)

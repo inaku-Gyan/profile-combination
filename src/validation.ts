@@ -1,3 +1,4 @@
+import { sizeWarning } from "./apply.js";
 import { join } from "node:path";
 import { findNodeAtLocation, getNodeValue, type Node, type JSONPath } from "jsonc-parser";
 import {
@@ -183,7 +184,10 @@ function readiness(snap: Snapshot, report: ReportIssue) {
     report(
       p,
       "blocker",
-      "Choose how to resolve " + showKey(key) + " in Sync Profiles. " + names.join(" → "),
+      "Choose how to resolve " +
+        showKey(key) +
+        " before applying definitions. " +
+        names.join(" → "),
       Object.hasOwn(p.data, path[0]!) ? path : [sourcesKey],
       true,
     );
@@ -244,6 +248,8 @@ export async function validate(
     files.add(file);
 
     if (p.text === undefined) continue;
+    const size = sizeWarning(p.text);
+    if (size) report(p, "warning", size);
     const tree = settingsTree(p.text, (span, message) => {
       invalid.add(p);
       findings.push({ profile: p.name, category: "error", message, location: location(p, span) });

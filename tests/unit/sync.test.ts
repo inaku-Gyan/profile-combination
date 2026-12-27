@@ -1,217 +1,135 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "vite-plus/test";
-import { readFile, writeFile, mkdir } from "node:fs/promises";
-import { join } from "node:path";
 import { apply, saveConfig } from "../../src/apply.js";
-import { config, prefix } from "../../src/config.js";
-import { preview, type Batch } from "../../src/plan.js";
-import { snapshot } from "../../src/snapshot.js";
+import { preview } from "../../src/plan.js";
+import { bindingPath, snapshot } from "../../src/snapshot.js";
 import { decode, stateKey } from "../../src/state.js";
 import { unit } from "../../src/units.js";
-import type { Choice, Selection } from "../../src/merge.js";
-import { fixture, sources, source } from "./fixtures.js";
+import { root, fixture, execute, source, sources } from "./fixtures.js";
 
-function choose(b: Batch, choice: Choice = "inherit") {
-  const decisions = new Map<string, Map<string, Selection>>();
-  for (const p of b.plans)
-    decisions.set(
-      p.item.p.id,
-      new Map(
-        p.rows.filter((r) => !r.choice).map((r) => [r.key, { choice, signature: r.signature }]),
-      ),
-    );
-  return { decisions };
-}
-test("full preview is read-only and applies unopened intermediates before their children", async () => {
+const settings = "profileCombination.settings";
+const imp = { mode: "import" } as const;
+
+test("apply uses the full graph, then import only the edited unit without advancing pending edits", async () => {
   const f = await fixture({
-    Base: { font: 14 },
-    Web: sources("Base"),
-    Work: { ...sources("Web"), local: 2 },
+    Work: sources("Python"),
+    Python: sources("Base"),
+    Base: { ...root, font: 14, indent: 2, flag: false },
   });
-  const before = await readFile(f.path("Work"), "utf8");
-  const s = await snapshot(f.env);
-  expect(preview(s).plans.map((p) => p.item.p.name)).toEqual(["Web", "Work"]);
-  const b = preview(s);
-  expect(await readFile(f.path("Work"), "utf8")).toBe(before);
-  expect(b.plans[0]?.final.get(unit("font"))).toBe(14);
-  const result = await apply(s, b);
-  expect(result.every((r) => r.ok)).toBe(true);
-  expect((await f.get("Web")).font).toBe(14);
-  expect((await f.get("Base")).font).toBe(14);
-  const data = await f.get("Work");
-  expect(data.font).toBe(14);
-  const state = decode(data)!;
-  expect(state.definition.own.has(unit("font"))).toBe(false);
-  expect(state.definition.own.get(unit("local"))).toBe(2);
-  const next = await snapshot(f.env);
-  const repeat = preview(next);
-  expect(repeat.plans[0]!.rows.every((r) => r.group === "unchanged")).toBe(true);
-  await apply(next, repeat);
-  expect((await f.get("Work"))[stateKey]).toBe(data[stateKey]);
+  const first = await execute(f.env);
+  expect(first.plans.map((p) => p.item.p.name)).toEqual(["Python", "Work"]);
+  expect(await f.get("Base")).not.toHaveProperty(stateKey);
+  const child = await f.get("Work");
+  expect(child).toMatchObject({ font: 14, indent: 2, flag: false });
+  const middle = await f.get("Python");
+  await f.put("Python", { ...middle, font: 16, [settings]: { override: { indent: 4 } } });
+  await execute(f.env, imp);
+  const imported = await f.get("Python");
+  expect(imported).toMatchObject({
+    font: 16,
+    indent: 2,
+    [settings]: { override: { indent: 4, font: 16 } },
+  });
+  expect(decode(imported)?.own[unit("indent")]).toBeUndefined();
+  expect(await f.get("Work")).toEqual(child);
+  await execute(f.env, imp);
+  expect(await f.get("Python")).toEqual(imported);
+  expect(await f.get("Work")).toEqual(child);
+  await execute(f.env);
+  expect(await f.get("Work")).toMatchObject({ font: 16, indent: 4 });
+  await f.put("Python", { ...(await f.get("Python")), [settings]: { override: {} } });
+  await execute(f.env);
+  expect(await f.get("Work")).toMatchObject({ font: 14, indent: 2 });
 });
 
-test("upstream choices invalidate affected child decisions only", async () => {
+test("initial import adopts equal values, owns local values, and preserves absent items for apply", async () => {
   const f = await fixture({
-    A: { font: 14 },
-    B: { ...sources("A"), font: 16 },
-    C: { ...sources("B"), font: 19, y: 4 },
-  });
-  const s = await snapshot(f.env);
-  const first = preview(s);
-  expect(first.pending).toBe(2);
-  const picks = choose(first);
-  const now = preview(s, picks);
-  expect(now.plans[1]!.rows.find((r) => r.key === unit("font"))!.upstream).toBe(14);
-  expect(now.pending).toBe(1);
-  const child = now.plans[1]!.rows.find((r) => r.key === unit("font"))!;
-  picks.decisions.get("C")!.set(child.key, { choice: "inherit", signature: child.signature });
-  const ready = preview(s, picks);
-  expect(ready.pending).toBe(0);
-  expect((await apply(s, ready)).every((r) => r.ok)).toBe(true);
-  expect((await f.get("C")).font).toBe(14);
-  expect((await f.get("C")).y).toBe(4);
-});
-test.each([undefined, []])(
-  "removing all sources (%j) asks before removal and preserves local values",
-  async (value) => {
-    const f = await fixture({ Base: { font: 14 }, Work: { ...sources("Base"), mine: 1 } });
-    const s = await snapshot(f.env);
-    await apply(s, preview(s));
-    await f.put("Work", { ...(await f.get("Work")), [prefix + "sources"]: value });
-    const next = await snapshot(f.env);
-    const b = preview(next);
-    expect(b.pending).toBe(1);
-    await expect(apply(next, b)).rejects.toThrow(/Choose/);
-    await apply(next, preview(next, choose(b)));
-    const data = await f.get("Work");
-    expect(data.font).toBeUndefined();
-    expect(data.mine).toBe(1);
-  },
-);
-
-test("a broken branch prevents every write, including independent targets", async () => {
-  const f = await fixture({
-    X: { font: 14 },
-    Y: sources("X"),
-    Z: sources("Missing"),
-    Else: { ok: true },
-    Good: sources("Else"),
-  });
-  const s = await snapshot(f.env);
-  const b = preview(s);
-  expect(b.errors.has("Z")).toBe(true);
-  await f.put("X", { font: 22 });
-  await expect(apply(s, b)).rejects.toThrow();
-  expect(await f.get("Y")).toEqual(sources("X"));
-  expect((await f.get("Good")).ok).toBeUndefined();
-  const dirty = await snapshot({ ...f.env, dirty: (path) => path === f.path("Y") });
-  expect(preview(dirty).errors.has("Y")).toBe(true);
-});
-
-test("JSONC, graphical config, alias references and explicit same-name rebind use identical controls", async () => {
-  const f = await fixture({
-    A: { "profileCombination.id": "base", value: 12 },
-    B: '{ // keep\n "personal":"hi",\n}',
-  });
-  await saveConfig(
-    await snapshot(f.env),
-    "B",
-    config({ sources: [{ id: "base", settings: true, extensions: false }] }),
-  );
-  const s = await snapshot(f.env);
-  await apply(s, preview(s));
-  expect(await readFile(f.path("B"), "utf8")).toContain("// keep");
-  await f.put("copy", await f.get("A"));
-  await f.register([{ location: "copy", name: "New" }, f.entries[1]]);
-  const restored = await snapshot(f.env);
-  expect(preview(restored).errors.get("B")).toContain("Rebind");
-  await saveConfig(restored, "B", restored.items.get("B")!.p.config, true);
-  expect(preview(await snapshot(f.env)).errors.size).toBe(0);
-});
-
-test("partial CLI failure keeps a complete recovery point. Retry never repeats successful installs", async () => {
-  const f = await fixture({
-    A: {},
-    B: { "profileCombination.sources": [source("A", true, true)] },
-  });
-  const s = await snapshot(f.env);
-  await apply(s, preview(s));
-  const old = (await f.get("B"))[stateKey];
-  const extensions = ["x.ok", "x.error"].map((id) => ({
-    identifier: { id },
-    version: "1",
-    relativeLocation: id + "-1",
-    metadata: { source: "gallery" },
-  }));
-  for (const e of extensions) {
-    const folder = join(f.extensions, e.relativeLocation);
-    await mkdir(folder);
-    await writeFile(
-      join(folder, "package.json"),
-      JSON.stringify({ publisher: "x", name: e.identifier.id.split(".")[1], version: "1" }),
-    );
-  }
-  await writeFile(join(f.profile("A"), "extensions.json"), JSON.stringify(extensions));
-  const calls: string[] = [];
-  let fail = true;
-  const installed: typeof extensions = [];
-  const env = {
-    ...f.env,
-    run: async (_p: unknown, op: { id: string }) => {
-      calls.push(op.id);
-      if (op.id === "x.error" && fail) throw new Error("offline");
-      installed.push(extensions.find((e) => e.identifier.id === op.id)!);
-      await writeFile(join(f.profile("B"), "extensions.json"), JSON.stringify(installed));
+    Root: { ...root, same: 1, diff: 2, later: 3, explicit: 4 },
+    A: {
+      ...sources("Root"),
+      same: 1,
+      diff: 20,
+      only: null,
+      explicit: 4,
+      [settings]: { override: { explicit: 4 } },
     },
-  };
-  const fresh = await snapshot(env);
-  const first = preview(fresh);
-  expect(first.pending).toBe(2);
-  const results = await apply(fresh, preview(fresh, choose(first)));
-  expect(results.some((r) => !r.ok)).toBe(true);
-  const partial = decode(await f.get("B"))!;
-  expect(partial.definition).toEqual(decode({ [stateKey]: old })?.definition);
-  expect((await f.get("B"))[stateKey]).toBe(old);
-  fail = false;
-  const retry = await snapshot(env);
-  const second = preview(retry);
-  // The completed install is visible, but its ownership still needs confirmation.
-  expect(second.pending).toBe(2);
-  expect((await apply(retry, preview(retry, choose(second)))).every((r) => r.ok)).toBe(true);
-  expect(calls).toEqual(["x.ok", "x.error", "x.error"]);
-  expect(decode(await f.get("B"))!.result).toMatchObject({
-    "x.ok": "installed",
-    "x.error": "installed",
   });
+  const snap = await snapshot(f.env);
+  const batch = preview(snap);
+  expect(batch.pending).toBe(2);
+  await expect(apply(snap, batch)).rejects.toThrow(/conflict/);
+  await expect(readFile(bindingPath(f.env))).rejects.toMatchObject({ code: "ENOENT" });
+  await execute(f.env, imp);
+  const data = await f.get("A");
+  expect(data[settings]).toEqual({ override: { diff: 20, only: null, explicit: 4 } });
+  expect(data.later).toBeUndefined();
+  await f.put("Root", { ...root, same: 5, diff: 6, later: 7, explicit: 8 });
+  await execute(f.env);
+  expect(await f.get("A")).toMatchObject({ same: 5, diff: 20, only: null, later: 7, explicit: 4 });
 });
-
-test("saving a new source binds it locally and a rebind cannot authorize a different layer", async () => {
-  const f = await fixture({ A: { font: 14 }, B: {}, C: sources("B") });
-  await saveConfig(await snapshot(f.env), "B", { sources: [source("A")] });
-  await f.put("replacement", { font: 16 });
-  await f.register([{ location: "replacement", name: "A" }, f.entries[1], f.entries[2]]);
-  const changed = await snapshot(f.env);
-  expect(preview(changed).errors.get("B")).toContain("Rebind");
-  await expect(saveConfig(changed, "C", changed.items.get("C")!.p.config, true)).rejects.toThrow(
+test("importing a deletion adds a removal only while upstream provides that unit", async () => {
+  const f = await fixture({
+    Base: { ...root, a: 1, b: 2 },
+    Work: { ...sources("Base"), [settings]: { override: { b: 4, c: 3 } } },
+  });
+  await execute(f.env);
+  const data = await f.get("Work");
+  delete data.a;
+  delete data.b;
+  delete data.c;
+  await f.put("Work", data);
+  await execute(f.env, imp);
+  const conf = await f.get("Work");
+  expect(conf[settings]).toEqual({ override: {}, remove: ["a", "b"].sort() });
+  await execute(f.env);
+  expect((await f.get("Work")).a).toBeUndefined();
+});
+test("an applied target can become a stateless root without changing the current file contents", async () => {
+  const f = await fixture({
+    Base: { ...root, font: 14 },
+    Work: sources("Base"),
+    Child: sources("Work"),
+  });
+  await execute(f.env);
+  const b = await f.get("Work");
+  await f.put("Work", { ...root, font: 18, [stateKey]: b[stateKey] });
+  await execute(f.env, imp);
+  expect((await f.get("Work"))[stateKey]).toEqual(b[stateKey]);
+  await execute(f.env);
+  expect(await f.get("Work")).toEqual({ ...root, font: 18 });
+  expect((await f.get("Child")).font).toBe(18);
+  expect(JSON.parse(await readFile(bindingPath(f.env), "utf8"))).toEqual({
+    '["Child","profile:Work"]': "Work",
+  });
+  await f.put("Work", { font: 18, ...sources("Base") });
+  expect(preview(await snapshot(f.env)).pending).toBe(1);
+});
+test("active empty sources allow cleanup, ID and ignore by themselves never take over", async () => {
+  const f = await fixture({
+    A: { ...root, font: 14 },
+    B: sources("A"),
+    C: { "profileCombination.id": "test", font: 1 },
+    D: { [settings]: { ignore: ["z"] }, font: 2 },
+  });
+  await execute(f.env);
+  const data = await f.get("B");
+  delete data["profileCombination.sources"];
+  await f.put("B", data);
+  await execute(f.env);
+  expect((await f.get("B")).font).toBeUndefined();
+  expect((await f.get("C"))[stateKey]).toBeUndefined();
+  expect((await f.get("D"))[stateKey]).toBeUndefined();
+});
+test("re-binding is local to the direct sources and a stale native ID blocks both directions", async () => {
+  const f = await fixture({ base: root, mid: sources("base"), work: sources("mid") });
+  await execute(f.env);
+  await f.put("new", root);
+  await f.register([{ name: "base", location: "new" }, ...f.entries.slice(1)]);
+  const snap = await snapshot(f.env);
+  expect(preview(snap).errors.get("mid")).toContain("Rebind");
+  await expect(saveConfig(snap, "work", { sources: [source("mid")] }, true)).rejects.toThrow(
     /Rebind/,
   );
-  await saveConfig(changed, "B", changed.items.get("B")!.p.config, true);
-  expect(preview(await snapshot(f.env)).errors.size).toBe(0);
-});
-
-test("new global merge rules do not turn inherited values of an intermediate into overrides", async () => {
-  const f = await fixture({
-    Default: {},
-    A: { options: { font: 14 } },
-    B: sources("A"),
-    C: sources("B"),
-  });
-  const original = await snapshot(f.env);
-  await apply(original, preview(original));
-  await f.put("Default", {
-    "profileCombination.global.settings": { mergeRules: { options: "deep" } },
-  });
-  await f.put("A", { ...(await f.get("A")), options: { font: 16 } });
-  const result = preview(await snapshot(f.env));
-  expect(result.conflicts).toEqual([]);
-  expect(result.plans[0]?.rows.find((r) => r.key === unit(["options", "font"]))?.upstream).toBe(16);
+  await saveConfig(snap, "mid", { sources: [source("base")] }, true);
+  await execute(f.env);
 });

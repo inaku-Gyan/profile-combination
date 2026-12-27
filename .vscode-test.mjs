@@ -28,7 +28,7 @@ for (const { name, location } of profiles) {
   writeFileSync(join(dir, "extensions.json"), "[]");
   const settings =
     name === "Base"
-      ? { "editor.fontSize": 14, "extensions.autoUpdate": false }
+      ? { "profileCombination.root": true, "editor.fontSize": 14, "extensions.autoUpdate": false }
       : { "profileCombination.sources": [{ profile: "Base", settings: true, extensions: false }] };
   writeFileSync(join(dir, "settings.json"), JSON.stringify(settings));
 }

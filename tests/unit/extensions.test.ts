@@ -12,7 +12,7 @@ import {
 } from "../../src/extensions.js";
 import { discover } from "../../src/profiles.js";
 import { extensionId } from "../../src/config.js";
-import { fixture } from "./fixtures.js";
+import { fixture, sources } from "./fixtures.js";
 
 function ext(id: string, values: Partial<Installed> = {}): Installed {
   return {
@@ -28,7 +28,7 @@ function ext(id: string, values: Partial<Installed> = {}): Installed {
 }
 const inv = (...list: Installed[]): Inventory => new Map(list.map((e) => [e.id, e]));
 
-test("only gallery installs, no switch for existing installs and shared items never enter the union", async () => {
+test("all missing IDs require manual installation and protected items never enter the union", async () => {
   const f = await fixture({ X: {} });
   const names = ["pub.A", "pub.B", "pub.C", "pub.D", extensionId];
   await writeFile(
@@ -46,8 +46,8 @@ test("only gallery installs, no switch for existing installs and shared items ne
   const desired = extensionValues(all!, global);
   expect([...desired.keys()]).toEqual(["pub.a", "pub.b", "pub.c"]);
   const add = operations(inv(), global, new Map(), desired);
-  expect(add.actions).toEqual([{ id: "pub.a", install: true }]);
-  expect(add.skipped.size).toBe(2);
+  expect(add.actions).toEqual([]);
+  expect(add.missing).toEqual(["pub.a", "pub.b", "pub.c"]);
   const current = inv(ext("pub.a", { origin: "manual", version: "0.5" }));
   expect(operations(current, global, extensionValues(current, global), desired).actions).toEqual(
     [],
@@ -89,16 +89,15 @@ test("a local version can still require a dependency after its ID becomes global
   expect(plan.skipped.get("org.dep")).toContain("org.tool");
 });
 test("local CLI passes names as one argument, rejects shared, reserved and empty names and strips remote forwarding", async () => {
-  const f = await fixture({ a: {} }, { a: "Test --force" });
+  const f = await fixture({ a: sources() }, { a: "Test --force" });
   const cat = await discover(f.user),
     p = cat.profiles.get("a")!;
-  const run = () => cliArguments(f.user, f.extensions, p, { id: "publisher.ext", install: true });
+  const run = () => cliArguments(f.user, f.extensions, p, { id: "publisher.ext" });
   expect(run()).toEqual([
     "--user-data-dir=" + f.dir,
     "--extensions-dir=" + f.extensions,
     "--profile=Test --force",
-    "--do-not-include-pack-dependencies",
-    "--install-extension",
+    "--uninstall-extension",
     "publisher.ext",
   ]);
   vi.stubEnv("VSCODE_IPC_HOOK_CLI", "remote");

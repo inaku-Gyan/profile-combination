@@ -1,330 +1,351 @@
-import { refKey, listOf, withList, type Config, type Document } from "./config.js";
-import { filtered, ignored, protectedChild, overlaps, recordedIgnore } from "./ignore.js";
-import { builtIn } from "./profiles.js";
+import { listOf, withList, type Config } from "./config.js";
+import { filtered, ignored, overlaps, protectedChild } from "./ignore.js";
 import {
   differences,
   digests,
   fingerprint,
   layers,
+  pathFrom,
   setting,
-  type Digests,
   type Graph,
-  type Resource,
   type Units,
 } from "./graph.js";
-import { ancestors, asList, listKeys, groupTypes, overlay, remove, within } from "./units.js";
+import { role } from "./profiles.js";
+import type { Local, Snapshot } from "./snapshot.js";
+import type { State } from "./state.js";
+import {
+  ancestors,
+  asList,
+  groupSettings,
+  independent,
+  listKeys,
+  managed,
+  overlay,
+  pathOf,
+  regroup,
+  remove,
+  settingContent,
+  settings,
+  valueAt,
+  within,
+} from "./units.js";
 
-export type Choice = "inherit" | "override" | "delete";
-export interface Definition extends Omit<Config, "id"> {
-  own: Units;
-}
-export interface Baseline {
-  globalExtensions: string[];
-  definition: Definition;
-  upstream: Digests;
-  result: Digests;
-  installed: string[];
-}
-export interface Contribution {
-  values: Units;
-  by: Map<string, string>;
-  fresh: Set<string>;
-  waiting?: Map<string, string>;
-}
-export function definition(config: Config, values: Units): Definition {
-  // A pure source contributes its current entries. Only explicit exclusions mask earlier sources.
-  return {
-    sources: config.sources,
-    settings: config.settings,
-    extensions: config.extensions,
-    own: new Map(values),
-  };
-}
-export const kind = (key: string): Resource => (setting(key) ? "settings" : "extensions");
-export function combine(
-  graph: Graph,
-  definitions: Map<string, Definition>,
-  previous?: Baseline,
-  globalExtensions: ReadonlySet<string> = new Set(),
-  pending: ReadonlyMap<string, string[]> = new Map(),
-): Contribution {
-  const waiting = new Map<string, string>();
-  function supplied(key: string, id: string) {
-    for (const k of waiting.keys()) if (within(k, key)) waiting.delete(k);
-    if (setting(key)) for (const k of by.keys()) if (within(k, key)) by.delete(k);
-    by.set(key, id);
-  }
-  const values: Units = new Map();
-  const by = new Map<string, string>();
-  const fresh = new Set<string>();
-  for (const resource of ["settings", "extensions"] as const) {
-    const old = new Set(previous?.definition.sources.filter((s) => s[resource]).map(refKey));
-    const oldNodes = new Set<string>();
-    if (old.size) {
-      const parents = new Map(graph.parents);
-      parents.set(
-        graph.root.id,
-        (parents.get(graph.root.id) ?? []).filter((e) => old.has(refKey(e.source))),
-      );
-      for (const p of layers({ ...graph, parents }, resource)) oldNodes.add(p.id);
-    }
-    for (const p of layers(graph, resource)) {
-      const shared = p.sharedExtensions && resource === "extensions";
-      const def = definitions.get(shared ? builtIn : p.id)!;
-      const sharedIgnore = shared ? new Set(definitions.get(p.id)!.extensions.ignore) : undefined;
-      for (const key of listKeys(listOf(def, "remove")))
-        if (kind(key) === resource && !globalExtensions.has(key) && !sharedIgnore?.has(key)) {
-          remove(values, key);
-          supplied(key, p.id);
-        }
-      for (const [key, value] of def.own)
-        if (kind(key) === resource && !globalExtensions.has(key) && !sharedIgnore?.has(key)) {
-          overlay(values, key, value);
-          supplied(key, p.id);
-          if (!oldNodes.has(p.id)) fresh.add(key);
-          else fresh.delete(key);
-        }
-      for (const key of pending.get(p.id) ?? [])
-        if (kind(key) === resource && !globalExtensions.has(key) && !sharedIgnore?.has(key))
-          waiting.set(key, p.id);
-    }
-  }
-  return { values, by, fresh, waiting };
-}
-export interface Decision {
-  protectLocal?: boolean;
-  ignoreProblem?: string;
-  protectedChild?: string;
-  preventRemove?: boolean;
-  restoreOwn?: boolean;
-  waitingFor?: string;
-  conflict?: string[];
-  key: string;
-  local: unknown;
-  upstream: unknown;
-  provider: string | undefined;
-  localChange: boolean;
-  sourceChange: boolean;
-  choice: Choice | undefined;
-  group: "new" | "same" | "review" | "unchanged";
-  signature: string;
-}
+export type Direction = "apply" | "import";
+export type Choice = "inherit" | "override" | "delete" | "defined";
 export interface Selection {
   choice: Choice;
   signature: string;
 }
-export interface Preview {
-  rows: Decision[];
-  final: Units;
-  baseline: Baseline;
+export interface Decision {
+  key: string;
+  local: unknown;
+  upstream: unknown;
+  defined: unknown;
+  provider: string | undefined;
+  choice: Choice | undefined;
+  signature: string;
+  localChange: boolean;
+  sourceChange: boolean;
+  definitionChange: boolean;
+  conflict?: string[];
+  waitingFor?: string;
+  ignoreProblem?: string;
+  protectedChild?: string;
+  preventRemove: boolean;
+  group: "new" | "review" | "unchanged";
+}
+export interface Definition {
+  own: Units;
+  remove: Set<string>;
+  pending: Set<string>;
+}
+export function definition(snap: Snapshot, item: Local): Definition {
+  const { p, raw } = item;
+  if (role(p) !== "target") return { own: raw, remove: new Set(), pending: new Set() };
+  const own = settings(p.config.settings.override, snap.catalog.rules, snap.catalog.shared);
+  for (const id of p.config.extensions.install) own.set(id, true);
+  return { own, remove: new Set(listKeys(listOf(p.config, "remove"))), pending: new Set() };
+}
+
+// Replay each layer's local declarations once per resource. An ignored item
+// makes no contribution and cannot hide an ancestor reached via this layer.
+export function combine(graph: Graph, defs: Map<string, Definition>, global: ReadonlySet<string>) {
+  const values: Units = new Map(),
+    by = new Map<string, string>(),
+    waiting = new Map<string, string>();
+  for (const resource of ["settings", "extensions"] as const) {
+    for (const p of layers(graph, resource)) {
+      const def = defs.get(p.id)!;
+      const accepts = (key: string) =>
+        setting(key) === (resource === "settings") && !global.has(key);
+      function supplied(key: string) {
+        for (const k of waiting.keys()) if (within(k, key)) waiting.delete(k);
+        by.set(key, p.id);
+      }
+      for (const key of def.remove)
+        if (accepts(key)) {
+          remove(values, key);
+          supplied(key);
+        }
+      for (const [key, value] of def.own)
+        if (accepts(key)) {
+          overlay(values, key, value);
+          supplied(key);
+        }
+      for (const key of def.pending) if (accepts(key)) waiting.set(key, p.id);
+    }
+  }
+  return { values, by, waiting };
+}
+
+function resolved(upstream: Units, def: Definition) {
+  const result = new Map(upstream);
+  for (const key of def.remove) remove(result, key);
+  for (const [key, value] of def.own) overlay(result, key, value);
+  return result;
+}
+
+function reader(values: Units) {
+  const data = groupSettings(values);
+  return (key: string) =>
+    setting(key) ? valueAt(data, pathOf(key)) : values.has(key) ? true : undefined;
+}
+function same(a: unknown, b: unknown) {
+  return a === b || (a !== undefined && b !== undefined && fingerprint(a) === fingerprint(b));
+}
+
+function decide(def: Definition, key: string, choice: Choice, value: unknown, active: Set<string>) {
+  if (choice === "defined") return;
+  remove(def.own, key);
+  // Freeing one child of a removed object leaves its other known children removed.
+  for (const mask of def.remove) {
+    if (within(mask, key)) def.remove.delete(mask);
+    else if (within(key, mask)) {
+      def.remove.delete(mask);
+      for (const sibling of active)
+        if (within(sibling, mask) && sibling !== key) def.remove.add(sibling);
+    }
+  }
+  if (choice === "delete") def.remove.add(key);
+  if (choice === "override") overlay(def.own, key, value);
+}
+
+function updateConfig(
+  config: Config,
+  def: Definition,
+  sharedExtensions: boolean,
+  global: Set<string>,
+) {
+  const result = withList(config, "remove", asList(def.remove));
+  result.settings.override = groupSettings(def.own);
+  if (sharedExtensions) result.extensions = config.extensions;
+  else {
+    const wanted = new Set([...def.own.keys()].filter((k) => !setting(k)));
+    const retained = config.extensions.install.filter((id) => global.has(id) || wanted.delete(id));
+    result.extensions.install = [...retained, ...wanted];
+  }
+  return result;
+}
+
+function baseline(
+  snap: Snapshot,
+  item: Local,
+  actual: Units,
+  upstream: Units,
+  def: Definition,
+  accepted: Set<string>,
+  full: boolean,
+): State {
+  const old = item.state;
+  const { shared } = snap.catalog;
+  const track = (k: string) =>
+    !ignored(item.ignore, k) &&
+    (setting(k)
+      ? managed(pathOf(k), shared)
+      : !item.p.sharedExtensions && !snap.globalExtensions.has(k));
+  const keep = (k: string) => !full && !!old && !overlaps(accepted, k) && track(k);
+  function advance(before: State["own"] = {}, after: State["own"]) {
+    return Object.fromEntries([
+      ...Object.entries(before).filter(([k]) => keep(k)),
+      ...Object.entries(after).filter(([k]) => !keep(k) && track(k)),
+    ]);
+  }
+  const removals = [
+    ...(old?.remove ?? []).filter(keep),
+    ...[...def.remove].filter((k) => !keep(k) && track(k)),
+  ];
+  return {
+    actual: digests(actual),
+    content: settingContent(actual),
+    own: advance(old?.own, digests(def.own)),
+    upstream: advance(old?.upstream, digests(upstream)),
+    remove: removals.sort(),
+    ignore: [...item.ignore].sort(),
+    shared: [...shared].filter((k) => !snap.env.application?.includes(k)).sort(),
+    tracksExtensions: !item.p.sharedExtensions,
+    globalExtensions: [...snap.globalExtensions].sort(),
+  };
 }
 
 export function compare(
-  config: Config,
-  raw: Units,
-  from: Contribution,
-  recorded: (Baseline & { sourceOnly?: boolean }) | undefined,
-  selected: Map<string, Selection> = new Map(),
-  blocked: Set<Resource> = new Set(),
-  globalExtensions: ReadonlySet<string> = new Set(),
-  data: Document = {},
-): Preview {
-  // A former source gets first-sync choices, but still owns its pre-sharing extensions.
-  const previous = recorded?.sourceOnly ? undefined : recorded;
-  const scope = recordedIgnore(config);
-  const untracked = previous ? recordedIgnore(previous.definition) : new Set<string>();
-  for (const key of untracked) if (ignored(scope, key)) untracked.delete(key);
-  const local = filtered(raw, scope);
-  const source = filtered(from.values, scope);
-  const waiting = new Map([...(from.waiting ?? [])].filter(([k]) => !ignored(scope, k)));
-  // A path may exclude a property inside an otherwise indivisible replacement value.
-  const configured = new Set(listKeys(listOf(config, "remove")));
-  for (const key of configured) {
-    if (ancestors(key).some((parent) => source.has(parent))) remove(source, key);
-  }
-  groupTypes(local, source);
-  const sourceHashes = digests(source);
-  const localHashes = digests(local);
-  const before = previous?.result ?? {};
-  const upstream = previous?.upstream ?? {};
-  const localChanges = new Set(differences(before, localHashes));
-  const sourceChanges = new Set(differences(upstream, sourceHashes));
-  const previousMask = new Set(previous ? listKeys(listOf(previous.definition, "remove")) : []);
-  // Never let a choice for one child change the preview or the defaults of its siblings.
-  const mask = new Set(configured);
-  const previouslyGlobal = new Set(recorded?.globalExtensions);
-  const final = new Map(local);
-  const own = new Map<string, unknown>();
-  const rows: Decision[] = [];
-  const keys = new Set([
-    ...local.keys(),
-    ...source.keys(),
-    ...Object.keys(before),
-    ...Object.keys(upstream),
-    ...mask,
-    ...[...previousMask].filter((key) => !overlaps(scope, key)),
-    ...waiting.keys(),
-    ...previouslyGlobal,
-    ...globalExtensions,
+  snap: Snapshot,
+  graph: Graph,
+  defs: Map<string, Definition>,
+  mode: Direction,
+  force: boolean,
+  selected?: Map<string, Selection>,
+) {
+  const p = graph.root,
+    item = snap.items.get(p.id)!;
+  const { state: old, ignore } = item;
+  const { rules, shared } = snap.catalog;
+  const { globalExtensions: global } = snap;
+  const def = definition(snap, item);
+  const from = combine(graph, defs, global);
+  const upstream = filtered(from.values, ignore);
+  const current = new Map(item.raw);
+  const track = (key: string) =>
+    setting(key) ? managed(pathOf(key), shared) : !p.sharedExtensions && !global.has(key);
+  for (const set of [def.remove, def.own, current])
+    for (const k of set.keys()) if (!track(k) || ignored(ignore, k)) set.delete(k);
+  const wanted = resolved(upstream, def);
+  const localValue = reader(current),
+    offer = reader(upstream),
+    desired = reader(wanted);
+  const actualChanges = new Set(differences(old?.actual ?? {}, digests(current)));
+  const edited = old?.content !== settingContent(current);
+  const sourceChanges = new Set(differences(old?.upstream ?? {}, digests(upstream)));
+  const declarations = new Set(differences(old?.own ?? {}, digests(def.own)));
+  const oldMask = new Set(old?.remove),
+    oldIgnore = new Set(old?.ignore);
+  const oldShared = new Set(old?.shared);
+  for (const k of [...oldMask, ...def.remove])
+    if (oldMask.has(k) !== def.remove.has(k)) declarations.add(k);
+  const active = new Set([
+    ...current.keys(),
+    ...upstream.keys(),
+    ...def.own.keys(),
+    ...wanted.keys(),
+    ...from.waiting.keys(),
   ]);
-  // Replacing a parent supersedes its old child rows.
-  const active = new Set([...local.keys(), ...source.keys()]);
-  for (const key of keys) {
-    if (ignored(scope, key)) continue;
-    if (globalExtensions.has(key)) {
-      mask.delete(key);
-      if (recorded?.definition.own.has(key)) own.set(key, recorded.definition.own.get(key));
-      continue;
-    }
-    if (!active.has(key) && [...active].some((other) => within(key, other) || within(other, key)))
-      continue;
-    if (blocked.has(kind(key))) {
-      if (previous?.definition.own.has(key)) own.set(key, previous.definition.own.get(key));
-      continue;
-    }
-    const value = local.get(key),
-      offered = source.get(key);
+  // If one side is atomic, compare its entire branch as a single decision.
+  for (const k of active) if (ancestors(k).some((parent) => active.has(parent))) active.delete(k);
+  for (const k of [...actualChanges, ...sourceChanges, ...declarations, ...def.remove]) {
+    if (!overlaps(active, k)) active.add(k);
+  }
+  const accepted = new Set<string>();
+  const rows: Decision[] = [];
+  const explicit = new Set(def.own.keys());
+  for (const key of active) {
+    if (!track(key) || ignored(ignore, key)) continue;
+    const local = localValue(key),
+      up = offer(key),
+      defined = desired(key);
+    const present = local !== undefined;
+    const isSetting = setting(key);
+    const resumed = !isSetting && old?.globalExtensions.includes(key);
+    const first =
+      !old ||
+      overlaps(oldIgnore, key) ||
+      (isSetting ? !managed(pathOf(key), oldShared) : !old.tracksExtensions) ||
+      !!resumed;
+    const own = overlaps(explicit, key),
+      removed = overlaps(def.remove, key);
+    const localChange = !first && (!isSetting || edited) && overlaps(actualChanges, key);
+    const sourceChange = !first && overlaps(sourceChanges, key);
+    const definitionChange = !first && overlaps(declarations, key);
     const provider =
       from.by.get(key) ??
       ancestors(key)
-        .map((a) => from.by.get(a))
-        .find(Boolean);
+        .reverse()
+        .map((k) => from.by.get(k))
+        .find(Boolean) ??
+      [...from.by].find(([k]) => within(k, key))?.[1];
     const waitingFor =
-      waiting.get(key) ??
-      (waiting.size
-        ? [...waiting].find(([k]) => within(k, key) || within(key, k))?.[1]
-        : undefined);
-    const first = !previous || overlaps(untracked, key);
-    const resumed = !first && previouslyGlobal.has(key);
-    const localChange = !first && !resumed && localChanges.has(key);
-    const sourceChange = !first && !resumed && sourceChanges.has(key);
-    const ex = [...configured].find((x) => within(key, x));
-    const wasExcluded = [...previousMask].some((x) => within(key, x));
-    const existingOwn = recorded?.definition.own.has(key) ?? false;
-    const both = local.has(key) && source.has(key);
-    const same = both && localHashes[key] === sourceHashes[key];
-    let group: Decision["group"] = "unchanged";
-    let choice: Choice | undefined;
-    const restoreOwn = resumed && existingOwn && !local.has(key);
-    if (waitingFor) group = "review";
-    else if (resumed) {
-      const wanted = !ex && (existingOwn || source.has(key));
-      if (wanted !== local.has(key) || !!ex !== wasExcluded) group = "review";
-      else if (!wanted && !ex) continue;
-      else choice = ex ? "delete" : existingOwn ? "override" : "inherit";
-    } else if (first) {
-      if (ex && !local.has(key)) choice = "delete";
-      else if (ex || (both && !same)) group = "review";
-      else if (both) {
-        group = "same";
-        choice = "override";
-      } else if (source.has(key)) {
-        group = "new";
-        choice = "inherit";
-      } else if (local.has(key)) choice = "override";
-    } else if (sourceChange || localChange || !!ex !== wasExcluded) {
-      if (
-        !local.has(key) &&
-        !ex &&
-        !wasExcluded &&
-        from.fresh.has(key) &&
-        source.has(key) &&
-        !before[key] &&
-        !upstream[key]
-      ) {
-        group = "new";
-        choice = "inherit";
-      } else group = "review";
-    } else choice = ex ? "delete" : existingOwn ? "override" : "inherit";
-    const child = protectedChild(scope, data, key, offered);
-    const preventRemove = overlaps(scope, key);
-    if (child && choice === "inherit") {
-      group = "review";
-      choice = undefined;
-    }
+      own || removed
+        ? undefined
+        : [...from.waiting].find(([k]) => within(k, key) || within(key, k))?.[1];
+    const different = !same(local, defined);
+    // An unmet extension requirement has no installation to lose. Preserve
+    // the request until we have actually observed this ID installed.
+    const uninstalled = !isSetting && !present && !old?.actual[key];
+    const direct = localChange || (first && present);
+    const conflict =
+      direct &&
+      different &&
+      (mode === "apply" ||
+        !!resumed ||
+        (first ? own || removed : definitionChange || (sourceChange && !own && !removed)));
+    const child = protectedChild(ignore, p.data, key, up);
+    const unsafe = protectedChild(ignore, p.data, key, defined);
+    const preventRemove = overlaps(ignore, key);
     const signature = fingerprint([
-      child,
-      preventRemove,
-      localHashes[key],
-      sourceHashes[key],
-      provider,
-      ex,
-      group,
-      waitingFor,
-    ]);
-    const pick = selected.get(key);
-    const protectLocal =
-      !!child || (local.has(key) && !source.has(key) && (first || existingOwn || !before[key]));
-    if (
-      !waitingFor &&
-      pick?.signature === signature &&
-      !(pick.choice === "inherit" && protectLocal) &&
-      !(pick.choice === "delete" && preventRemove) &&
-      (pick.choice !== "override" || local.has(key) || restoreOwn)
-    ) {
-      choice = pick.choice;
-      if (group === "unchanged") group = "review";
-    }
-    rows.push({
+      mode,
       key,
-      protectLocal,
-      preventRemove,
-      ...(child ? { protectedChild: child } : {}),
-      restoreOwn,
-      local: value,
-      ...(waitingFor ? { waitingFor } : {}),
-      upstream: waitingFor ? undefined : offered,
+      local,
+      up,
+      defined,
       provider,
+      waitingFor,
+      own,
+      removed,
+      child,
+      unsafe,
+      first,
+      localChange,
+      definitionChange,
+      sourceChange,
+    ]);
+    const pick = selected?.get(key);
+    let choice: Choice | undefined = own ? "override" : removed ? "delete" : "inherit";
+    let edit: Choice | undefined;
+    if (waitingFor) choice = undefined;
+    else if (pick?.signature === signature) choice = edit = pick.choice;
+    else if ((conflict && !force) || (mode === "apply" && unsafe)) choice = undefined;
+    else if (mode === "import" && !uninstalled && (force || direct)) {
+      if (!present) {
+        if (up !== undefined || removed) choice = edit = "delete";
+        else choice = edit = "inherit";
+      } else if (!same(local, up) || own) choice = edit = "override";
+      else choice = edit = "inherit";
+    }
+    if (edit) decide(def, key, edit, local, active);
+    if (!choice) def.pending.add(key);
+    if (edit || first || localChange) accepted.add(key);
+    const path = provider
+      ? pathFrom(graph, provider, isSetting ? "settings" : "extensions")
+      : undefined;
+    const changed = localChange || sourceChange || definitionChange || different || !!edit;
+    const row: Decision = {
+      key,
+      local,
+      upstream: up,
+      defined,
+      provider,
+      choice,
+      signature,
       localChange,
       sourceChange,
-      choice,
-      group,
-      signature,
-    });
-    if (!choice) {
-      if (local.has(key)) own.set(key, value);
-      continue;
-    }
-    if (choice === "delete") {
-      final.delete(key);
-      if (!ex) mask.add(key);
-    } else {
-      if (ex) {
-        for (const parent of configured) {
-          if (!within(key, parent)) continue;
-          if (mask.delete(parent) && parent !== key) {
-            for (const sibling of active) if (within(sibling, parent)) mask.add(sibling);
-          }
-        }
-        mask.delete(key);
-      }
-      if (choice === "override") {
-        const kept = restoreOwn ? recorded!.definition.own.get(key) : value;
-        own.set(key, kept);
-        if (restoreOwn) final.set(key, kept);
-      } else if (offered === undefined) final.delete(key);
-      else final.set(key, setting(key) ? offered : (value ?? offered));
-    }
+      definitionChange,
+      preventRemove,
+      group: !choice ? "review" : first && !present ? "new" : changed ? "review" : "unchanged",
+      ...(!choice && !waitingFor ? { conflict: path ?? [p.id] } : {}),
+      ...(waitingFor ? { waitingFor } : {}),
+      ...(child ? { protectedChild: child } : {}),
+    };
+    if (removed)
+      row.ignoreProblem = "Clear the overlapping removal rule before ignoring this item.";
+    else if (isSetting && !independent(pathOf(key), rules, p.data))
+      row.ignoreProblem = "Ignore the entire setting or adjust mergeRules first.";
+    rows.push(row);
   }
-  const result = digests(final);
-  for (const resource of blocked) {
-    for (const key of keys)
-      if (kind(key) === resource && !globalExtensions.has(key) && !ignored(scope, key)) {
-        if (before[key]) result[key] = before[key]!;
-        else delete result[key];
-        if (upstream[key]) sourceHashes[key] = upstream[key]!;
-        else delete sourceHashes[key];
-      }
-  }
-  return {
-    rows,
-    final,
-    baseline: {
-      definition: withList(definition(config, own), "remove", asList(mask)),
-      globalExtensions: [...globalExtensions].sort(),
-      installed: previous?.installed.filter((id) => !scope.has(id)) ?? [],
-      result,
-      upstream: sourceHashes,
-    },
-  };
+  def.own = regroup(def.own, rules);
+  const config = updateConfig(p.config, def, p.sharedExtensions, global);
+  const final = resolved(upstream, def);
+  const actual =
+    mode === "import" ? current : new Map([...final].filter(([k]) => setting(k) || current.has(k)));
+  const state = baseline(snap, item, actual, upstream, def, accepted, mode === "apply" || force);
+  // A profile sharing Default's extensions can still contribute those as a source.
+  if (p.sharedExtensions) for (const [id, v] of item.raw) if (!setting(id)) def.own.set(id, v);
+  return { rows, def, config, final, actual, state, current };
 }

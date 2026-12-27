@@ -11,37 +11,23 @@ import {
   prefix,
   reason,
   type Config,
-  type Rules,
   type Edit,
   resourceNames,
-  listOf,
-  withList,
 } from "./config.js";
-import { filtered, recordedIgnore, ruleIssues } from "./ignore.js";
+import { filtered, ruleIssues } from "./ignore.js";
 import { operations, type Operation } from "./extensions.js";
 import { fingerprint, trace, type Graph } from "./graph.js";
-import { builtIn, checkDir, readOptional, writable } from "./profiles.js";
+import { builtIn, checkDir, readOptional, writable, role } from "./profiles.js";
 import {
   bindingPath,
-  eligible,
   fileOf,
   snapshot,
   stamp,
   type Environment,
   type Snapshot,
 } from "./snapshot.js";
-import { decode, encode, stateKey, type State } from "./state.js";
-import {
-  settings,
-  asList,
-  settingsEdits,
-  settingContent,
-  regroup,
-  valueAt,
-  unit,
-  pathOf,
-  showKey,
-} from "./units.js";
+import { decode, encode, stateKey } from "./state.js";
+import { settings, settingsEdits, settingContent, valueAt, pathOf, showKey } from "./units.js";
 import type { Batch, Plan } from "./plan.js";
 
 async function replace(path: string, old: string | undefined, text: string, env: Environment) {
@@ -80,7 +66,7 @@ async function locked<T>(env: Environment, work: () => Promise<T>) {
 }
 function configEdits(before: Config, after: Config): Edit[] {
   const edits: Edit[] = [];
-  for (const k of ["id", "sources"] as const) {
+  for (const k of ["id", "root", "sources"] as const) {
     if (fingerprint(before[k]) !== fingerprint(after[k]))
       edits.push({ path: [prefix + k], value: after[k] === "" ? undefined : after[k] });
   }
@@ -88,6 +74,18 @@ function configEdits(before: Config, after: Config): Edit[] {
     for (const field of ["ignore", "remove"] as const)
       if (fingerprint(before[name][field]) !== fingerprint(after[name][field]))
         edits.push({ path: [prefix + name, field], value: after[name][field] });
+  if (fingerprint(before.extensions.install) !== fingerprint(after.extensions.install))
+    edits.push({ path: [prefix + "extensions", "install"], value: after.extensions.install });
+  if (fingerprint(before.settings.override) !== fingerprint(after.settings.override)) {
+    const prior = before.settings.override;
+    const changes = settingsEdits(
+      prior,
+      settings(prior, {}, new Set()),
+      settings(after.settings.override, {}, new Set()),
+    );
+    for (const e of changes)
+      edits.push({ path: [prefix + "settings", "override", ...e.path], value: e.value });
+  }
   return edits;
 }
 async function writeProfile(snap: Snapshot, id: string, edits: Edit[]) {
@@ -160,7 +158,15 @@ export async function saveConfig(snap: Snapshot, id: string, value: unknown, reb
       current,
       graph.order.map((parent) => parent.id),
     );
-    await writeProfile(current, id, configEdits(before, next));
+    const edits = configEdits(before, next);
+    if (
+      before.root &&
+      !next.root &&
+      !Object.hasOwn(p.data, prefix + "sources") &&
+      !next.sources.length
+    )
+      edits.push({ path: [prefix + "sources"], value: [] });
+    await writeProfile(current, id, edits);
     await bind(snap, [graph], true);
   });
 }
@@ -168,99 +174,96 @@ export async function saveConfig(snap: Snapshot, id: string, value: unknown, reb
 export interface Result {
   name: string;
   ok: boolean;
+  status?: "completed" | "failed" | "skipped";
   message: string;
 }
-function prepare(plan: Plan, rules: Rules): Edit[] {
-  const { item, state, final } = plan;
-  const conf = withList(
-    { ...item.p.config, sources: state.definition.sources },
-    "remove",
-    listOf(state.definition, "remove"),
+function verifyBatch(expected: Snapshot, now: Snapshot) {
+  check(
+    expected.items.size === now.items.size,
+    "The managed profile scope changed. Refresh the preview.",
   );
-  const additions = asList(plan.newIgnores);
-  conf.settings.ignore = [...conf.settings.ignore, ...additions.settings];
-  conf.extensions.ignore = [...conf.extensions.ignore, ...additions.extensions];
-  // Only reached after every CLI operation succeeds. Compute this in advance
-  // so an oversized state can never fail after an install has started.
-  const installed = new Set(state.installed);
-  for (const op of plan.ops.actions) if (op.install) installed.add(op.id);
-  const linked = [...installed].filter((k) => !state.definition.own.has(k) && final.has(k));
-  return [
-    ...settingsEdits(item.p.data, item.raw, regroup(final, rules)),
-    ...configEdits(item.p.config, conf),
-    { path: [stateKey], value: encode({ ...state, installed: linked }) },
-  ];
+  verify(expected, now, [...expected.items.keys()]);
+  for (const item of now.items.values())
+    check(!item.issues.length && !item.extensionIssue, "Cannot verify " + item.p.name + ".");
 }
 
-function involved(batch: Batch) {
-  return [...new Set(batch.plans.flatMap((p) => p.graph.order.map((n) => n.id)))];
-}
-function verifyBatch(expected: Snapshot, now: Snapshot, batch: Batch) {
-  verify(expected, now, involved(batch));
-  if (batch.mode === "sync") {
-    for (const [id, item] of now.items)
-      check(
-        !item.p.uncertainScope &&
-          (!eligible(item) || (expected.items.has(id) && eligible(expected.items.get(id)!))),
-        "The sync scope changed. Refresh the preview.",
-      );
-  }
-}
-
-function checkedText(snap: Snapshot, id: string, edits: Edit[], state: State) {
-  const { p } = snap.items.get(id)!;
+function checkedText(snap: Snapshot, plan: Plan, mode: Batch["mode"]) {
+  const { item, state, actual, config: next } = plan;
+  const p = item.p;
   writable(p);
-  const text = patch(p.text ?? "{}\n", edits);
+  const edits: Edit[] = [];
+  if (state) {
+    if (mode === "apply") edits.push(...settingsEdits(p.data, item.raw, actual));
+    edits.push(...configEdits(p.config, next));
+    if (!item.state || fingerprint(item.state) !== fingerprint(state))
+      edits.push({ path: [stateKey], value: encode(state, actual) });
+  } else {
+    check(p.config.root && mode === "apply" && item.state, "Unexpected root change.");
+    edits.push({ path: [stateKey], value: undefined });
+  }
+  const text = patch(p.text!, edits);
   const candidate = parseSettings(text);
   const { rules, shared } = snap.catalog;
-  const issues = ruleIssues(
-    snap.catalog,
-    { ...p, data: candidate, config: fromSettings(candidate) },
-    snap.globalExtensions,
-  );
+  const config = fromSettings(candidate);
+  const issues = ruleIssues(snap.catalog, { ...p, data: candidate, config }, snap.globalExtensions);
   check(!issues.length, issues.map((i) => i.message).join(" "));
-  for (const entry of state.definition.settings.ignore) {
-    const key = unit(entry),
-      path = pathOf(key);
+  check(
+    fingerprint(config) === fingerprint(next),
+    "Edited definition does not match the plan for " + p.name + ".",
+  );
+  for (const key of item.ignore) {
+    if (!key.startsWith("[")) continue;
+    const path = pathOf(key);
     check(
       isDeepStrictEqual(valueAt(candidate, path), valueAt(p.data, path)),
       "This edit would change the ignored setting " + showKey(key) + " in " + p.name + ".",
     );
   }
+  const saved = decode(candidate);
   check(
-    decode(candidate) &&
-      settingContent(
-        filtered(settings(candidate, rules, shared), recordedIgnore(state.definition)),
-      ) === state.content,
+    state
+      ? saved &&
+          fingerprint(saved) === fingerprint(state) &&
+          settingContent(filtered(settings(candidate, rules, shared), item.ignore)) ===
+            state.content
+      : !saved,
     "The settings edit does not match the reviewed result for " + p.name + ".",
   );
   return text;
 }
 
-// Recheck the whole read set both before confirmation and under the write lock.
+export function sizeWarning(text: string) {
+  const bytes = Buffer.byteLength(text, "utf8");
+  return bytes > 100 * 1024
+    ? "The settings file is " + bytes + " bytes. Settings Sync may skip files over 100 KB."
+    : undefined;
+}
+
 export async function preflight(snap: Snapshot, batch: Batch) {
-  check(!batch.pending, "Choose an action for every change.");
-  check(
-    batch.plans.length &&
-      !batch.errors.size &&
-      batch.plans.every((p) => p.restore === (batch.mode === "restore") && !p.ops.skipped.size) &&
-      (batch.mode === "sync" || !batch.metadata.size),
-    "No safe operations selected.",
-  );
+  check(!batch.pending, "Resolve all conflicts first.");
+  check(!batch.errors.size, "No safe operations. Fix reported problems first.");
   const now = await snapshot(snap.env);
-  verifyBatch(snap, now, batch);
+  verifyBatch(snap, now);
+  const ids = new Set(batch.plans.map((plan) => plan.item.p.id));
+  for (const { p, state } of now.items.values()) {
+    if (role(p) === "target" || (p.config.root && state && batch.mode === "apply"))
+      check(ids.has(p.id), "Incomplete profile batch.");
+  }
   const texts = new Map<string, string>();
   for (const plan of batch.plans) {
-    const id = plan.item.p.id;
+    const { p, ignore } = plan.item;
     check(
-      plan.ops.actions.every((op) => !plan.state.definition.extensions.ignore.includes(op.id)),
-      "This operation would change an ignored extension.",
+      !plan.ops.skipped.size &&
+        plan.ops.actions.every((op) => batch.mode === "apply" && !ignore.has(op.id)),
+      "Unsafe extension operation.",
     );
     check(!plan.ops.actions.length || snap.env.run, "Local desktop CLI unavailable.");
-    texts.set(id, checkedText(now, id, prepare(plan, now.catalog.rules), plan.state));
+    const text = checkedText(now, plan, batch.mode);
+    const warning = sizeWarning(text);
+    if (warning && !batch.warnings.includes(p.name + " · " + warning))
+      batch.warnings.push(p.name + " · " + warning);
+    texts.set(p.id, text);
   }
-  for (const [id, state] of batch.metadata)
-    texts.set(id, checkedText(now, id, [{ path: [stateKey], value: encode(state) }], state));
   return texts;
 }
 
@@ -269,16 +272,16 @@ async function changeExtension(expected: Snapshot, plan: Plan, op: Operation) {
   const item = expected.items.get(id)!;
   const { env } = expected;
   // A reviewed pack removal may have already removed a listed member.
-  if (item.installed.has(op.id) === op.install) return;
+  if (!item.installed.has(op.id)) return;
   check(env.run && !item.extensionIssue, "Local extension management unavailable.");
   const safety = operations(
     item.installed,
     expected.items.get(builtIn)!.installed,
-    filtered(item.raw, recordedIgnore(plan.state.definition)),
+    filtered(item.raw, plan.item.ignore),
     plan.final,
   );
   check(
-    safety.actions.some((a) => a.id === op.id && a.install === op.install),
+    safety.actions.some((a) => a.id === op.id),
     safety.skipped.get(op.id) ?? "The extension operation changed.",
   );
   let problem: string | undefined;
@@ -299,15 +302,14 @@ async function changeExtension(expected: Snapshot, plan: Plan, op: Operation) {
       !updated.p.sharedSettings,
     "Target changed during extension management. Refresh first.",
   );
-  const applied = updated.installed.has(op.id) === op.install;
+  const applied = !updated.installed.has(op.id);
   if (problem !== undefined)
     throw new Error(problem + (applied ? " The requested change took effect." : ""));
   check(applied, "CLI did not apply the requested change.");
   for (const key of new Set([...item.installed.keys(), ...updated.installed.keys()])) {
     const previous = item.installed.get(key),
       current = updated.installed.get(key);
-    if (key === op.id || (!current && plan.ops.actions.some((a) => !a.install && a.id === key)))
-      continue;
+    if (key === op.id || (!current && plan.ops.actions.some((a) => a.id === key))) continue;
     check(
       previous && current && fingerprint(previous) === fingerprint(current),
       "Unexpected extension change for " + key + ". Review the installed list.",
@@ -350,12 +352,19 @@ function steps(expected: Snapshot, batch: Batch, texts: Map<string, string>) {
     for (const op of plan.ops.actions)
       result.push({
         name,
-        label: (op.install ? "Install " : "Remove ") + op.id,
+        label: "Remove " + op.id,
         run: () => changeExtension(expected, plan, op),
       });
-    write(id, plan.restore ? "Restore settings and definition" : "Sync settings and definition");
+    if (texts.get(id) !== plan.item.p.text)
+      write(
+        id,
+        !plan.state
+          ? "Clear the former target baseline"
+          : batch.mode === "apply"
+            ? "Apply definitions"
+            : "Import current settings",
+      );
   }
-  for (const id of batch.metadata.keys()) write(id, "Update source recovery point");
   result.push({
     name: "Local profiles",
     label: "Save source bindings",
@@ -363,7 +372,7 @@ function steps(expected: Snapshot, batch: Batch, texts: Map<string, string>) {
       bind(
         expected,
         batch.plans.map((p) => p.graph),
-        batch.mode === "restore",
+        true,
       ),
   });
   return result;
@@ -378,15 +387,20 @@ export async function apply(snap: Snapshot, batch: Batch): Promise<Result[]> {
     for (const step of steps(expected, batch, texts)) {
       const { name, label } = step;
       if (failed) {
-        report.push({ name, ok: false, message: "Not run · " + label });
+        report.push({ name, status: "skipped", ok: false, message: "Not run · " + label });
         continue;
       }
       try {
-        verifyBatch(expected, await snapshot(snap.env), batch);
+        verifyBatch(expected, await snapshot(snap.env));
         await step.run();
-        report.push({ name, ok: true, message: "Completed · " + label });
+        report.push({ name, status: "completed", ok: true, message: "Completed · " + label });
       } catch (error) {
-        report.push({ name, ok: false, message: "Failed · " + label + " · " + reason(error) });
+        report.push({
+          name,
+          status: "failed",
+          ok: false,
+          message: "Failed · " + label + " · " + reason(error),
+        });
         failed = true;
       }
     }

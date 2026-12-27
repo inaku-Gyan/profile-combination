@@ -24,7 +24,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-test("activation registers validation, management, sync and restore without starting any of them", () => {
+test("activation registers validation, management, apply and import without starting any of them", () => {
   const registration = { dispose: vi.fn() };
   host.commands.registerCommand.mockReturnValue(registration);
   const subscriptions: Disposable[] = [];
@@ -37,8 +37,8 @@ test("activation registers validation, management, sync and restore without star
   expect(host.commands.registerCommand.mock.calls.map(([id]) => id)).toEqual([
     "profileCombination.validate",
     "profileCombination.manage",
-    "profileCombination.sync",
-    "profileCombination.restore",
+    "profileCombination.apply",
+    "profileCombination.import",
   ]);
 });
 

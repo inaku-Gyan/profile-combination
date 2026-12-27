@@ -156,29 +156,7 @@ export function overlay(units: Units, key: string, value: unknown) {
   units.set(key, value);
 }
 
-// Group both sides at the replacing value when one side changed type.
-export function groupTypes(a: Units, b: Units) {
-  for (const [units, other] of [
-    [a, b],
-    [b, a],
-  ] as const) {
-    for (const key of units.keys()) {
-      for (const parent of ancestors(key)) {
-        if (!other.has(parent)) continue;
-        const nested: Document = {};
-        for (const [k, v] of units)
-          if (within(k, parent)) {
-            assign(nested, pathOf(k).slice(pathOf(parent).length), v);
-            units.delete(k);
-          }
-        units.set(parent, nested);
-        break;
-      }
-    }
-  }
-}
-
-function groupSettings(values: Units) {
+export function groupSettings(values: Units) {
   const grouped: Document = {};
   for (const [key, value] of values) if (setting(key)) assign(grouped, pathOf(key), value);
   return grouped;
@@ -189,7 +167,7 @@ export function settingContent(values: Units) {
   return fingerprint(groupSettings(values));
 }
 
-// Persisted definitions may use a different granularity than the current rules.
+// A decision on a replaced parent can introduce multiple independent child values.
 export function regroup(values: Units, rules: Rules): Units {
   const result = settings(groupSettings(values), rules, new Set());
   for (const [key, value] of values) if (!setting(key)) result.set(key, value);

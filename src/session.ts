@@ -1,6 +1,6 @@
 import { apply, preflight, saveConfig, type Result } from "./apply.js";
 import { check, object } from "./config.js";
-import { type Selection } from "./merge.js";
+import { type Direction, type Selection } from "./merge.js";
 import { preview, type Batch } from "./plan.js";
 import { builtIn } from "./profiles.js";
 import { fileOf, snapshot, type Environment, type Snapshot } from "./snapshot.js";
@@ -13,36 +13,36 @@ export interface Interaction {
 
 export class Session {
   private snap: Snapshot;
-  private recovery = false;
-  private restore = new Set<string>();
+  private mode: Direction;
+  private force = false;
   private decisions = new Map<string, Map<string, Selection>>();
   private ignores = new Map<string, Set<string>>();
   private batch!: Batch;
   private invalidated = false;
   private results: Result[] = [];
-  constructor(snap: Snapshot, recovery = false) {
-    this.recovery = recovery;
+  constructor(snap: Snapshot, mode: Direction = "apply") {
+    this.mode = mode;
     this.snap = snap;
     this.reset(snap);
   }
-  static async start(env: Environment, recovery = false) {
-    return new Session(await snapshot(env), recovery);
+  static async start(env: Environment, mode: Direction = "apply") {
+    return new Session(await snapshot(env), mode);
   }
   private reset(snap: Snapshot) {
     this.snap = snap;
     this.invalidated = false;
-    this.restore.clear();
+    this.force = false;
     this.decisions.clear();
     this.ignores.clear();
     this.recalculate();
   }
   private recalculate() {
-    this.batch = preview(
-      this.snap,
-      this.recovery
-        ? { restore: this.restore }
-        : { decisions: this.decisions, ignores: this.ignores },
-    );
+    this.batch = preview(this.snap, {
+      mode: this.mode,
+      force: this.force,
+      decisions: this.decisions,
+      ignores: this.ignores,
+    });
     for (const plan of this.batch.plans) {
       const chosen = this.decisions.get(plan.item.p.id);
       if (!chosen) continue;
@@ -54,7 +54,7 @@ export class Session {
     }
   }
   view() {
-    return display(this.snap, this.batch, this.restore, this.results, this.invalidated);
+    return display(this.snap, this.batch, this.results, this.invalidated);
   }
   async handle(message: unknown, ui: Interaction): Promise<void> {
     check(object(message) && typeof message.action === "string", "Invalid request.");
@@ -66,15 +66,18 @@ export class Session {
       return;
     }
     if (action === "mode") {
-      check(message.mode === "sync" || message.mode === "restore", "Unknown preview mode.");
+      check(message.mode === "apply" || message.mode === "import", "Unknown preview mode.");
       const fresh = await snapshot(snap.env);
-      this.recovery = message.mode === "restore";
+      this.mode = message.mode;
       this.reset(fresh);
-      if (this.recovery && typeof id === "string") {
-        check(fresh.items.has(id), "Unknown profile.");
-        this.restore.add(id);
-        this.recalculate();
-      }
+      return;
+    }
+    if (action === "force") {
+      check(typeof message.enabled === "boolean", "Expected a force switch.");
+      this.force = message.enabled;
+      this.decisions.clear();
+      this.ignores.clear();
+      this.recalculate();
       return;
     }
     if (action === "apply") {
@@ -86,12 +89,11 @@ export class Session {
       );
       try {
         await preflight(snap, batch);
-        const recovery = batch.mode === "restore";
         if (
           await ui.confirm(
-            recovery ? "Restore the selected profiles?" : "Apply all reviewed changes?",
+            batch.force ? "Overwrite all managed targets?" : "Commit all reviewed changes?",
             confirmation(batch, view),
-            recovery ? "Restore selected profiles" : "Apply changes",
+            batch.mode === "apply" ? "Apply definitions" : "Import current settings",
           )
         ) {
           check(this.batch === batch, "The preview changed. Review it again.");
@@ -127,26 +129,20 @@ export class Session {
         {
           ok: true,
           name: item.p.name,
-          message: "Configuration saved. Preview sync to apply inheritance.",
+          message: "Configuration saved. Apply definitions to update current settings.",
         },
       ];
       return;
     }
-    if (action === "restore") {
-      check(this.recovery, "Open the restore preview first.");
-      if (message.checked === true) this.restore.add(id);
-      else this.restore.delete(id);
-    } else if (action === "undoIgnore") {
+    if (action === "undoIgnore") {
       check(
-        !this.recovery &&
-          typeof message.key === "string" &&
-          this.ignores.get(id)?.delete(message.key),
+        typeof message.key === "string" && this.ignores.get(id)?.delete(message.key),
         "Unknown ignore decision.",
       );
     } else if (action === "choose") {
       const entry = this.batch.plans.find((p) => p.item.p.id === id);
       const row = entry?.rows.find((r) => r.key === message.key);
-      check(row && !entry!.restore && !row.waitingFor, "Unknown decision.");
+      check(row && !row.waitingFor && !this.force, "Unknown decision.");
       const pick = message.choice;
       if (pick === "ignore") {
         check(!row.ignoreProblem, row.ignoreProblem ?? "Invalid ignore decision.");
@@ -157,9 +153,9 @@ export class Session {
         return;
       }
       check(
-        (pick === "inherit" && !row.protectLocal) ||
+        ((pick === "inherit" || pick === "defined") && !row.protectedChild) ||
           (pick === "delete" && !row.preventRemove) ||
-          (pick === "override" && (row.local !== undefined || row.restoreOwn)),
+          (pick === "override" && row.local !== undefined),
         "Invalid decision.",
       );
       const choices = this.decisions.get(id) ?? new Map<string, Selection>();

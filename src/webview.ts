@@ -18,6 +18,7 @@ let error = "";
 let focusId = "";
 let dirty = false;
 let draft: Config;
+let overrideText: string | undefined;
 const expanded = new Set<string>();
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", ...nodes: (Node | string)[]) {
   const element = document.createElement(tag);
@@ -53,16 +54,15 @@ function send(action: string, data: Record<string, unknown> = {}) {
   app.inert = true;
   api.postMessage({ action, ...data });
 }
-function setMode(next: Mode, id?: string) {
+function setMode(next: Mode) {
   if (dirty && next !== "manage") {
     error = "Save or discard your profile edits before reviewing changes.";
     render();
     return;
   }
-  const operation = next === "restore" ? "restore" : "sync";
-  if (operation !== state.mode || id) {
+  if (next !== "manage" && next !== state.mode) {
     requestedMode = next;
-    send("mode", { mode: operation, id });
+    send("mode", { mode: next });
     return;
   }
   mode = next;
@@ -89,39 +89,37 @@ function sidebar() {
   const list = el(
     "aside",
     "",
-    el(
-      "h2",
-      "small",
-      mode === "restore" ? "Restore profiles" : mode === "sync" ? "All targets" : "Local profiles",
-    ),
+    el("h2", "small", mode === "manage" ? "Configured profiles" : "All targets"),
   );
   for (const p of state.profiles) {
-    if (mode === "sync" && !p.eligible && !p.blocked) continue;
+    if (mode !== "manage" && !p.eligible && !p.clearing && !p.blocked) continue;
     const node =
       mode === "manage"
         ? button(p.name, () => select(p), "name" + (p.id === selected ? " active" : ""))
-        : mode === "restore"
-          ? checkbox(
-              p.name,
-              p.restore,
-              (checked) => send("restore", { id: p.id, checked }),
-              !p.restorable && !p.restore,
-            )
-          : button(
-              p.name,
-              () => document.getElementById("target-" + p.id)?.scrollIntoView({ block: "start" }),
-              "name",
-            );
+        : button(
+            p.name,
+            () => document.getElementById("target-" + p.id)?.scrollIntoView({ block: "start" }),
+            "name",
+          );
     const row = div("side-entry", node);
     if (p.builtin) row.append(tag("Built-in"));
-    if (mode === "restore" && p.restoreProblem) row.append(note(p.restoreProblem));
-    else if (p.problems.length || p.blocked || p.ruleIssues.length) row.append(tag("Check"));
-    else if (mode === "sync" && p.affected) row.append(tag("Conflict"));
+    else if (mode === "manage")
+      row.append(
+        tag(
+          p.role === "root"
+            ? "Root"
+            : p.role === "target"
+              ? "Target"
+              : p.shared
+                ? "Shared"
+                : "Rules only",
+        ),
+      );
+    if (p.problems.length || p.blocked || p.ruleIssues.length) row.append(tag("Check"));
+    else if (mode !== "manage" && p.affected) row.append(tag("Conflict"));
     list.append(row);
   }
   if (list.children.length === 1) list.append(note("No configured targets."));
-  if (mode === "restore")
-    list.append(note("Choose one or more profiles to preview. Others keep their edits."));
   return list;
 }
 function reference(p: Profile): Reference {
@@ -188,6 +186,7 @@ function editSources(p: Profile) {
   for (const candidate of state.profiles) {
     if (
       candidate === p ||
+      candidate.role === "inactive" ||
       candidate.problems.length ||
       draft.sources.some((s) => refers(s, candidate))
     )
@@ -217,18 +216,25 @@ function editSources(p: Profile) {
   list.append(div("tools", options, add));
   return list;
 }
-function editRules(kind: "settings" | "extensions", field: "ignore" | "remove") {
-  const label = field === "ignore" ? "Ignore" : "Remove & block inheritance";
+function editRules(kind: "settings" | "extensions", field: "ignore" | "remove" | "install") {
+  const label =
+    field === "install"
+      ? "Required extensions"
+      : field === "ignore"
+        ? "Ignore"
+        : "Remove & block inheritance";
   const panel = div(
     "grow",
     el("h3", "", label),
     note(
       field === "ignore"
-        ? "Keep local, even when missing. Sync and restore leave these items alone."
-        : "Remove on sync and block inheritance until this rule is cleared.",
+        ? "Keep local, even when missing. Apply and import skip these items."
+        : field === "install"
+          ? "Require these IDs even without a source. Install missing extensions manually."
+          : "Remove on apply and block inheritance until this rule is cleared.",
     ),
   );
-  const items = draft[kind][field];
+  const items = field === "install" ? draft.extensions.install : draft[kind][field];
   for (const [i, entry] of items.entries()) {
     const name = Array.isArray(entry) ? entry.join(" › ") : entry;
     panel.append(
@@ -254,7 +260,7 @@ function editRules(kind: "settings" | "extensions", field: "ignore" | "remove") 
   const add = () => {
     const value = input.value.trim();
     if (!value) return;
-    if (kind === "settings" && value.startsWith("[")) {
+    if (kind === "settings" && field !== "install" && value.startsWith("[")) {
       try {
         const path: unknown = JSON.parse(value);
         if (
@@ -321,10 +327,7 @@ function manage(p: Profile) {
   const panel = el("main");
   const open = button("Open JSON", () => send("json", { id: p.id }));
   open.disabled = dirty;
-  const restore = button("Preview restore", () => setMode("restore", p.id));
-  restore.disabled = dirty || !p.restorable;
-  panel.append(div("line", el("h2", "grow", p.name), open, restore));
-  if (p.restoreProblem) panel.append(note(p.restoreProblem));
+  panel.append(div("line", el("h2", "grow", p.name), open));
   const inventory = el("section", "", el("h3", "", "Installed extensions"));
   for (const [label, ids] of [
     [p.sharedExtensions ? "Shared with Default" : "Owned", p.owned],
@@ -369,6 +372,27 @@ function manage(p: Profile) {
   };
   panel.append(el("label", "line", "Custom ID", alias));
   panel.append(
+    checkbox("Read-only root", draft.root, (checked) => {
+      draft.root = checked;
+      scratch();
+      render();
+    }),
+    note(
+      draft.root
+        ? "This profile supplies its current settings and installed extensions. Clear any sources, overrides, requirements and removal rules before saving."
+        : "A target uses ordered sources and local declarations. Save with an empty source list to manage a standalone target.",
+    ),
+  );
+  const overrides = el("textarea", "overrides");
+  overrides.rows = 6;
+  overrides.setAttribute("aria-label", "Setting overrides as JSON");
+  overrides.value = overrideText ?? JSON.stringify(draft.settings.override, null, 2);
+  overrides.oninput = () => {
+    overrides.setCustomValidity("");
+    overrideText = overrides.value;
+    scratch();
+  };
+  panel.append(
     el(
       "section",
       "",
@@ -383,6 +407,12 @@ function manage(p: Profile) {
         "section",
         "",
         el("h3", "", kind === "settings" ? "Settings" : "Extensions"),
+        ...(kind === "settings"
+          ? [
+              note("Local overrides as a JSON object. Delete an entry to follow its source."),
+              overrides,
+            ]
+          : [editRules(kind, "install")]),
         div("columns", editRules(kind, "ignore"), editRules(kind, "remove")),
       ),
     );
@@ -390,7 +420,17 @@ function manage(p: Profile) {
   panel.append(sharedRules(p));
   const save = button(
     "Save configuration",
-    () => send("save", { id: p.id, config: draft }),
+    () => {
+      try {
+        const value: unknown = JSON.parse(overrides.value);
+        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+        draft.settings.override = value as Config["settings"]["override"];
+        send("save", { id: p.id, config: draft });
+      } catch {
+        overrides.setCustomValidity("Enter a JSON object or edit the JSONC file directly.");
+        overrides.reportValidity();
+      }
+    },
     "primary",
   );
   save.id = "save";
@@ -404,7 +444,8 @@ function manage(p: Profile) {
     "tools",
     save,
     discard,
-    button("Preview sync for all", () => setMode("sync")),
+    button("Preview apply", () => setMode("apply")),
+    button("Preview import", () => setMode("import")),
   );
   panel.append(controls);
   const plan = state.plans.find((v) => v.id === p.id);
@@ -415,7 +456,7 @@ function manage(p: Profile) {
         "",
         el("h3", "", "Inheritance"),
         chain(plan),
-        note("Review values and restore inheritance in Sync all."),
+        note("Review current and inherited values in the Apply definitions tab."),
       ),
     );
   return panel;
@@ -431,8 +472,7 @@ function chain(plan: Plan) {
 }
 function value(x: unknown, key: string) {
   if (x === undefined) return el("span", "muted", "Absent");
-  if (!key.startsWith("["))
-    return text(x === "gallery" ? "Installed · Marketplace" : "Installed · manual origin");
+  if (!key.startsWith("[")) return text("Present");
   return el("code", "value", JSON.stringify(x));
 }
 function decision(plan: Plan, row: Row) {
@@ -456,44 +496,48 @@ function decision(plan: Plan, row: Row) {
   }
   const action = row.skip
     ? "Blocked"
-    : row.choice === "override"
-      ? row.restoreOwn
-        ? "Reinstall"
-        : "Keep"
-      : row.choice === "delete" || (row.choice === "inherit" && row.upstream === undefined)
-        ? "Remove"
-        : row.local === undefined && row.upstream !== undefined
-          ? "Add"
-          : row.choice === "inherit"
-            ? row.group === "unchanged"
-              ? "Inherited"
-              : "Update"
-            : row.localChange && row.sourceChange
-              ? "Both changed"
-              : row.localChange
-                ? "Local change"
-                : row.sourceChange
-                  ? "Source change"
-                  : "Review";
+    : !row.choice
+      ? "Choose an action"
+      : plan.missing.includes(row.key)
+        ? "Install manually"
+        : plan.removed.includes(row.key)
+          ? "Uninstall"
+          : row.choice === "override"
+            ? "Local override"
+            : row.choice === "delete"
+              ? "Removed"
+              : row.choice === "defined"
+                ? "Use definition"
+                : "Inherit";
   const heading = div("line", el("strong", "grow", row.label), tag(action));
   node.append(
     heading,
     div(
       "columns",
-      div("grow", note(plan.restore ? "Current" : "Target"), value(row.local, row.key)),
+      div("grow", note("Current"), value(row.local, row.key)),
       div(
         "grow",
-        note((plan.restore ? "Restored" : "Source") + (row.provider ? " · " + row.provider : "")),
+        note("Source" + (row.provider ? " · " + row.provider : "")),
         value(row.upstream, row.key),
       ),
     ),
   );
   if (row.skip) node.append(alertBox(row.skip));
-  if (row.restoreOwn)
-    node.append(
-      note("Previously owned before global sharing. Choose Reinstall to keep it as your own."),
-    );
-  if (!plan.restore) {
+  node.append(
+    div(
+      "columns",
+      div("grow", note("Definition"), value(row.defined, row.key)),
+      div(
+        "grow",
+        note(state.mode === "apply" ? "After apply" : "Next apply"),
+        value(row.result, row.key),
+      ),
+    ),
+  );
+  if (row.localChange) node.append(tag("Current content changed"));
+  if (row.definitionChange) node.append(tag("Definition changed"));
+  if (row.sourceChange) node.append(tag("Source changed"));
+  if (!state.force) {
     if (row.protectedChild)
       node.append(
         alertBox(
@@ -505,17 +549,13 @@ function decision(plan: Plan, row: Row) {
     else if (row.preventRemove)
       node.append(note("A removal rule here would also cover an ignored item."));
     const controls = div("tools decisions");
-    for (const choice of ["inherit", "override", "delete"] as const) {
-      const label =
-        choice === "inherit"
-          ? row.group === "unchanged" && row.choice !== "inherit"
-            ? "Restore inheritance"
-            : "Inherit"
-          : choice === "override"
-            ? row.restoreOwn
-              ? "Reinstall"
-              : "Override"
-            : "Remove & block inheritance";
+    for (const choice of ["defined", "inherit", "override", "delete"] as const) {
+      const label = {
+        defined: "Use definition",
+        inherit: "Inherit",
+        override: "Keep current as override",
+        delete: "Remove & block inheritance",
+      }[choice];
       const id = JSON.stringify([plan.id, row.key, choice]);
       const b = button(
         label,
@@ -528,8 +568,8 @@ function decision(plan: Plan, row: Row) {
       );
       b.disabled =
         (choice === "delete" && !!row.preventRemove) ||
-        (choice === "override" && row.local === undefined && !row.restoreOwn) ||
-        (choice === "inherit" && !!row.protectLocal);
+        (choice === "override" && row.local === undefined) ||
+        ((choice === "defined" || choice === "inherit") && !!row.protectedChild);
       b.setAttribute("aria-pressed", String(choice === row.choice));
       b.dataset.choice = id;
       controls.append(b);
@@ -544,8 +584,7 @@ function decision(plan: Plan, row: Row) {
       "Ignore in " + plan.name + " · " + row.label,
     );
     ignore.disabled = !!row.ignoreProblem;
-    ignore.title =
-      row.ignoreProblem ?? "Keep this item local and out of future sync and restore operations.";
+    ignore.title = row.ignoreProblem ?? "Keep this item local and out of future operations.";
     ignore.dataset.choice = JSON.stringify([plan.id, row.key, "ignore"]);
     controls.append(ignore);
     node.append(controls);
@@ -567,18 +606,16 @@ function changes(plan: Plan) {
   const part = el(
     "section",
     "plan",
-    div("line", el("h2", "grow", plan.name), tag(plan.restore ? "Restore" : "Sync")),
+    div(
+      "line",
+      el("h2", "grow", plan.name),
+      tag(plan.clearing ? "Root" : state.mode === "apply" ? "Apply" : "Import"),
+    ),
     chain(plan),
   );
   part.id = "target-" + plan.id;
-  for (const msg of plan.notes)
-    part.append(plan.restore && msg.includes("first time") ? alertBox(msg) : note(msg));
-  if (plan.config) {
-    const { current, restored } = plan.config;
-    for (const key of ["sources", "remove"] as const)
-      if (JSON.stringify(current[key]) !== JSON.stringify(restored[key]))
-        part.append(configChange(key, current[key], restored[key]));
-  }
+  for (const msg of plan.notes) part.append(note(msg));
+  if (plan.baseline) part.append(note("The comparison baseline will be updated."));
   if (plan.newIgnores.length) {
     part.append(
       el("h3", "", "Ignore on confirmation"),
@@ -600,11 +637,10 @@ function changes(plan: Plan) {
   }
   const groups = {
     review: "Review",
-    new: "New · inherit together",
-    same: "Already present · keep local",
+    new: "New requirements",
     unchanged: "Unchanged · manage overrides",
   };
-  for (const key of ["review", "new", "same", "unchanged"] as const) {
+  for (const key of ["review", "new", "unchanged"] as const) {
     const rows = plan.rows.filter((r) => r.group === key);
     if (!rows.length) continue;
     const parent = key === "review" ? part : details(plan.id + key, groups[key], rows.length);
@@ -619,116 +655,57 @@ function extensionList(id: string, label: string, ids: string[]) {
   for (const key of ids) group.append(el("code", "value", key));
   return group;
 }
-function configChange(label: string, before: unknown, after: unknown) {
-  return div(
-    "change",
-    el("strong", "", label),
-    div(
-      "columns",
-      div("grow", note("Current"), el("pre", "value", JSON.stringify(before, null, 2))),
-      div("grow", note("Restored"), el("pre", "value", JSON.stringify(after, null, 2))),
-    ),
-  );
-}
-function checkpointChanges(metadata: View["metadata"][number]) {
-  const part = el(
-    "section",
-    "plan",
-    div("line", el("h2", "grow", metadata.name), tag("Source only")),
-    note(
-      "Only the recovery point and comparison data will change. Current settings and installations stay as they are.",
-    ),
-  );
-  const list = metadata.initial
-    ? details("initial-" + metadata.name, "First recovery point", metadata.changes.length)
-    : part;
-  for (const change of metadata.changes)
-    list.append(
-      div(
-        "change",
-        el("strong", "", change.label),
-        div(
-          "columns",
-          div("grow", note("Previous recovery point"), value(change.before, change.key)),
-          div("grow", note("Current value to record"), value(change.after, change.key)),
-        ),
-      ),
-    );
-  if (list !== part) part.append(list);
-  for (const key of ["sources", "remove", "ignore"] as const) {
-    const diff = metadata[key];
-    if (diff)
-      part.append(
-        div("change", el("strong", "", key), el("pre", "value", JSON.stringify(diff, null, 2))),
-      );
-  }
-  return part;
-}
 function review() {
   const pane = el("main");
-  const recovery = state.mode === "restore";
+  const applying = state.mode === "apply";
   pane.append(
-    el("h2", "", recovery ? "Restore profiles" : "Sync all profiles"),
+    el("h2", "", applying ? "Apply definitions" : "Import current settings"),
     note(
-      recovery
-        ? "Review what will change when each selected definition is recalculated."
-        : "Review changes from the top of each inheritance chain. All targets share one confirmation.",
+      applying
+        ? "Update all managed targets on this desktop. Install missing extensions manually."
+        : "Record local changes in definitions. Current settings and installations stay unchanged until you apply.",
     ),
+    checkbox("Force all managed targets", state.force, (enabled) => send("force", { enabled })),
   );
+  for (const warning of state.warnings) pane.append(alertBox(warning));
   if (state.invalidated)
     pane.append(alertBox("This preview is no longer valid. Refresh to review the latest changes."));
   if (state.globalExtensions.length)
     pane.append(extensionList("global", "Managed globally by VS Code", state.globalExtensions));
   if (state.errors.length) {
-    pane.append(
-      alertBox(
-        recovery
-          ? "Resolve the issues or deselect the affected profiles."
-          : "Sync is blocked. Fix these issues and refresh before applying changes.",
-      ),
-    );
+    pane.append(alertBox("Fix these issues and refresh before committing changes."));
     for (const issue of state.errors) {
       const problem = div("line problem", el("strong", "", issue.name), text(issue.message));
       if (!state.plans.some((p) => p.id === issue.id)) problem.id = "target-" + issue.id;
-      if (!recovery)
-        problem.append(
-          button("Manage", () => {
-            selected = issue.id;
-            setMode("manage");
-          }),
-        );
+      problem.append(
+        button("Manage", () => {
+          selected = issue.id;
+          setMode("manage");
+        }),
+      );
       pane.append(problem);
     }
   }
   if (state.conflicts.length) {
-    pane.append(
-      div(
-        "line",
-        el("h3", "grow", "Resolve conflicts below"),
-        button("Preview restore…", () => setMode("restore")),
-      ),
-    );
+    pane.append(div("line", el("h3", "grow", "Resolve conflicts below")));
     for (const conflict of state.conflicts)
       pane.append(note(conflict.path.join(" → ") + " · " + conflict.key));
   }
   if (!state.plans.length && !state.errors.length)
     pane.append(
       note(
-        recovery
-          ? "Select a profile to see the changes. Nothing is selected."
-          : "No configured profiles or inherited items to sync.",
+        "No configured targets. Add profileCombination.root or profileCombination.sources to a local user settings file.",
       ),
     );
-  for (const metadata of state.metadata) pane.append(checkpointChanges(metadata));
   for (const plan of state.plans) pane.append(changes(plan));
   if (state.plans.length) {
     pane.append(
       note(
-        "Recovery data is readable Base64. It can include previous setting values and sync across devices.",
+        "The baseline may contain readable values and sync even if the original setting is excluded. Check this device’s installations before importing. There is no undo.",
       ),
     );
     const apply = button(
-      recovery ? "Restore selected profiles" : "Apply all changes",
+      applying ? "Apply definitions" : "Import current settings",
       () => send("apply", { mode: state.mode }),
       "primary",
     );
@@ -750,7 +727,10 @@ function render() {
     state.profiles.find((x) => !x.builtin) ??
     state.profiles[0]!;
   selected = p.id;
-  if (!dirty) draft = structuredClone(p.config);
+  if (!dirty) {
+    draft = structuredClone(p.config);
+    overrideText = undefined;
+  }
   const refresh = button("Refresh", () => send("refresh"));
   refresh.disabled = dirty;
   const top = el(
@@ -761,8 +741,12 @@ function render() {
       "nav",
       "",
       button("Manage", () => setMode("manage"), mode === "manage" ? "tab active" : "tab"),
-      button("Sync all", () => setMode("sync"), mode === "sync" ? "tab active" : "tab"),
-      button("Restore", () => setMode("restore"), mode === "restore" ? "tab active" : "tab"),
+      button("Apply definitions", () => setMode("apply"), mode === "apply" ? "tab active" : "tab"),
+      button(
+        "Import current settings",
+        () => setMode("import"),
+        mode === "import" ? "tab active" : "tab",
+      ),
     ),
   );
   app.replaceChildren(top);
@@ -797,7 +781,7 @@ window.addEventListener(
     if (message.mode) mode = message.mode;
     if (message.view) {
       state = message.view;
-      if (mode !== "manage" || state.mode === "restore") mode = state.mode;
+      if (mode !== "manage") mode = state.mode;
       dirty = false;
     }
     if (state) render();

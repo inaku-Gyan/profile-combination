@@ -1,12 +1,11 @@
 import { join } from "node:path";
-import { check, object, reason, withList } from "./config.js";
+import { check, object, reason } from "./config.js";
 import { extensionValues, inventory, type Inventory, type Runner } from "./extensions.js";
 import { effectiveIgnore, filtered, ruleIssues, type RuleIssue } from "./ignore.js";
-import { definition } from "./merge.js";
-import { digests, fingerprint, type Bindings, type Units } from "./graph.js";
-import { builtIn, discover, readOptional, type Catalog, type Profile } from "./profiles.js";
+import { fingerprint, type Bindings, type Units } from "./graph.js";
+import { builtIn, discover, readOptional, role, type Catalog, type Profile } from "./profiles.js";
 import { decode, type State } from "./state.js";
-import { asList, settings, settingContent } from "./units.js";
+import { settings } from "./units.js";
 
 export interface Environment {
   user: string;
@@ -14,6 +13,7 @@ export interface Environment {
   extensions?: string | undefined;
   application?: string[] | undefined;
   run?: Runner | undefined;
+  buffer?: (path: string) => string | undefined;
   dirty?: (path: string) => boolean;
 }
 export interface Local {
@@ -40,17 +40,7 @@ export function fileOf(p: Profile) {
   return join(p.dir, "settings.json");
 }
 export function eligible(item: Local) {
-  const { p, state } = item;
-  return (
-    p.id !== builtIn &&
-    !p.sharedSettings &&
-    !!(
-      p.config.sources.length ||
-      (state &&
-        !state.sourceOnly &&
-        (state.definition.sources.length || Object.keys(state.upstream).length))
-    )
-  );
+  return role(item.p) === "target";
 }
 export function stamp(item: Local) {
   return fingerprint([
@@ -75,7 +65,12 @@ export async function readBindings(env: Environment): Promise<Bindings> {
 }
 
 export async function snapshot(env: Environment): Promise<Snapshot> {
-  return readSnapshot(env, await discover(env.user, env.application), await readBindings(env));
+  const bindings = await readBindings(env);
+  return readSnapshot(
+    env,
+    await discover(env.user, env.application, bindings, env.buffer),
+    bindings,
+  );
 }
 
 export async function readSnapshot(
@@ -126,7 +121,7 @@ export async function readSnapshot(
         // A newly created independent profile can have no manifest before its first install.
         check(
           list ||
-            (p.id !== builtIn && !Object.keys(state?.result ?? {}).some((k) => !k.startsWith("["))),
+            (p.id !== builtIn && !Object.keys(state?.actual ?? {}).some((k) => !k.startsWith("["))),
           "Cannot verify the installed extensions list for " + p.name + ".",
         );
         item.installed = list ?? new Map();
@@ -151,44 +146,4 @@ export async function readSnapshot(
     item.raw = filtered(item.raw, item.ignore);
   }
   return { env, catalog, items, bindings, globalExtensions };
-}
-
-export function sourceUpdate(snap: Snapshot, id: string) {
-  const item = snap.items.get(id)!;
-  const old = item.state;
-  if (item.extensionIssue && old?.tracksExtensions) return;
-  const next = sourceState(item, snap.globalExtensions);
-  if (old && sourceSignature(old) === sourceSignature(next)) return;
-  return next;
-}
-
-function sourceSignature(state: State) {
-  const { own, sources, settings, extensions } = state.definition;
-  return fingerprint({
-    own: Object.fromEntries(own),
-    sources,
-    settings,
-    extensions,
-    globalExtensions: state.globalExtensions,
-    tracksExtensions: state.tracksExtensions,
-    result: state.result,
-  });
-}
-
-function sourceState(item: Local, globalExtensions: ReadonlySet<string>): State {
-  const { p, raw } = item;
-  const own = new Map(raw);
-  const previous = item.state?.definition.own;
-  for (const id of globalExtensions) if (previous?.has(id)) own.set(id, previous.get(id));
-  return {
-    globalExtensions: [...globalExtensions].sort(),
-    definition: definition(withList(p.config, "ignore", asList(item.ignore)), own),
-    content: settingContent(raw),
-    tracksExtensions: !item.extensionIssue && !p.sharedExtensions,
-    result: digests(raw),
-    installed: [],
-    upstream: {},
-    observed: {},
-    sourceOnly: true,
-  };
 }

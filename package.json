@@ -53,14 +53,14 @@
         "title": "Manage Profiles"
       },
       {
-        "command": "profileCombination.sync",
+        "command": "profileCombination.apply",
         "category": "Profile Combination",
-        "title": "Sync Profiles"
+        "title": "Apply Definitions"
       },
       {
-        "command": "profileCombination.restore",
+        "command": "profileCombination.import",
         "category": "Profile Combination",
-        "title": "Restore Profiles…"
+        "title": "Import Current Settings"
       }
     ],
     "configuration": {

@@ -1,15 +1,17 @@
-import { deflateRawSync, inflateRawSync } from "node:zlib";
 import { expect, test } from "vite-plus/test";
 import { apply, saveConfig } from "../../src/apply.js";
-import { config, fromSettings, globalConfig } from "../../src/config.js";
+import { config, globalConfig } from "../../src/config.js";
 import { preview } from "../../src/plan.js";
 import { snapshot } from "../../src/snapshot.js";
 import { decode, encode, stateKey } from "../../src/state.js";
 import { validate } from "../../src/validation.js";
-import { fixture, source, sources } from "./fixtures.js";
+import { fixture, source, sources, root } from "./fixtures.js";
 
 test("resource options round trip independently and store the new definition", async () => {
-  const f = await fixture({ Base: { "files.exclude": { "**/*.js": true } }, Work: {} });
+  const f = await fixture({
+    Base: { ...root, "files.exclude": { "**/*.js": true } },
+    Work: sources(),
+  });
   const options = {
     sources: [source("Base")],
     settings: {
@@ -31,36 +33,21 @@ test("resource options round trip independently and store the new definition", a
   const saved = await f.get("Work");
   expect(saved["files.exclude"]).toEqual({ "**/*.js": true });
   const state = decode(saved)!;
-  expect(state.definition).toMatchObject({
-    settings: options.settings,
-    extensions: data["profileCombination.extensions"],
-  });
+  expect(state.remove).toEqual(['["editor.fontSize"]', "pub.other"]);
+  expect(state.ignore).toContain("pub.local");
   expect(decode({ [stateKey]: encode(state) })).toEqual(state);
 });
 
-test("obsolete keys have no effect and version 1 cannot be rewritten", async () => {
-  const old = {
-    "profileCombination.exclude": { settings: ["font"] },
-    "profileCombination.mergeRules": { x: "deep" },
-  };
-  expect(fromSettings(old)).toEqual(config({}));
-  expect(globalConfig(old)).toEqual(globalConfig({}));
-  const f = await fixture({ Base: { font: 14 }, Work: { ...sources("Base"), ...old } });
-  const snap = await snapshot(f.env);
-  const plan = preview(snap).plans[0]!;
-  const current = JSON.parse(inflateRawSync(Buffer.from(encode(plan.state), "base64")).toString());
-  expect(current.v).toBe(2);
-  const legacy = deflateRawSync(JSON.stringify({ ...current, v: 1 })).toString("base64");
-  const before = { ...(await f.get("Work")), [stateKey]: legacy };
-  await f.put("Work", before);
-  const report = await validate(f.env);
-  expect(report.findings.filter((x) => x.category === "warning")).toHaveLength(2);
-  expect(
-    report.findings.some((x) => x.category === "error" && x.message.includes("unsupported")),
-  ).toBe(true);
-  const invalid = await snapshot(f.env);
-  await expect(apply(invalid, preview(invalid))).rejects.toThrow();
-  expect(await f.get("Work")).toEqual(before);
+test("obsolete keys and malformed options are errors, even on an independent branch", async () => {
+  const f = await fixture({
+    Old: {
+      "profileCombination.exclude": { settings: ["font"] },
+      "profileCombination.mergeRules": {},
+    },
+    Work: sources(),
+  });
+  expect((await validate(f.env)).findings.filter((x) => x.category === "error")).toHaveLength(2);
+  expect(preview(await snapshot(f.env)).errors.has("Old")).toBe(true);
 });
 
 test("only global settings accept merge rules and application objects cannot remove", () => {
@@ -85,7 +72,7 @@ test("global, shared and local ignore lists combine once per physical resource",
       "profileCombination.settings": { ignore: ["all", "local"] },
       "profileCombination.extensions": { ignore: ["PUB.ALL", "pub.local"] },
     },
-    C: { "profileCombination.global.extensions": { ignore: ["pub.wrong"] } },
+    C: { ...sources("A"), "profileCombination.global.extensions": { ignore: ["pub.wrong"] } },
   });
   await f.register(
     f.entries.map((p) => ({
@@ -113,7 +100,7 @@ test("ignore honors literal language groups, nested child strategies and array b
         mergeRules: { options: { strategy: "deep", children: { "a.b": "replace" } } },
       },
     },
-    Base: {},
+    Base: root,
     Work: {
       ...sources("Base"),
       options: { arr: [{}] },
@@ -148,7 +135,7 @@ test("ignore honors literal language groups, nested child strategies and array b
 test("ancestor and descendant overlaps report the original remove entry and can be repaired", async () => {
   const f = await fixture({
     Default: { "profileCombination.global.settings": { ignore: [["files.exclude", "x.y"]] } },
-    Base: {},
+    Base: root,
     Work: {
       ...sources("Base"),
       "profileCombination.settings": {
@@ -185,7 +172,7 @@ test("a global path made indivisible by a rule change blocks even an independent
         mergeRules: { "files.exclude": "replace" },
       },
     },
-    Base: {},
+    Base: root,
     Work: sources("Base"),
   });
   const snap = await snapshot(f.env);

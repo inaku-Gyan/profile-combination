@@ -1,294 +1,175 @@
-import { readFile, unlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import { expect, test, vi } from "vite-plus/test";
-import { apply } from "../../src/apply.js";
-import { preview } from "../../src/plan.js";
 import { Session } from "../../src/session.js";
-import { snapshot } from "../../src/snapshot.js";
-import { stateKey } from "../../src/state.js";
 import { unit } from "../../src/units.js";
-import { fixture, source, sources } from "./fixtures.js";
+import { execute, fixture, sources, source, root } from "./fixtures.js";
+import { decode, stateKey } from "../../src/state.js";
 
-function interaction() {
-  return { confirm: vi.fn(async () => true), open: vi.fn(async () => {}) };
-}
-
-test("the management page cannot use message-supplied paths, forge a choice, or bypass confirmation", async () => {
-  const f = await fixture({ Base: { font: 14 }, Work: { local: 2, font: 18 } });
-  const panel = await Session.start(f.env);
-  const ui = interaction();
-  await expect(panel.handle({ action: "json", id: "../../file" }, ui)).rejects.toThrow();
-  await panel.handle({ action: "json", id: "Work", path: "elsewhere" }, ui);
-  expect(ui.open).toHaveBeenCalledWith(f.path("Work"), true);
-  await panel.handle({ action: "save", id: "Work", config: { sources: [source("Base")] } }, ui);
-  expect((await f.get("Work")).font).toBe(18);
-  expect(panel.view().pending).toBe(1);
-  await expect(panel.handle({ action: "apply" }, ui)).rejects.toThrow();
-  await expect(
-    panel.handle({ action: "choose", id: "Work", choice: "delete", key: "not reviewed" }, ui),
-  ).rejects.toThrow();
-  await expect(
-    panel.handle({ action: "choose", id: "Work", choice: "inherit", key: unit("local") }, ui),
-  ).rejects.toThrow();
-  await panel.handle({ action: "choose", id: "Work", choice: "inherit", key: unit("font") }, ui);
-  expect(panel.view().pending).toBe(0);
-  ui.confirm.mockResolvedValueOnce(false);
-  await panel.handle({ action: "apply" }, ui);
-  expect((await f.get("Work")).font).toBe(18);
-  expect((await f.get("Base"))[stateKey]).toBeUndefined();
-  await panel.handle({ action: "apply" }, ui);
-  expect((await f.get("Work")).font).toBe(14);
-  expect((await f.get("Work")).local).toBe(2);
-  expect(panel.view().results.every((r) => r.ok)).toBe(true);
+const ui = { open: async () => {}, confirm: async () => true };
+const settings = "profileCombination.settings";
+const choice = (id: string, key: string, value: string) => ({
+  action: "choose",
+  id,
+  key: unit(key),
+  choice: value,
 });
-
-test("changing merge granularity alone cannot manufacture direct changes along a path", async () => {
+test("the manager validates actions, ignores message-supplied paths and keeps a cancelled preview read-only", async () => {
+  const f = await fixture({ R: { ...root, x: 1 }, W: sources("R") });
+  const s = await Session.start(f.env);
+  const open = vi.fn(async () => {});
+  await s.handle({ action: "json", path: "/not-used", id: "W" }, { ...ui, open });
+  expect(open).toHaveBeenCalledWith(f.path("W"), true);
+  for (const message of [
+    choice("W", "bad", "inherit"),
+    choice("W", "x", "override"),
+    { action: "restore" },
+    { action: "mode", mode: "restore" },
+    { action: "apply", mode: "import" },
+  ])
+    await expect(s.handle(message, ui)).rejects.toThrow();
+  const before = await readFile(f.path("W"), "utf8");
+  await s.handle({ action: "apply" }, { ...ui, confirm: async () => false });
+  expect(await readFile(f.path("W"), "utf8")).toBe(before);
+  await s.handle({ action: "apply" }, ui);
+  expect((await f.get("W")).x).toBe(1);
+});
+test("changing an upstream choice recalculates downstream conflicts and keeps independent selections", async () => {
   const f = await fixture({
-    Default: {},
-    Base: { options: { color: "blue" } },
-    Work: sources("Base"),
+    Root: { ...root, font: 14, tab: 2 },
+    Python: sources("Root"),
+    Work: sources("Python"),
   });
-  const s = await snapshot(f.env);
-  await apply(s, preview(s));
-  await f.put("Default", {
-    "profileCombination.global.settings": { mergeRules: { options: "deep" } },
-  });
-  const current = await snapshot(f.env);
-  const batch = preview(current);
-  expect(batch.conflicts).toEqual([]);
-  expect(batch.plans).toHaveLength(1);
-});
-test("a removed target settings file is reported and cannot be recreated as an empty profile", async () => {
-  const f = await fixture({ A: { font: 14 }, B: sources("A") });
-  const s = await snapshot(f.env);
-  await apply(s, preview(s));
-  await unlink(f.path("B"));
-  const current = await Session.start(f.env);
-  expect(
-    current
+  await execute(f.env);
+  await f.put("Root", { ...root, font: 16, tab: 4 });
+  await f.put("Python", { ...(await f.get("Python")), font: 18 });
+  await f.put("Work", { ...(await f.get("Work")), font: 20, tab: 6 });
+  const s = await Session.start(f.env);
+  const row = (name: string) =>
+    s
       .view()
-      .profiles.find((p) => p.id === "B")!
-      .problems.join(),
-  ).toContain("missing");
-  await expect(
-    current.handle({ action: "save", id: "B", config: {} }, interaction()),
-  ).rejects.toThrow();
-});
-test("blocked names and dependent targets stay untouched even with explicit ID references", async () => {
-  const f = await fixture(
-    {
-      fake: { "profileCombination.id": "duplicate", font: 20 },
-      B: { "profileCombination.sources": [{ id: "duplicate", settings: true, extensions: true }] },
-      Base: { font: 17 },
-      C: sources("Base"),
-    },
-    { fake: "Default" },
-  );
-  const runner = vi.fn(async () => {});
-  const env = { ...f.env, run: runner };
-  const s = await snapshot(env),
-    b = preview(s);
-  expect(b.errors.has("B")).toBe(true);
-  await expect(apply(s, b)).rejects.toThrow();
-  expect((await f.get("C")).font).toBeUndefined();
-  expect((await f.get("fake"))[stateKey]).toBeUndefined();
-  expect((await f.get("B"))[stateKey]).toBeUndefined();
-  expect(runner).not.toHaveBeenCalled();
-});
-
-test("missing extension manifest is safe for a new target, never treated as removal after an install", async () => {
-  const f = await fixture({
-    A: {},
-    B: { "profileCombination.sources": [source("A", false, true)] },
-  });
-  const data = JSON.stringify([
-    { identifier: { id: "x.tool" }, version: "1", metadata: { source: "gallery" } },
-  ]);
-  const path = (id: string) => join(f.profile(id), "extensions.json");
-  await writeFile(path("A"), data);
-  await unlink(path("B"));
-  const env = {
-    ...f.env,
-    run: vi.fn(async () => {
-      await writeFile(path("B"), data);
-    }),
-  };
-  const s = await snapshot(env);
-  await apply(s, preview(s));
-  expect(env.run).toHaveBeenCalledOnce();
-  expect(await readFile(path("B"), "utf8")).toBe(data);
-  await unlink(path("A"));
-  const blocked = preview(await snapshot(env));
-  expect(blocked.plans).toEqual([]);
-  expect(blocked.errors.get("B")).toContain("Cannot verify");
-});
-
-test("a child decision must wait for its parent and partial sync is rejected", async () => {
-  const f = await fixture({
-    A: { font: 14 },
-    B: { font: 16, ...sources("A") },
-    C: { font: 18, ...sources("B") },
-  });
-  const session = await Session.start(f.env),
-    ui = interaction();
-  expect(session.view().plans[1]?.rows[0]?.waitingFor).toBe("B");
-  await expect(session.handle({ action: "target", id: "B", checked: false }, ui)).rejects.toThrow();
-  await expect(
-    session.handle({ action: "choose", id: "C", key: unit("font"), choice: "override" }, ui),
-  ).rejects.toThrow();
-  await session.handle({ action: "choose", id: "B", key: unit("font"), choice: "inherit" }, ui);
-  const child = session.view().plans.find((p) => p.id === "C")!;
-  expect(child.rows[0]).toMatchObject({ upstream: 14, choice: undefined });
-  expect(session.view().pending).toBe(1);
-});
-
-test("Default rule changes do not cause conflicts and a missing Default file cannot clear a target", async () => {
-  const f = await fixture({
-    Default: { options: { color: "blue" } },
-    Work: {
-      "profileCombination.sources": [{ builtin: "default", settings: true, extensions: false }],
-    },
-  });
-  const s = await snapshot(f.env);
-  await apply(s, preview(s));
-  await f.put("Default", {
-    options: { color: "blue" },
-    "profileCombination.global.settings": { mergeRules: { options: "deep" } },
-  });
-  await f.put("Work", { ...(await f.get("Work")), local: 42 });
-  expect(preview(await snapshot(f.env)).conflicts).toHaveLength(0);
-  await unlink(f.path("Default"));
-  const missing = await snapshot(f.env);
-  for (const b of [preview(missing), preview(missing, { restore: new Set(["Work"]) })]) {
-    expect(b.plans).toEqual([]);
-    expect(b.errors.get("Work")).toContain("Missing settings file");
-  }
-});
-
-test("a shared extension list does not count as a direct edit or become a removal on restore", async () => {
-  const f = await fixture({ Base: { font: 14 }, Work: sources("Base") });
-  await f.register([f.entries[0], { ...f.entries[1], useDefaultFlags: { extensions: true } }]);
-  const data = JSON.stringify([
-    { identifier: { id: "x.tool" }, version: "1", metadata: { source: "gallery" } },
-  ]);
-  await writeFile(join(f.extensions, "extensions.json"), data);
-  const s = await snapshot(f.env);
-  await apply(s, preview(s));
-  await f.put("Base", { ...(await f.get("Base")), font: 16 });
-  expect(preview(await snapshot(f.env)).conflicts).toEqual([]);
-  await f.register(f.entries);
-  await writeFile(join(f.profile("Work"), "extensions.json"), data);
-  await f.put("Work", { ...(await f.get("Work")), font: 18 });
-  const recovery = preview(await snapshot(f.env), { restore: new Set(["Work"]) });
-  expect(recovery.plans[0]?.ops.actions).toEqual([]);
-  expect(recovery.plans[0]?.final.has("x.tool")).toBe(true);
-});
-
-test("Ignore re-evaluates the child, supports undo and writes only after confirmation", async () => {
-  const f = await fixture({
-    Default: {
-      "profileCombination.global.settings": { ignore: ["other"], mergeRules: { theme: "deep" } },
-    },
-    A: { font: 14 },
-    B: { ...sources("A"), font: 18 },
-    C: sources("B"),
-  });
-  const panel = await Session.start(f.env);
-  const ui = interaction();
-  const choose = (choice: string) =>
-    panel.handle({ action: "choose", id: "B", key: unit("font"), choice }, ui);
-  const child = () => panel.view().plans.find((p) => p.id === "C")!.rows[0]!;
-  expect(panel.view().globalIgnore.settings).toEqual(["other"]);
-  expect(panel.view().mergeRules.theme).toBe("deep");
-  const base = panel.view().profiles.find((p) => p.builtin)!;
-  await panel.handle({ action: "json", id: base.id }, ui);
-  expect(ui.open).toHaveBeenCalledWith(f.path("Default"), true);
-  await choose("override");
-  expect(child().upstream).toBe(18);
-  await choose("ignore");
-  expect(child().upstream).toBe(14);
-  expect(panel.view().plans[0]!.newIgnores).toEqual([{ key: unit("font"), label: "font" }]);
-  await panel.handle({ action: "undoIgnore", id: "B", key: unit("font") }, ui);
-  expect(child().waitingFor).toBe("B");
-  await choose("ignore");
-  ui.confirm.mockResolvedValueOnce(false);
-  await panel.handle({ action: "apply" }, ui);
-  expect(await f.get("B")).toEqual({ ...sources("A"), font: 18 });
-  expect(await f.get("C")).toEqual(sources("B"));
-  await panel.handle({ action: "refresh" }, ui);
-  expect(child().waitingFor).toBe("B");
-  await choose("ignore");
-  await panel.handle({ action: "apply" }, ui);
-  expect(ui.confirm).toHaveBeenLastCalledWith(
-    expect.any(String),
-    expect.stringContaining("Ignore in B · font"),
-    "Apply changes",
-  );
-  expect((await f.get("C")).font).toBe(14);
-  expect((await f.get("B")).font).toBe(18);
-  expect((await f.get("B"))["profileCombination.settings"]).toEqual({ ignore: ["font"] });
-  expect(panel.view().plans[0]!.newIgnores).toEqual([]);
-  expect(panel.view().pending).toBe(0);
-  const conf = structuredClone(panel.view().profiles.find((p) => p.id === "B")!.config);
-  conf.settings.ignore = [];
-  await panel.handle({ action: "save", id: "B", config: conf }, ui);
-  expect(panel.view().plans[0]!.rows[0]!.choice).toBeUndefined();
-  expect(child().waitingFor).toBe("B");
-  expect(panel.view().pending).toBe(2);
-});
-
-test("preview can ignore a literal child and a missing extension together without invoking a CLI", async () => {
-  const f = await fixture({
-    Base: { "files.exclude": { "a.b": true, c: true } },
-    Work: { "profileCombination.sources": [source("Base", true, true)] },
-  });
-  await writeFile(
-    join(f.profile("Base"), "extensions.json"),
-    JSON.stringify([
-      { identifier: { id: "pub.test" }, version: "1", metadata: { source: "gallery" } },
-    ]),
-  );
-  const panel = await Session.start(f.env),
-    ui = interaction();
-  expect(panel.view().canApply).toBe(false);
-  for (const key of [unit(["files.exclude", "a.b"]), "pub.test"])
-    await panel.handle({ action: "choose", id: "Work", choice: "ignore", key }, ui);
-  expect(panel.view().canApply).toBe(true);
-  await panel.handle({ action: "apply" }, ui);
+      .plans.find((p) => p.id === "Work")!
+      .rows.find((x) => x.key === unit(name))!;
+  expect(row("font").waitingFor).toBe("Python");
+  await expect(s.handle(choice("Work", "font", "inherit"), ui)).rejects.toThrow();
+  await s.handle(choice("Work", "tab", "override"), ui);
+  await s.handle(choice("Python", "font", "inherit"), ui);
+  expect(row("font").upstream).toBe(16);
+  await s.handle(choice("Work", "font", "inherit"), ui);
+  await s.handle(choice("Python", "font", "override"), ui);
+  expect(row("font").upstream).toBe(18);
+  expect(row("font").choice).toBeUndefined();
+  expect(row("tab").choice).toBe("override");
+  await s.handle(choice("Work", "font", "inherit"), ui);
+  await s.handle({ action: "apply" }, ui);
   expect(await f.get("Work")).toMatchObject({
-    "files.exclude": { c: true },
-    "profileCombination.settings": { ignore: [["files.exclude", "a.b"]] },
-    "profileCombination.extensions": { ignore: ["pub.test"] },
+    font: 18,
+    tab: 6,
+    [settings]: { override: { tab: 6 } },
   });
-  expect((await f.get("Work"))["files.exclude"]).toEqual({ c: true });
-  await panel.handle({ action: "mode", mode: "restore", id: "Work" }, ui);
-  expect(panel.view().plans[0]!.newIgnores).toEqual([]);
-  await expect(
-    panel.handle({ action: "choose", id: "Work", choice: "ignore", key: "pub.test" }, ui),
-  ).rejects.toThrow();
-  await expect(
-    panel.handle({ action: "undoIgnore", id: "Work", key: "pub.test" }, ui),
-  ).rejects.toThrow();
 });
-
-test("ignore cannot bypass a removal rule or a blocked parent replacement", async () => {
+test("ignoring an override immediately recomputes the child and persists only on approval", async () => {
   const f = await fixture({
-    Base: { "files.exclude": null, blocked: 10 },
+    Base: { ...root, x: 14 },
+    W: { ...sources("Base"), [settings]: { override: { x: 16 } } },
+    Child: sources("W"),
+  });
+  await execute(f.env);
+  const s = await Session.start(f.env);
+  const offer = () => s.view().plans.find((p) => p.id === "Child")!.rows[0]?.upstream;
+  await s.handle(choice("W", "x", "ignore"), ui);
+  expect(offer()).toBe(14);
+  expect((await f.get("W"))[settings]).toEqual({ override: { x: 16 } });
+  await s.handle({ action: "undoIgnore", id: "W", key: unit("x") }, ui);
+  expect(offer()).toBe(16);
+  await s.handle(choice("W", "x", "ignore"), ui);
+  await s.handle({ action: "apply" }, ui);
+  const data = await f.get("W");
+  expect(data[settings]).toMatchObject({ ignore: ["x"], override: {} });
+  expect(data.x).toBe(16);
+  expect(decode(data)?.actual).toEqual({});
+  expect((await f.get("Child")).x).toBe(14);
+});
+test("a single override or removed child can follow again without freeing siblings", async () => {
+  const key = "files.exclude";
+  const f = await fixture({
+    R: { ...root, font: 14, [key]: { a: true, b: true } },
+    W: { ...sources("R"), [settings]: { override: { font: 18 }, remove: [key] } },
+  });
+  await execute(f.env);
+  const s = await Session.start(f.env);
+  await s.handle(choice("W", "font", "inherit"), ui);
+  await s.handle({ action: "choose", id: "W", key: unit([key, "a"]), choice: "inherit" }, ui);
+  await s.handle({ action: "apply" }, ui);
+  expect(await f.get("W")).toMatchObject({
+    font: 14,
+    [key]: { a: true },
+    [settings]: { remove: [[key, "b"]] },
+  });
+});
+test("force applies to the whole import and does not authorize post-preview edits", async () => {
+  const f = await fixture({ R: { ...root, x: 14 }, W: sources("R") });
+  await execute(f.env);
+  await f.put("R", { ...root, x: 16 });
+  const s = await Session.start(f.env, "import");
+  await s.handle({ action: "force", enabled: true }, ui);
+  expect(s.view().warnings.join()).toContain("Older inherited");
+  await expect(
+    s.handle(
+      { action: "apply" },
+      {
+        ...ui,
+        confirm: async () => {
+          await f.put("R", { ...root, x: 17 });
+          return true;
+        },
+      },
+    ),
+  ).rejects.toThrow(/changed/);
+  expect(s.view().invalidated).toBe(true);
+  expect((await f.get("W"))[settings]).toBeUndefined();
+});
+test("saving a role, overrides and requirements edits only the definition", async () => {
+  const f = await fixture({ R: { ...root, font: 15 }, W: sources() });
+  const s = await Session.start(f.env);
+  await s.handle(
+    {
+      action: "save",
+      id: "W",
+      config: {
+        id: "work",
+        sources: [source("R")],
+        settings: { override: { tab: 4 } },
+        extensions: { install: ["test.tool"] },
+      },
+    },
+    ui,
+  );
+  expect((await f.get("W"))[stateKey]).toBeUndefined();
+  expect(s.view().plans[0]?.missing).toEqual(["test.tool"]);
+  await s.handle({ action: "save", id: "W", config: { root: true } }, ui);
+  expect(s.view().profiles.find((p) => p.id === "W")?.role).toBe("root");
+});
+test("resource rules and inline choices cannot erase ignored siblings", async () => {
+  const f = await fixture({
+    Base: { ...root, "files.exclude": null },
     Work: {
       ...sources("Base"),
-      "files.exclude": { local: true },
-      "profileCombination.settings": { ignore: [["files.exclude", "local"]], remove: ["blocked"] },
+      "files.exclude": { x: true },
+      [settings]: { ignore: [["files.exclude", "x"]], remove: ["font"] },
     },
   });
-  const panel = await Session.start(f.env),
-    ui = interaction();
-  const choose = (choice: string, key = "files.exclude") =>
-    panel.handle({ action: "choose", id: "Work", key: unit(key), choice }, ui);
-  await expect(choose("ignore", "blocked")).rejects.toThrow(/removal/);
-  for (const action of ["inherit", "delete"]) await expect(choose(action)).rejects.toThrow();
-  expect(panel.view().canApply).toBe(false);
-  await choose("ignore");
-  expect(panel.view().canApply).toBe(true);
-  await panel.handle({ action: "apply" }, ui);
-  expect((await f.get("Work"))["files.exclude"]).toEqual({ local: true });
+  const s = await Session.start(f.env);
+  await expect(s.handle(choice("Work", "files.exclude", "inherit"), ui)).rejects.toThrow();
+  await expect(s.handle(choice("Work", "files.exclude", "delete"), ui)).rejects.toThrow();
+  await expect(s.handle(choice("Work", "font", "ignore"), ui)).rejects.toThrow();
+});
+test("a merge rule change alone never imports inherited objects as local overrides", async () => {
+  const f = await fixture({ Base: { ...root, options: { a: 1, b: 2 } }, W: sources("Base") });
+  await execute(f.env);
+  await f.put("Default", {
+    "profileCombination.global.settings": { mergeRules: { options: "deep" } },
+  });
+  await execute(f.env, { mode: "import" });
+  expect((await f.get("W"))[settings]).toBeUndefined();
+  await execute(f.env);
 });

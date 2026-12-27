@@ -3,6 +3,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vite-plus/test";
 import { parseSettings, type Source } from "../../src/config.js";
+import { apply } from "../../src/apply.js";
+import { preview, type Request } from "../../src/plan.js";
+import { snapshot, type Environment } from "../../src/snapshot.js";
+
+export async function execute(env: Environment, request: Request = {}) {
+  const snap = await snapshot(env),
+    batch = preview(snap, request);
+  if (batch.errors.size || batch.pending)
+    throw new Error(JSON.stringify({ errors: [...batch.errors], conflicts: batch.conflicts }));
+  const report = await apply(snap, batch);
+  if (report.some((r) => !r.ok)) throw new Error(JSON.stringify(report));
+  return batch;
+}
 const temp: string[] = [];
 afterEach(async () => {
   for (const dir of temp.splice(0)) await rm(dir, { force: true, recursive: true });
@@ -37,6 +50,29 @@ export async function fixture(data: Record<string, unknown>, names: Record<strin
         },
       );
   };
+  const installed = async (id: string, ids: string[], global = false) => {
+    const rows = await Promise.all(
+      ids.map(async (name) => {
+        const [publisher, entry] = name.split(".");
+        const relativeLocation = name + "-1";
+        await mkdir(join(extensions, relativeLocation), { recursive: true });
+        await writeFile(
+          join(extensions, relativeLocation, "package.json"),
+          JSON.stringify({ publisher, name: entry, version: "1" }),
+        );
+        return {
+          identifier: { id: name },
+          version: "1",
+          relativeLocation,
+          metadata: { isApplicationScoped: global },
+        };
+      }),
+    );
+    await writeFile(
+      join(id === "Default" ? extensions : profile(id), "extensions.json"),
+      JSON.stringify(rows),
+    );
+  };
   const get = async (id: string) => parseSettings(await readFile(path(id), "utf8"));
   const entries = Object.keys(data)
     .filter((id) => id !== "Default")
@@ -52,6 +88,7 @@ export async function fixture(data: Record<string, unknown>, names: Record<strin
     extensions,
     entries,
     register,
+    installed,
     put,
     get,
     path,
