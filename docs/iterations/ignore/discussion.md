@@ -2,7 +2,7 @@
 
 ## Q1 忽略时如何处理本地值和缺失的设置
 
-已决定。保留已有本地值。设置缺失时，允许每一项分别选择采用上游值或交给 VS Code。统一保留缺失状态适合频繁开关，统一补齐则会打扰希望使用默认值的用户。两种需求都要满足。该项的本地值不进入受管指纹、恢复点和冲突，不作为当前 Profile 的覆盖向下游提供。
+已决定。保留已有本地值。该项的本地值不进入受管指纹、恢复点和冲突，不作为当前 Profile 的覆盖向下游提供。最初考虑逐项选择采用上游值或交给 VS Code，缺失行为已在 Q6 修订。
 
 ## Q2 忽略规则的配置范围
 
@@ -22,15 +22,15 @@
 
 已核对 0.1.0 的状态格式。即使移除清单为空，每份已保存的定义仍含有 `exclude`。改名后旧键按未知控制项处理，旧状态按不支持的格式处理，保留原文件并暂停相关操作。只修改明文配置键无法使旧恢复点生效。
 
-## Q6 缺失时采用上游值的时机
+## Q6 缺失时是否需要采用上游值
 
-待确认。建议默认保留缺失，明确选用上游值时只在手动同步预览中补齐，已有值不变，删除后下次可再补。其他选项包括仅首次补齐，或允许恢复时补齐。
+已决定。设置缺失就保留缺失。同步、恢复均不从上游补齐，不设缺失策略，也不记录是否补过。用户提出重新评估补齐需求。每次补齐可能撤销用户切回默认值的操作，仅首次补齐又要额外记录是否处理过。需要初始化时可先继承一次再忽略，等出现经常复制初值的需求再考虑专门的操作。
 
 VS Code 1.100 的 [Minimap 默认值](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/editor/common/config/editorOptions.ts#L3247-L3269) 为 `true`。[切换命令](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/contrib/codeEditor/browser/toggleMinimap.ts#L35-L40) 只更新用户层且值等于默认值时，[配置服务会删除该键](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/services/configuration/browser/configurationService.ts#L349-L362)。因此从文件中无法区分首次缺失和刚切回默认。若上游关闭 Minimap，选择反复补齐可能撤销本次开启。保留缺失时有效值遵循 [VS Code 设置优先级](https://code.visualstudio.com/docs/configure/settings#_settings-precedence)。
 
 ## Q7 全局与单个 Profile 的优先级
 
-待确认。建议全局提供默认规则，允许各 Profile 改缺失策略或恢复正常管理。也可限制单个 Profile 只能改策略，或始终服从全局。若所有来源均忽略，便没有可以补齐的上游值。
+待确认。取消缺失补齐后，无需为了提供初值而单独放开某个上游。建议全局与本地忽略清单取并集，每个 Profile 可以追加。另一方案允许个别 Profile 取消全局忽略，方便只在少数 Profile 之间同步某项，但需要额外声明例外。
 
 ## Q8 扩展缺失策略
 
