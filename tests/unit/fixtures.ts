@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, rm, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach } from "vite-plus/test";
-import type { Source } from "../../src/config.js";
+import { parseSettings, type Source } from "../../src/config.js";
 const temp: string[] = [];
 afterEach(async () => {
   for (const dir of temp.splice(0)) await rm(dir, { force: true, recursive: true });
@@ -36,13 +36,24 @@ export async function fixture(data: Record<string, unknown>, names: Record<strin
         },
       );
   };
-  const get = async (id: string) =>
-    JSON.parse(await readFile(path(id), "utf8")) as Record<string, unknown>;
+  const get = async (id: string) => parseSettings(await readFile(path(id), "utf8"));
   const entries = Object.keys(data)
     .filter((id) => id !== "Default")
     .map((location) => ({ location, name: names[location] ?? location }));
   for (const [id, value] of Object.entries(data)) await put(id, value);
   const register = (all: unknown) => writeFile(registry, JSON.stringify({ userDataProfiles: all }));
   await register(entries);
-  return { dir, user, profile, extensions, entries, register, put, get, path, registry };
+  return {
+    env: { user, extensions, storage: join(user, "globalStorage", "local") },
+    dir,
+    user,
+    profile,
+    extensions,
+    entries,
+    register,
+    put,
+    get,
+    path,
+    registry,
+  };
 }

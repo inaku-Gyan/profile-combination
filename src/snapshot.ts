@@ -1,0 +1,118 @@
+import { join } from "node:path";
+import { check, object, reason } from "./config.js";
+import { extensionValues, inventory, type Inventory, type Runner } from "./extensions.js";
+import { digests, fingerprint, type Bindings, type Units } from "./graph.js";
+import { builtIn, discover, readOptional, type Catalog, type Profile } from "./profiles.js";
+import { decode, type State } from "./state.js";
+import { settings } from "./units.js";
+
+export interface Environment {
+  user: string;
+  storage: string;
+  extensions?: string | undefined;
+  application?: string[] | undefined;
+  run?: Runner | undefined;
+  dirty?: (path: string) => boolean;
+}
+export interface Local {
+  p: Profile;
+  raw: Units;
+  state: State | undefined;
+  installed: Inventory;
+  extensionIssue: string;
+  skipped: string[];
+}
+export interface Snapshot {
+  env: Environment;
+  catalog: Catalog;
+  items: Map<string, Local>;
+  bindings: Bindings;
+}
+export function bindingPath(env: Environment) {
+  return join(env.storage, "bindings.json");
+}
+export function fileOf(p: Profile) {
+  return join(p.dir, "settings.json");
+}
+export function eligible(item: Local) {
+  const { p, state } = item;
+  return (
+    p.id !== builtIn &&
+    !p.sharedSettings &&
+    !!(
+      p.config.sources.length ||
+      (state &&
+        !state.sourceOnly &&
+        (state.definition.sources.length ||
+          state.pending.length ||
+          Object.keys(state.upstream).length))
+    )
+  );
+}
+export function stamp(item: Local) {
+  return fingerprint([
+    item.p.name,
+    item.p.dir,
+    item.p.sharedSettings,
+    item.p.sharedExtensions,
+    item.p.problems,
+    item.p.text,
+    item.extensionIssue,
+    [...item.installed],
+  ]);
+}
+
+export async function snapshot(env: Environment): Promise<Snapshot> {
+  const catalog = await discover(env.user, env.application);
+  const bindings: unknown = JSON.parse((await readOptional(bindingPath(env))) ?? "{}");
+  check(
+    object(bindings) && Object.values(bindings).every((id) => typeof id === "string"),
+    "Invalid local profile bindings.",
+  );
+  const items = new Map<string, Local>();
+  const global: Inventory = new Map();
+  let globalIssue = "";
+  for (const p of catalog.profiles.values()) {
+    const skipped: string[] = [];
+    const raw = settings(p.data, catalog.rules, catalog.shared, skipped);
+    let state: State | undefined;
+    try {
+      if (p.id !== builtIn && !p.sharedSettings) state = decode(p.data);
+    } catch (e) {
+      p.problems.push(reason(e));
+    }
+    const item: Local = { p, state, skipped, raw, installed: new Map(), extensionIssue: "" };
+    items.set(p.id, item);
+    if (env.dirty?.(fileOf(p)))
+      p.problems.push("Save or discard pending user settings edits first.");
+    try {
+      check(env.extensions, "Cannot locate the local extensions directory.");
+      check(!globalIssue, globalIssue);
+      if (p.sharedExtensions) item.installed = global;
+      else {
+        const list = await inventory(env.extensions, p.id === builtIn ? env.extensions : p.dir);
+        check(list, "Cannot verify the installed extensions list for " + p.name + ".");
+        item.installed = list;
+        if (p.id === builtIn) for (const [k, v] of list) global.set(k, v);
+      }
+      for (const [k, v] of extensionValues(item.installed, global, skipped)) raw.set(k, v);
+    } catch (e) {
+      item.extensionIssue = reason(e);
+      if (p.id === builtIn) globalIssue = item.extensionIssue;
+    }
+  }
+  return { env, catalog, items, bindings: bindings as Bindings };
+}
+
+export function sourceState(item: Local): State {
+  const { p, raw } = item;
+  return {
+    definition: { sources: p.config.sources, exclude: p.config.exclude, own: new Map(raw) },
+    result: digests(raw),
+    installed: [],
+    upstream: {},
+    pending: [],
+    observed: {},
+    sourceOnly: true,
+  };
+}
