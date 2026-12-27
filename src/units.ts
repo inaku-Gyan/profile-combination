@@ -8,7 +8,7 @@ import {
   type Rule,
   type Rules,
 } from "./config.js";
-import { setting, type Units } from "./graph.js";
+import { fingerprint, setting, type Units } from "./graph.js";
 
 const shallow = new Set([
   "files.exclude",
@@ -154,6 +154,13 @@ export function groupTypes(a: Units, b: Units) {
       }
     }
   }
+}
+
+// An application-wide merge rule can change the units without any edits to a profile.
+export function settingContent(values: Units) {
+  const grouped: Document = {};
+  for (const [key, value] of values) if (setting(key)) assign(grouped, pathOf(key), value);
+  return fingerprint(grouped);
 }
 
 export function settingsEdits(data: Document, before: Units, after: Units) {

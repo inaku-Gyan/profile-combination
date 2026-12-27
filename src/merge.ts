@@ -1,4 +1,5 @@
 import { refKey, type Config, type Source } from "./config.js";
+import { builtIn } from "./profiles.js";
 import {
   differences,
   digests,
@@ -10,7 +11,7 @@ import {
   type Resource,
   type Units,
 } from "./graph.js";
-import { asExclusions, excluded, groupTypes, overlay, remove, within } from "./units.js";
+import { ancestors, asExclusions, excluded, groupTypes, overlay, remove, within } from "./units.js";
 
 export type Choice = "inherit" | "override" | "delete";
 export interface Definition {
@@ -64,7 +65,8 @@ export function combine(
       for (const p of layers({ ...graph, parents }, resource)) oldNodes.add(p.id);
     }
     for (const p of layers(graph, resource)) {
-      const def = definitions.get(p.id)!;
+      const shared = p.sharedExtensions && resource === "extensions";
+      const def = definitions.get(shared ? builtIn : p.id)!;
       for (const key of excluded(def.exclude))
         if (kind(key) === resource) {
           remove(values, key);
@@ -113,6 +115,11 @@ export function compare(
 ): Preview {
   const local = new Map(raw);
   const source = new Map(from.values);
+  // A path may exclude a property inside an otherwise indivisible replacement value.
+  const configured = new Set(excluded(config.exclude));
+  for (const key of configured) {
+    if (ancestors(key).some((parent) => source.has(parent))) remove(source, key);
+  }
   groupTypes(local, source);
   const sourceHashes = digests(source);
   const localHashes = digests(local);
@@ -123,7 +130,8 @@ export function compare(
   const previousMask = new Set(
     excluded(previous?.definition.exclude ?? { settings: [], extensions: [] }),
   );
-  const mask = new Set(excluded(config.exclude));
+  // Never let a choice for one child change the preview or the defaults of its siblings.
+  const mask = new Set(configured);
   const final = new Map(local);
   const own = new Map<string, unknown>();
   const rows: Decision[] = [];
@@ -149,7 +157,7 @@ export function compare(
     const provider = from.by.get(key);
     const localChange = !!previous && localChanges.has(key);
     const sourceChange = !!previous && sourceChanges.has(key);
-    const ex = [...mask].find((x) => within(key, x));
+    const ex = [...configured].find((x) => within(key, x));
     const wasExcluded = [...previousMask].some((x) => within(key, x));
     const existingOwn = previous?.definition.own.has(key) ?? false;
     const both = local.has(key) && source.has(key);
@@ -213,7 +221,15 @@ export function compare(
       final.delete(key);
       if (!ex) mask.add(key);
     } else {
-      if (ex) mask.delete(ex);
+      if (ex) {
+        for (const parent of configured) {
+          if (!within(key, parent)) continue;
+          if (mask.delete(parent) && parent !== key) {
+            for (const sibling of active) if (within(sibling, parent)) mask.add(sibling);
+          }
+        }
+        mask.delete(key);
+      }
       if (choice === "override") own.set(key, value);
       else if (offered === undefined) final.delete(key);
       else final.set(key, setting(key) ? offered : (value ?? offered));

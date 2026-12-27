@@ -23,7 +23,7 @@ import {
 import { builtIn, writable, type Profile } from "./profiles.js";
 import { eligible, type Local, type Snapshot } from "./snapshot.js";
 import { checkpoint, type State } from "./state.js";
-import { managed, pathOf, excluded, overlay, remove } from "./units.js";
+import { managed, pathOf, excluded, overlay, remove, settingContent } from "./units.js";
 
 export interface Plan {
   item: Local;
@@ -48,13 +48,20 @@ export interface Request {
   decisions?: Map<string, Map<string, Selection>>;
 }
 
+function observedKey(p: Profile) {
+  return p.id === builtIn ? "builtin" : refKey({ profile: p.name });
+}
 function observed(graph: Graph, snap: Snapshot) {
   const seen: State["observed"] = {};
   for (const p of graph.order)
-    if (p.id === builtIn || p.sharedSettings)
-      seen[p.id === builtIn ? "builtin" : refKey({ profile: p.name })] = digests(
-        snap.items.get(p.id)!.raw,
-      );
+    if (p.id === builtIn || p.sharedSettings) {
+      const item = snap.items.get(p.id)!;
+      seen[observedKey(p)] = {
+        result: digests(item.raw),
+        content: settingContent(item.raw),
+        tracksExtensions: !item.extensionIssue && !p.sharedExtensions,
+      };
+    }
   return seen;
 }
 function direct(graph: Graph, snap: Snapshot) {
@@ -62,12 +69,15 @@ function direct(graph: Graph, snap: Snapshot) {
   const root = snap.items.get(graph.root.id)!;
   for (const p of graph.order) {
     const local = snap.items.get(p.id)!;
-    const previous =
-      local.state?.result ??
-      root.state?.observed[p.id === builtIn ? "builtin" : refKey({ profile: p.name })];
+    const previous = local.state ?? root.state?.observed[observedKey(p)];
     if (!previous) continue;
-    const delta = differences(previous, digests(local.raw)).filter(
-      (k) => setting(k) || !local.extensionIssue,
+    if ((p.id === builtIn || p.sharedSettings) && Object.keys(previous.result).some(setting))
+      check(snap.items.get(builtIn)!.p.text !== undefined, "Missing settings file for Default.");
+    const edited = previous.content !== settingContent(local.raw);
+    const delta = differences(previous.result, digests(local.raw)).filter((k) =>
+      setting(k)
+        ? edited
+        : previous.tracksExtensions && !p.sharedExtensions && !local.extensionIssue,
     );
     if (delta.length) changed.set(p.id, delta);
   }
@@ -105,6 +115,16 @@ function buildPlan(
   const block = new Set<Resource>();
   const extIssue = extensionProblem(graph, snap);
   if (extIssue) {
+    // An unreadable inventory is not an empty source. Preserve the complete recovery point.
+    check(
+      p.sharedExtensions ||
+        !snap.env.extensions ||
+        !(
+          p.config.sources.some((s) => s.extensions) ||
+          old?.definition.sources.some((s) => s.extensions)
+        ),
+      extIssue,
+    );
     block.add("extensions");
     if (
       p.config.sources.some((s) => s.extensions) ||
@@ -116,6 +136,8 @@ function buildPlan(
   const preview = compare(p.config, item.raw, from, old, selections, block);
   const state: State = {
     ...preview.baseline,
+    content: settingContent(preview.final),
+    tracksExtensions: !block.has("extensions"),
     sourceOnly: false,
     observed: observed(graph, snap),
     pending: [],
@@ -191,8 +213,7 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
           p.id !== builtIn &&
           (!snap.items.get(p.id)!.state ||
             snap.items.get(p.id)!.state?.sourceOnly ||
-            !eligible(snap.items.get(p.id)!)) &&
-          p.text !== undefined
+            !eligible(snap.items.get(p.id)!))
         )
           batch.metadata.add(p.id);
       }
@@ -236,10 +257,11 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
     else check(!global.get(key)?.protected, "Cannot restore a protected extension.");
   }
   const issue = extensionProblem(graph, snap);
-  if (issue) {
+  if (issue || !item.state!.tracksExtensions) {
     check(
-      !own.sources.some((s) => s.extensions) &&
-        !differences(item.state!.result, digests(item.raw)).some((k) => !setting(k)),
+      !item.state!.tracksExtensions ||
+        (!own.sources.some((s) => s.extensions) &&
+          !differences(item.state!.result, digests(item.raw)).some((k) => !setting(k))),
       issue,
     );
     for (const key of final.keys()) if (!setting(key)) final.delete(key);
@@ -272,6 +294,8 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
     final,
     state: {
       definition: own,
+      content: settingContent(final),
+      tracksExtensions: item.state!.tracksExtensions && !issue,
       installed: item.state!.installed,
       upstream: digests(from.values),
       result,

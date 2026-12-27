@@ -84,8 +84,9 @@ export function layers(graph: Graph, resource: Resource) {
   function visit(p: Profile) {
     if (seen.has(p.id)) return;
     seen.add(p.id);
-    for (const edge of graph.parents.get(p.id) ?? [])
-      if (edge.source[resource]) visit(edge.profile);
+    if (!(resource === "extensions" && p.sharedExtensions))
+      for (const edge of graph.parents.get(p.id) ?? [])
+        if (edge.source[resource]) visit(edge.profile);
     if (p !== graph.root) result.push(p);
   }
   visit(graph.root);

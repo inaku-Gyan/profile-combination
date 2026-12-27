@@ -4,7 +4,7 @@ import { extensionValues, inventory, type Inventory, type Runner } from "./exten
 import { digests, fingerprint, type Bindings, type Units } from "./graph.js";
 import { builtIn, discover, readOptional, type Catalog, type Profile } from "./profiles.js";
 import { decode, type State } from "./state.js";
-import { settings } from "./units.js";
+import { settings, settingContent } from "./units.js";
 
 export interface Environment {
   user: string;
@@ -81,6 +81,12 @@ export async function snapshot(env: Environment): Promise<Snapshot> {
     } catch (e) {
       p.problems.push(reason(e));
     }
+    if (
+      p.text === undefined &&
+      !p.sharedSettings &&
+      Object.keys(bindings).some((key) => key.startsWith("[" + JSON.stringify(p.id) + ","))
+    )
+      p.problems.push("Previously bound settings.json is missing. Restore the file first.");
     const item: Local = { p, state, skipped, raw, installed: new Map(), extensionIssue: "" };
     items.set(p.id, item);
     if (env.dirty?.(fileOf(p)))
@@ -113,6 +119,8 @@ export function sourceState(item: Local): State {
   const { p, raw } = item;
   return {
     definition: { sources: p.config.sources, exclude: p.config.exclude, own: new Map(raw) },
+    content: settingContent(raw),
+    tracksExtensions: !item.extensionIssue && !p.sharedExtensions,
     result: digests(raw),
     installed: [],
     upstream: {},

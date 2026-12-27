@@ -1,0 +1,177 @@
+import { readFile, unlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { expect, test, vi } from "vite-plus/test";
+import { apply } from "../../src/apply.js";
+import { preview } from "../../src/plan.js";
+import { Session } from "../../src/session.js";
+import { snapshot } from "../../src/snapshot.js";
+import { stateKey } from "../../src/state.js";
+import { unit } from "../../src/units.js";
+import { fixture, source, sources } from "./fixtures.js";
+
+function interaction() {
+  return { confirm: vi.fn(async () => true), open: vi.fn(async () => {}) };
+}
+
+test("the management page cannot use message-supplied paths, forge a choice, or bypass confirmation", async () => {
+  const f = await fixture({ Base: { font: 14 }, Work: { local: 2, font: 18 } });
+  const panel = await Session.start(f.env);
+  const ui = interaction();
+  await expect(panel.handle({ action: "json", id: "../../file" }, ui)).rejects.toThrow();
+  await panel.handle({ action: "json", id: "Work", path: "elsewhere" }, ui);
+  expect(ui.open).toHaveBeenCalledWith(f.path("Work"), true);
+  await panel.handle({ action: "save", id: "Work", config: { sources: [source("Base")] } }, ui);
+  expect((await f.get("Work")).font).toBe(18);
+  expect(panel.view().pending).toBe(1);
+  await expect(panel.handle({ action: "apply" }, ui)).rejects.toThrow();
+  await expect(
+    panel.handle({ action: "choose", id: "Work", choice: "delete", key: "not reviewed" }, ui),
+  ).rejects.toThrow();
+  await expect(
+    panel.handle({ action: "choose", id: "Work", choice: "inherit", key: unit("local") }, ui),
+  ).rejects.toThrow();
+  await panel.handle({ action: "choose", id: "Work", choice: "inherit", key: unit("font") }, ui);
+  expect(panel.view().pending).toBe(0);
+  ui.confirm.mockResolvedValueOnce(false);
+  await panel.handle({ action: "apply" }, ui);
+  expect((await f.get("Work")).font).toBe(18);
+  expect((await f.get("Base"))[stateKey]).toBeUndefined();
+  await panel.handle({ action: "apply" }, ui);
+  expect((await f.get("Work")).font).toBe(14);
+  expect((await f.get("Work")).local).toBe(2);
+  expect(panel.view().results.every((r) => r.ok)).toBe(true);
+});
+
+test("changing merge granularity alone cannot manufacture direct changes along a path", async () => {
+  const f = await fixture({
+    Default: {},
+    Base: { options: { color: "blue" } },
+    Work: sources("Base"),
+  });
+  const s = await snapshot(f.env);
+  await apply(s, preview(s));
+  await f.put("Default", { "profileCombination.mergeRules": { options: "deep" } });
+  const current = await snapshot(f.env);
+  const batch = preview(current);
+  expect(batch.conflicts).toEqual([]);
+  expect(batch.plans).toHaveLength(1);
+});
+test("a removed target settings file is reported and cannot be recreated as an empty profile", async () => {
+  const f = await fixture({ A: { font: 14 }, B: sources("A") });
+  const s = await snapshot(f.env);
+  await apply(s, preview(s));
+  await unlink(f.path("B"));
+  const current = await Session.start(f.env);
+  expect(
+    current
+      .view()
+      .profiles.find((p) => p.id === "B")!
+      .problems.join(),
+  ).toContain("missing");
+  await expect(
+    current.handle({ action: "save", id: "B", config: {} }, interaction()),
+  ).rejects.toThrow();
+});
+test("blocked names and dependent targets stay untouched even with explicit ID references", async () => {
+  const f = await fixture(
+    {
+      fake: { "profileCombination.id": "duplicate", font: 20 },
+      B: { "profileCombination.sources": [{ id: "duplicate", settings: true, extensions: true }] },
+      Base: { font: 17 },
+      C: sources("Base"),
+    },
+    { fake: "Default" },
+  );
+  const runner = vi.fn(async () => {});
+  const env = { ...f.env, run: runner };
+  const s = await snapshot(env),
+    b = preview(s);
+  expect(b.errors.has("B")).toBe(true);
+  await apply(s, b);
+  expect((await f.get("C")).font).toBe(17);
+  expect((await f.get("fake"))[stateKey]).toBeUndefined();
+  expect((await f.get("B"))[stateKey]).toBeUndefined();
+  expect(runner).not.toHaveBeenCalled();
+});
+
+test("missing extension manifest is safe for a new target, never treated as removal after an install", async () => {
+  const f = await fixture({
+    A: {},
+    B: { "profileCombination.sources": [source("A", false, true)] },
+  });
+  const data = JSON.stringify([
+    { identifier: { id: "x.tool" }, version: "1", metadata: { source: "gallery" } },
+  ]);
+  const path = (id: string) => join(f.profile(id), "extensions.json");
+  await writeFile(path("A"), data);
+  await unlink(path("B"));
+  const env = {
+    ...f.env,
+    run: vi.fn(async () => {
+      await writeFile(path("B"), data);
+    }),
+  };
+  const s = await snapshot(env);
+  await apply(s, preview(s));
+  expect(env.run).toHaveBeenCalledOnce();
+  expect(await readFile(path("B"), "utf8")).toBe(data);
+  await unlink(path("A"));
+  const blocked = preview(await snapshot(env));
+  expect(blocked.plans).toEqual([]);
+  expect(blocked.errors.get("B")).toContain("Cannot verify");
+});
+
+test("removing a parent selection recalculates only related rows in the child", async () => {
+  const f = await fixture({
+    A: { font: 14 },
+    B: { font: 16, ...sources("A") },
+    C: { font: 18, ...sources("B") },
+  });
+  const session = await Session.start(f.env),
+    ui = interaction();
+  await session.handle({ action: "choose", id: "C", key: unit("font"), choice: "override" }, ui);
+  await session.handle({ action: "choose", id: "B", key: unit("font"), choice: "inherit" }, ui);
+  const child = session.view().plans.find((p) => p.id === "C")!;
+  expect(child.rows[0]).toMatchObject({ upstream: 14, choice: undefined });
+  expect(session.view().pending).toBe(1);
+});
+
+test("Default rule changes do not cause conflicts and a missing Default file cannot clear a target", async () => {
+  const f = await fixture({
+    Default: { options: { color: "blue" } },
+    Work: {
+      "profileCombination.sources": [{ builtin: "default", settings: true, extensions: false }],
+    },
+  });
+  const s = await snapshot(f.env);
+  await apply(s, preview(s));
+  await f.put("Default", {
+    options: { color: "blue" },
+    "profileCombination.mergeRules": { options: "deep" },
+  });
+  await f.put("Work", { ...(await f.get("Work")), local: 42 });
+  expect(preview(await snapshot(f.env)).conflicts).toHaveLength(0);
+  await unlink(f.path("Default"));
+  const b = preview(await snapshot(f.env));
+  expect(b.plans).toEqual([]);
+  expect(b.errors.get("Work")).toContain("Missing settings file");
+});
+
+test("a shared extension list does not count as a direct edit or become a removal on restore", async () => {
+  const f = await fixture({ Base: { font: 14 }, Work: sources("Base") });
+  await f.register([f.entries[0], { ...f.entries[1], useDefaultFlags: { extensions: true } }]);
+  const data = JSON.stringify([
+    { identifier: { id: "x.tool" }, version: "1", metadata: { source: "gallery" } },
+  ]);
+  await writeFile(join(f.extensions, "extensions.json"), data);
+  const s = await snapshot(f.env);
+  await apply(s, preview(s));
+  await f.put("Base", { ...(await f.get("Base")), font: 16 });
+  expect(preview(await snapshot(f.env)).conflicts).toEqual([]);
+  await f.register(f.entries);
+  await writeFile(join(f.profile("Work"), "extensions.json"), data);
+  await f.put("Work", { ...(await f.get("Work")), font: 18 });
+  const recovery = preview(await snapshot(f.env), { restore: new Set(["Work"]) });
+  expect(recovery.plans[0]?.ops.actions).toEqual([]);
+  expect(recovery.plans[0]?.final.has("x.tool")).toBe(true);
+});

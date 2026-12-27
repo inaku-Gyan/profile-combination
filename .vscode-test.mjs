@@ -36,6 +36,7 @@ export default defineConfig({
   launchArgs: [
     "--user-data-dir=" + data,
     "--extensions-dir=" + extensions,
+    "--profile=Work",
     "--disable-extensions",
     "--disable-telemetry",
     "--disable-gpu",

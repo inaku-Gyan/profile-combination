@@ -23,6 +23,7 @@ async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
   const user = dirname(dirname(storage));
   check(
     vscode.env.uiKind === vscode.UIKind.Desktop &&
+      (!vscode.env.remoteName || context.extension.extensionKind === vscode.ExtensionKind.UI) &&
       ["file", "vscode-userdata"].includes(context.globalStorageUri.scheme) &&
       !context.globalStorageUri.authority &&
       basename(storage).toLowerCase() === extensionId &&
@@ -36,7 +37,10 @@ async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
     .toLowerCase()
     .startsWith(extensionId + "-")
     ? dirname(context.extensionPath)
-    : context.extensionMode === vscode.ExtensionMode.Test
+    : context.extensionMode === vscode.ExtensionMode.Test ||
+        (context.extensionMode === vscode.ExtensionMode.Development &&
+          resolve(user, "..", "..") ===
+            resolve(context.extensionPath, ".vscode-test", "development"))
       ? resolve(user, "..", "..", "extensions")
       : undefined;
   const same = (a: string, b: string) =>

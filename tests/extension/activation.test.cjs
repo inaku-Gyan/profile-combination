@@ -58,3 +58,45 @@ suite("Desktop profiles", () => {
     assert.equal((await current("aa11"))["editor.fontSize"], 16);
   });
 });
+
+suite("Desktop extension CLI", () => {
+  test("the same installation removes a synthetic VSIX only from its named profile", async () => {
+    const { mkdir, readFile, writeFile } = require("node:fs/promises");
+    const { join } = require("node:path");
+    const { pathToFileURL } = require("node:url");
+    const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
+    assert.ok(extension);
+    const env = await (await extension.activate()).environment();
+    assert.match(env.extensions, /isolated-[^/\\]+[/\\]extensions$/);
+    const id = "fixture.offline",
+      version = "1.0.0",
+      relativeLocation = id + "-" + version;
+    const folder = join(env.extensions, relativeLocation);
+    await mkdir(folder);
+    await writeFile(
+      join(folder, "package.json"),
+      JSON.stringify({
+        name: "offline",
+        publisher: "fixture",
+        version,
+        engines: { vscode: "^1.100.0" },
+      }),
+    );
+    const record = {
+      identifier: { id },
+      version,
+      relativeLocation,
+      location: { scheme: "file", path: pathToFileURL(folder).pathname },
+      metadata: { source: "vsix" },
+    };
+    const userFile = join(env.user, "profiles", "bb22", "extensions.json");
+    const baseFile = join(env.extensions, "extensions.json");
+    for (const path of [userFile, baseFile]) await writeFile(path, JSON.stringify([record]));
+    await env.run(
+      { name: "Work", id: "bb22", sharedSettings: false, sharedExtensions: false, problems: [] },
+      { install: false, id },
+    );
+    assert.deepEqual(JSON.parse(await readFile(userFile, "utf8")), []);
+    assert.equal(JSON.parse(await readFile(baseFile, "utf8"))[0].identifier.id, id);
+  });
+});

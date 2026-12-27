@@ -5,10 +5,15 @@ import type { Baseline, Definition } from "./merge.js";
 import { pathOf, unit } from "./units.js";
 
 export const stateKey = prefix + "state";
+export interface Comparison {
+  content: string;
+  result: Digests;
+  tracksExtensions: boolean;
+}
 // During a partial sync, successful items advance while recovery keeps the last complete definition.
-export interface State extends Baseline {
+export interface State extends Baseline, Comparison {
   recovery?: Definition | null;
-  observed: Record<string, Digests>;
+  observed: Record<string, Comparison>;
   pending: string[];
   sourceOnly: boolean;
 }
@@ -46,6 +51,15 @@ function digestMap(v: unknown): v is Digests {
     )
   );
 }
+function comparison(v: unknown): v is Comparison {
+  return (
+    object(v) &&
+    typeof v.content === "string" &&
+    /^[\w-]{43}$/.test(v.content) &&
+    typeof v.tracksExtensions === "boolean" &&
+    digestMap(v.result)
+  );
+}
 function readDefinition(v: unknown): Definition {
   check(
     object(v) && Array.isArray(v.own) && Array.isArray(v.sources) && object(v.exclude),
@@ -80,10 +94,10 @@ export function decode(data: Document): State | undefined {
     check(
       object(v) &&
         v.v === 1 &&
-        digestMap(v.result) &&
+        comparison(v) &&
         digestMap(v.upstream) &&
         object(v.observed) &&
-        Object.values(v.observed).every(digestMap) &&
+        Object.values(v.observed).every(comparison) &&
         Array.isArray(v.installed) &&
         v.installed.every(isExtension) &&
         Array.isArray(v.pending) &&
@@ -92,11 +106,13 @@ export function decode(data: Document): State | undefined {
       "Invalid profile state.",
     );
     const state: State = {
+      content: v.content,
+      tracksExtensions: v.tracksExtensions,
       result: v.result,
       upstream: v.upstream,
       definition: readDefinition(v.definition),
       installed: v.installed,
-      observed: v.observed as Record<string, Digests>,
+      observed: v.observed as State["observed"],
       pending: v.pending,
       sourceOnly: v.sourceOnly,
     };

@@ -34,7 +34,6 @@ export interface Catalog {
   profiles: Map<string, Profile>;
   rules: Rules;
   shared: Set<string>;
-  registry: string;
 }
 
 export async function readOptional(path: string): Promise<string | undefined> {
@@ -64,7 +63,7 @@ function profileFolder(root: string, value: unknown): string {
   } else {
     check(
       object(value) &&
-        value.scheme === "file" &&
+        (value.scheme === "file" || value.scheme === "vscode-userdata") &&
         typeof value.path === "string" &&
         !value.authority,
       "Expected a local profile.",
@@ -97,7 +96,7 @@ export async function discover(user: string, application: Iterable<string> = [])
   const aliases = new Map<string, number>();
   const ids = new Set([builtIn]);
   const shared = new Set([...application, sharedKey, "mcp"]);
-  const result: Catalog = { profiles, shared, registry, rules: {} };
+  const result: Catalog = { profiles, shared, rules: {} };
   const base = await readProfile(builtIn, "Default", user, false, false);
   check(!base.problems.length, "Cannot read Default settings. " + base.problems.join(" "));
   profiles.set(builtIn, base);

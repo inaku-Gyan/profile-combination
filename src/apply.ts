@@ -1,9 +1,18 @@
 import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { check, config, patch, prefix, reason, type Config, type Edit } from "./config.js";
+import {
+  check,
+  config,
+  parseSettings,
+  patch,
+  prefix,
+  reason,
+  type Config,
+  type Edit,
+} from "./config.js";
 import { operations } from "./extensions.js";
-import { fingerprint, setting, trace } from "./graph.js";
+import { fingerprint, setting, trace, type Graph } from "./graph.js";
 import { builtIn, checkDir, readOptional, writable } from "./profiles.js";
 import {
   bindingPath,
@@ -14,8 +23,8 @@ import {
   type Environment,
   type Snapshot,
 } from "./snapshot.js";
-import { checkpoint, encode, stateKey } from "./state.js";
-import { asExclusions, excluded, settingsEdits } from "./units.js";
+import { checkpoint, decode, encode, stateKey } from "./state.js";
+import { asExclusions, excluded, settings, settingsEdits, settingContent } from "./units.js";
 import type { Batch, Plan } from "./plan.js";
 
 async function replace(path: string, old: string | undefined, text: string, env: Environment) {
@@ -67,15 +76,15 @@ async function writeProfile(snap: Snapshot, id: string, edits: Edit[]) {
   await replace(fileOf(p), p.text, text, snap.env);
   return text;
 }
-async function bind(env: Environment, old: Snapshot, current: Snapshot, targets: Set<string>) {
+async function bind(old: Snapshot, approved: Graph[]) {
+  // Bind only the identities the user reviewed, even if a profile was recreated meanwhile.
+  const { env } = old;
   const bindings = { ...old.bindings };
-  for (const id of targets) {
-    const p = current.catalog.profiles.get(id);
-    if (!p) continue;
-    const next = trace(current.catalog, p).bindings;
+  for (const graph of approved) {
+    const id = graph.root.id;
     for (const key of Object.keys(bindings))
       if (key.startsWith("[" + JSON.stringify(id) + ",")) delete bindings[key];
-    Object.assign(bindings, next);
+    Object.assign(bindings, graph.bindings);
   }
   const path = bindingPath(env);
   const before = await readOptional(path);
@@ -123,7 +132,7 @@ export async function saveConfig(snap: Snapshot, id: string, value: unknown, reb
       graph.order.map((parent) => parent.id),
     );
     await writeProfile(current, id, configEdits(before, next));
-    if (rebind) await bind(env, snap, current, new Set([id]));
+    if (rebind) await bind(snap, [graph]);
   });
 }
 
@@ -172,7 +181,8 @@ export function metadataEdit(snap: Snapshot, id: string): Edit | undefined {
   if (
     item.state &&
     fingerprint(item.state.result) === fingerprint(state.result) &&
-    fingerprint(item.state.definition.exclude) === fingerprint(state.definition.exclude)
+    fingerprint(item.state.definition.exclude) === fingerprint(state.definition.exclude) &&
+    fingerprint(item.state.definition.sources) === fingerprint(state.definition.sources)
   )
     return;
   return { path: [stateKey], value: encode(state) };
@@ -185,7 +195,12 @@ async function execute(plan: Plan, expected: Snapshot, report: Result[]) {
   let current = await snapshot(env);
   verify(expected, current, ids);
   // Validate all JSONC edits and state size before invoking the first external operation.
-  patch(item.p.text!, prepare(plan));
+  const candidate = parseSettings(patch(item.p.text!, prepare(plan)));
+  const { rules, shared } = current.catalog;
+  check(
+    decode(candidate) && settingContent(settings(candidate, rules, shared)) === state.content,
+    "The settings edit does not match the reviewed result.",
+  );
   const installed = new Set(state.installed);
   const failed = new Set(ops.skipped.keys());
   for (const [key, message] of ops.skipped)
@@ -249,7 +264,9 @@ async function execute(plan: Plan, expected: Snapshot, report: Result[]) {
   const refreshed = await snapshot(env);
   const saved = refreshed.items.get(id)!;
   check(
-    saved?.p.text === text && !saved.p.problems.length,
+    saved?.p.text === text &&
+      !saved.p.problems.length &&
+      settingContent(saved.raw) === state.content,
     "Could not verify the written settings.",
   );
   expected.items.set(id, saved);
@@ -305,7 +322,11 @@ export async function apply(snap: Snapshot, batch: Batch): Promise<Result[]> {
         report.push({ name, ok: false, message: reason(e) });
       }
     }
-    if (complete.size) await bind(env, snap, await snapshot(env), complete);
+    if (complete.size)
+      await bind(
+        snap,
+        batch.plans.filter((p) => complete.has(p.item.p.id)).map((p) => p.graph),
+      );
     return report;
   });
 }

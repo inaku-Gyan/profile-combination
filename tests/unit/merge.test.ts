@@ -160,3 +160,33 @@ test("type changes are one decision", () => {
   expect(preview.rows[0]?.local).toEqual({ x: true, y: false });
   expect(preview.rows[0]?.upstream).toBeNull();
 });
+
+test("restoring a single child of an excluded setting keeps its siblings excluded", () => {
+  const incoming = input(split({ "files.exclude": { a: true, "b.c": true } }));
+  const conf = config({ ...base, exclude: { settings: ["files.exclude"] } });
+  const first = compare(conf, new Map(), incoming, undefined);
+  const restored = compare(
+    conf,
+    new Map(),
+    incoming,
+    first.baseline,
+    pick(first.rows[0]!, "inherit"),
+  );
+  expect(restored.final).toEqual(split({ "files.exclude": { a: true } }));
+  expect(restored.baseline.definition.exclude.settings).toEqual([["files.exclude", "b.c"]]);
+  const repeat = compare(
+    { ...conf, exclude: restored.baseline.definition.exclude },
+    restored.final,
+    incoming,
+    restored.baseline,
+  );
+  expect(repeat.rows.every((r) => r.group === "unchanged")).toBe(true);
+});
+
+test("exclusions can remove individual paths inside an atomic source value", () => {
+  const incoming = input(split({ options: { "a.b": { hidden: 1, visible: 2 } } }));
+  const conf = config({ ...base, exclude: { settings: [["options", "a.b", "hidden"]] } });
+  const first = compare(conf, new Map(), incoming, undefined);
+  expect(first.final.get(unit("options"))).toEqual({ "a.b": { visible: 2 } });
+  expect(incoming.values.get(unit("options"))).toEqual({ "a.b": { hidden: 1, visible: 2 } });
+});

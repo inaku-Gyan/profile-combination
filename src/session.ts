@@ -54,7 +54,13 @@ function display(
         sources: plan.graph.parents.get(p.id)!.map((e) => e.profile.name),
       })),
       config: plan.restore
-        ? { sources: plan.state.definition.sources, exclude: plan.state.definition.exclude }
+        ? {
+            current: { sources: plan.item.p.config.sources, exclude: plan.item.p.config.exclude },
+            restored: {
+              sources: plan.state.definition.sources,
+              exclude: plan.state.definition.exclude,
+            },
+          }
         : undefined,
       rows: plan.rows.map((r) => ({
         ...r,
@@ -129,9 +135,11 @@ export class Session {
       const targets = this.batch.plans.map((p) => p.item.p.name).join(", ");
       const metadata = this.view().metadata;
       const summary =
-        "Local profiles: " +
+        "Updates will apply to " +
         targets +
-        (metadata.length ? "\nComparison state only: " + metadata.join(", ") : "") +
+        (metadata.length
+          ? "\nOnly the comparison state will change in " + metadata.join(", ")
+          : "") +
         "\nThe state is readable Base64 and may sync with your settings. Review any extension installs and removals.";
       if (
         await ui.confirm(
