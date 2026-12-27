@@ -267,6 +267,49 @@ suite("Resource rules in a desktop host", () => {
   });
 });
 
+suite("CLI guide and request handler", () => {
+  test("opens a Markdown document from the content provider without a workspace file", async () => {
+    const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
+    assert.ok(extension);
+    const env = await (await extension.activate()).environment();
+    await vscode.commands.executeCommand("profileCombination.showCliGuide");
+    const doc = vscode.window.activeTextEditor?.document;
+    assert.ok(doc);
+    assert.equal(doc.uri.scheme, "profile-combination-guide");
+    assert.equal(doc.languageId, "markdown");
+    assert.equal(doc.isDirty, false);
+    assert.ok(doc.getText().includes(env.storage));
+    assert.ok(doc.getText().includes("code --open-url"));
+    assert.ok(doc.getText().includes("powershell.exe"));
+    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+  });
+  test("valid terminal operations return structured files without opening a preview", async () => {
+    const { mkdir, writeFile, readFile } = require("node:fs/promises");
+    const { randomUUID } = require("node:crypto");
+    const { join } = require("node:path");
+    const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
+    assert.ok(extension);
+    const api = await extension.activate(),
+      env = await api.environment(),
+      session = api.session();
+    assert.match(env.user, /isolated-/);
+    for (const op of ["validate", "apply", "import"]) {
+      const id = randomUUID(),
+        dir = join(env.storage, "cli", "v1", id);
+      await mkdir(dir, { recursive: true });
+      await writeFile(join(dir, "request.json"), JSON.stringify({ op }));
+      const link = vscode.Uri.parse(
+        vscode.env.uriScheme + "://inaku-gyan.profile-combination/request/" + id,
+      );
+      await api.handler.handleUri(link);
+      const result = JSON.parse(await readFile(join(dir, "response.json"), "utf8"));
+      assert.equal(result.id, id);
+      assert.equal(result.status, "ok", JSON.stringify(result));
+      assert.equal(api.session(), session);
+    }
+  });
+});
+
 suite("Desktop extension CLI", () => {
   test("the same installation removes a synthetic VSIX only from its named profile", async () => {
     const { mkdir, readFile, writeFile } = require("node:fs/promises");

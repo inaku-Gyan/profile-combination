@@ -11,11 +11,14 @@ const host = vi.hoisted(() => ({
   UIKind: { Desktop: 1 },
   env: { uiKind: 1, remoteName: "wsl", appRoot: "test-app" },
   Uri: { parse: (value: string) => value },
-  workspace: { fs: { readFile: vi.fn<(uri: string) => Promise<Uint8Array>>() } },
+  workspace: {
+    registerTextDocumentContentProvider: vi.fn(),
+    fs: { readFile: vi.fn<(uri: string) => Promise<Uint8Array>>() },
+  },
   commands: {
     registerCommand: vi.fn<(id: string, run: () => unknown) => Disposable>(),
   },
-  window: { showInformationMessage: vi.fn() },
+  window: { registerUriHandler: vi.fn(), showInformationMessage: vi.fn() },
 }));
 
 vi.mock("vscode", () => host);
@@ -32,13 +35,14 @@ test("activation registers validation, management, apply and import without star
 
   expect(host.window.showInformationMessage).not.toHaveBeenCalled();
   expect(subscriptions).toContain(registration);
-  expect(host.commands.registerCommand).toHaveBeenCalledTimes(4);
+  expect(host.commands.registerCommand).toHaveBeenCalledTimes(5);
 
   expect(host.commands.registerCommand.mock.calls.map(([id]) => id)).toEqual([
     "profileCombination.validate",
     "profileCombination.manage",
     "profileCombination.apply",
     "profileCombination.import",
+    "profileCombination.showCliGuide",
   ]);
 });
 

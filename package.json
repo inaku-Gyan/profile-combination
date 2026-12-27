@@ -61,6 +61,11 @@
         "command": "profileCombination.import",
         "category": "Profile Combination",
         "title": "Import Current Settings"
+      },
+      {
+        "command": "profileCombination.showCliGuide",
+        "category": "Profile Combination",
+        "title": "Show CLI Guide"
       }
     ],
     "configuration": {
@@ -330,6 +335,9 @@
       }
     }
   },
+  "activationEvents": [
+    "onUri"
+  ],
   "extensionKind": [
     "ui"
   ],

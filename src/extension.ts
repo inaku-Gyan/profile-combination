@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import { basename, dirname, resolve } from "node:path";
 import * as vscode from "vscode";
 import { check, extensionId, object, reason } from "./config.js";
+import { requestId, handleRequest } from "./cli.js";
+import { guide, guideScheme } from "./guide.js";
 import { operate } from "./operation.js";
 import type { Direction } from "./merge.js";
 import { ValidationCommand } from "./diagnostics.js";
@@ -36,7 +38,7 @@ async function schemaKeys(name: string) {
   return new Set(Object.keys(value.properties));
 }
 
-async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
+function localPaths(context: vscode.ExtensionContext) {
   const storage = context.globalStorageUri.fsPath;
   const user = dirname(dirname(storage));
   check(
@@ -49,6 +51,11 @@ async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
       basename(user) === "User",
     "Open Profile Combination on the local desktop. Its VS Code user directory could not be verified.",
   );
+  return { user, storage };
+}
+
+async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
+  const { user, storage } = localPaths(context);
   const [all, profile] = await Promise.all([schemaKeys("user"), schemaKeys("profile")]);
   check(all.size > 0 && profile.size > 0, "Unable to read the local settings schema.");
   const extensions = basename(context.extensionPath)
@@ -228,7 +235,23 @@ export function activate(context: vscode.ExtensionContext) {
       return { status: "failed", message: reason(error) };
     }
   }
+  const handler: vscode.UriHandler = {
+    async handleUri(uri) {
+      const id = requestId(uri, vscode.env.uriScheme);
+      if (!id) return;
+      await handleRequest(localPaths(context).storage, id, async (command) =>
+        operate(await desktop(context), command),
+      );
+    },
+  };
   context.subscriptions.push(
+    vscode.window.registerUriHandler(handler),
+    vscode.workspace.registerTextDocumentContentProvider(guideScheme, {
+      provideTextDocumentContent() {
+        const { user, storage } = localPaths(context);
+        return guide(storage, user, vscode.env.uriScheme);
+      },
+    }),
     vscode.commands.registerCommand("profileCombination.validate", () => {
       if (!validation) {
         validation = new ValidationCommand();
@@ -239,8 +262,19 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("profileCombination.manage", () => open("manage")),
     vscode.commands.registerCommand("profileCombination.apply", () => execute("apply")),
     vscode.commands.registerCommand("profileCombination.import", () => execute("import")),
+    vscode.commands.registerCommand("profileCombination.showCliGuide", async () => {
+      const document = await vscode.workspace.openTextDocument(
+        vscode.Uri.parse(guideScheme + ":/Profile-Combination-CLI.md"),
+      );
+      await vscode.window.showTextDocument(document, { preview: true });
+    }),
     { dispose: () => panel?.dispose() },
   );
   if (context.extensionMode === vscode.ExtensionMode.Test)
-    return { ready: () => ready, session: () => session, environment: () => desktop(context) };
+    return {
+      handler,
+      ready: () => ready,
+      session: () => session,
+      environment: () => desktop(context),
+    };
 }
