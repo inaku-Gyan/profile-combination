@@ -331,6 +331,179 @@
         padding-bottom: 10px;
         border-bottom: 1px solid var(--edge);
       }
+      .tree-entry {
+        margin-bottom: 8px;
+        border-color: var(--edge);
+        background: var(--panel);
+      }
+      .tree-entry svg:first-child {
+        color: var(--accent);
+      }
+      .graph-filter {
+        display: inline-flex;
+        padding: 3px;
+        background: var(--nav);
+        border: 1px solid var(--edge);
+        border-radius: 6px;
+      }
+      .graph-filter button {
+        border: 0;
+        color: var(--muted);
+        padding: 5px 12px;
+      }
+      .graph-filter [aria-pressed="true"] {
+        background: var(--active);
+        color: var(--text);
+        font-weight: 600;
+      }
+      .tree {
+        position: relative;
+        container-type: inline-size;
+        padding: 36px 0;
+        margin: 20px 0 14px;
+        border: 1px solid var(--edge);
+        border-radius: 9px;
+        background-color: var(--nav);
+        background-image: radial-gradient(var(--edge) 0.8px, transparent 1px);
+        background-size: 18px 18px;
+      }
+      .level {
+        display: flex;
+        justify-content: space-around;
+      }
+      .tree-node {
+        display: flex;
+        width: min(41%, 192px);
+        height: 66px;
+        padding: 12px 15px;
+        gap: 12px;
+        background: var(--panel);
+        border-color: color-mix(in srgb, var(--muted) 45%, transparent);
+        border-radius: 8px;
+        box-shadow: 0 3px 8px #0001;
+        text-align: left;
+      }
+      .tree-node:hover,
+      .tree-node.current {
+        border-color: var(--accent);
+        background: color-mix(in srgb, var(--active) 55%, var(--panel));
+      }
+      .tree-node.current {
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
+      }
+      .tree-node strong {
+        font-size: 15px;
+        line-height: 22px;
+        font-weight: 600;
+      }
+      .tree-node small {
+        display: block;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .tree-node svg:first-child {
+        color: var(--accent);
+        padding: 7px;
+        width: 34px;
+        height: 34px;
+        border-radius: 7px;
+        background: color-mix(in srgb, currentColor 12%, transparent);
+      }
+      .tree-node.root svg:first-child {
+        color: var(--ok);
+      }
+      .tree-node .jump {
+        color: var(--muted);
+        width: 13px;
+      }
+      .branches {
+        position: relative;
+        height: 112px;
+        color: var(--accent);
+      }
+      .branches > svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+        overflow: visible;
+      }
+      .edge-text {
+        position: absolute;
+        top: 50%;
+        transform: translate(-50%, -50%);
+        font-size: 12px;
+        background: var(--bg);
+        border: 1px solid var(--edge);
+        border-radius: 6px;
+        padding: 4px 9px 4px 5px;
+        color: var(--text);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        white-space: nowrap;
+      }
+      .arrowhead {
+        position: absolute;
+        bottom: 1px;
+        transform: translateX(-50%);
+        border-top: 8px solid currentColor;
+        border-inline: 5px solid transparent;
+      }
+      .edge-text .order {
+        color: var(--accent);
+        background: var(--active);
+      }
+      .left-edge {
+        left: 25%;
+      }
+      .right-edge {
+        left: 75%;
+      }
+      .only-edge {
+        left: 50%;
+      }
+      .graph-note {
+        font-size: 13px;
+        color: var(--muted);
+      }
+      .graph-note svg {
+        color: var(--accent);
+      }
+      @container (width < 480px) {
+        .tree-node {
+          gap: 7px;
+          padding: 8px;
+          height: 58px;
+        }
+        .tree-node svg:first-child {
+          width: 26px;
+          height: 26px;
+          padding: 5px;
+        }
+        .tree-node .jump {
+          display: none;
+        }
+        .tree-node strong {
+          font-size: 14px;
+        }
+        .edge-text {
+          font-size: 11px;
+          padding: 4px;
+          gap: 4px;
+          white-space: normal;
+          max-width: 44%;
+        }
+        .edge-text .order {
+          flex: none;
+        }
+      }
+      @media (forced-colors: active) {
+        .tree-node.current,
+        .graph-filter [aria-pressed="true"],
+        .tree-entry.selected {
+          border: 2px solid Highlight;
+        }
+      }
       .count,
       .tag {
         font-size: 12px;
@@ -718,6 +891,11 @@
         .profile small {
           font-size: 11px;
         }
+        .profile.tree-entry {
+          display: flex;
+          width: 100%;
+          margin-right: 0;
+        }
         .group {
           gap: 6px;
           margin: 10px 3px 5px;
@@ -820,6 +998,7 @@
         import: "M12 15V3m-5 5 5-5 5 5 M4 14v6h16v-6",
         lock: "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3",
         root: "M10 3h4v4h-4z M12 7v5H5v5m7-5h7v5 M3 17h4v4H3z M17 17h4v4h-4z",
+        tree: "M9 2h6v5H9z M12 7v5m-8 5v-5h16v5M12 12v5 M2 17h4v5H2z M10 17h4v5h-4z M18 17h4v5h-4z",
         profile: "M8 8a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M4 21a8 7 0 0 1 16 0",
         chevron: "m9 5 7 7-7 7",
         arrow: "M3 12h17m-6-6 6 6-6 6",
@@ -865,6 +1044,14 @@
           missing: ["ruff"],
           ignored: ["vim"],
         },
+        { name: "Laptop", role: "Target", parents: ["Work"], owned: ["vim"] },
+        {
+          name: "Review",
+          role: "Target",
+          parents: ["Work"],
+          inherited: ["py", "git", "lens", "prettier"],
+          missing: ["ruff"],
+        },
         { name: "Notes", role: "Rules only" },
         { name: "Scratch", role: "" },
         { name: "Writing", role: "Shared" },
@@ -872,6 +1059,8 @@
       let profiles = structuredClone(initial),
         selected = "Work",
         mode = "manage",
+        treeOpen = location.hash === "#tree",
+        resource = "All",
         editing = false,
         selection = "",
         choice = "",
@@ -896,7 +1085,8 @@
       .join("")}</nav>`;
       }
       function sideItem(p) {
-        return `<button class="profile ${p.name === selected ? "selected" : ""}" data-do="select" data-key="${p.name}" aria-current="${p.name === selected}">
+        const active = !treeOpen && p.name === selected;
+        return `<button class="profile ${active ? "selected" : ""}" data-do="select" data-key="${p.name}" aria-current="${active}">
   ${icon(p.role === "Root" ? "root" : p.role === "Shared" || p.role === "Built-in" ? "lock" : "profile")}
   <span class="grow">${p.name}</span><small>${p.role}</small></button>`;
       }
@@ -907,11 +1097,73 @@
           `<div class="group">${label}${count(items.length)}</div>${items.map(sideItem).join("")}`;
         if (mode !== "manage")
           return `<aside><h3 class="side-title">All targets</h3><button class="profile selected">${icon("profile")}<span class="grow">Work</span>${tag(choice ? "Ready" : "Conflict", choice ? "green" : "amber")}</button></aside>`;
-        return `<aside><h3 class="side-title">Profiles</h3><div class="pin">${sideItem(profiles[0])}</div>
+        return `<aside><h3 class="side-title">Profiles</h3>
+    <button class="profile tree-entry ${treeOpen ? "selected" : ""}" aria-current="${treeOpen}" data-do="tree">${icon("tree")}<span class="grow">Inheritance tree</span>${icon("chevron")}</button>
+    <div class="pin">${sideItem(profiles[0])}</div>
     ${group("Managed", list.filter(managed))}${group(
       "Unmanaged",
       list.filter((p) => !managed(p)),
     )}</aside>`;
+      }
+      function resourceLabel(parent, child) {
+        if (child === "Laptop") return "Settings";
+        return parent === "Base" ? "Settings + Extensions" : "Extensions";
+      }
+      function treeNode(p) {
+        const root = p.role === "Root";
+        const active = selected === p.name;
+        return `<button class="tree-node ${root ? "root" : ""} ${active ? "current" : ""}" data-do="select" data-key="${p.name}" title="Open ${p.name} in Manage">
+          ${icon(root ? "root" : "profile")}<span class="grow"><strong>${p.name}</strong><small>${p.role}</small></span>${icon("chevron", "jump")}</button>`;
+      }
+      function treeView() {
+        // The sample has two sources, a shared target, and two branches below it.
+        const allEdges = profiles.flatMap((p) =>
+          (p.parents || []).map((parent, i) => ({
+            parent,
+            child: p.name,
+            order: i + 1,
+            label: resourceLabel(parent, p.name),
+          })),
+        );
+        const visible = allEdges.filter((e) => resource === "All" || e.label.includes(resource));
+        const above = visible.filter((e) => e.child === "Work");
+        const below = visible.filter((e) => e.parent === "Work");
+        const level = (names) =>
+          `<div class="level">${names.map((name) => treeNode(profiles.find((p) => p.name === name))).join("")}</div>`;
+        function branches(edges, down) {
+          const paths =
+            edges.length === 1
+              ? ["M50 0V110"]
+              : down
+                ? ["M47 0C47 40 25 23 25 56V110", "M53 0C53 40 75 23 75 56V110"]
+                : ["M25 0V56C25 91 47 72 47 110", "M75 0V56C75 91 53 72 53 110"];
+          return `<div class="branches"><svg viewBox="0 0 100 112" preserveAspectRatio="none" aria-hidden="true">
+          ${paths.map((d) => `<path d="${d}" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" fill="none"/>`).join("")}</svg>
+          ${(edges.length === 1 ? [50] : down ? [25, 75] : [47, 53]).map((x) => `<span class="arrowhead" aria-hidden="true" style="left:${x}%"></span>`).join("")}
+          ${edges
+            .map(
+              (
+                e,
+                i,
+              ) => `<span class="edge-text ${edges.length === 1 ? "only" : i === 0 ? "left" : "right"}-edge" title="${e.parent} → ${e.child}">
+          <span class="order">${e.order}</span>${resource === "All" ? e.label : resource}</span>`,
+            )
+            .join("")}</div>`;
+        }
+        const standalone = profiles.filter(
+          (p) =>
+            ["Root", "Target"].includes(p.role) &&
+            !allEdges.some((e) => e.parent === p.name || e.child === p.name),
+        );
+        return `<div class="row spread"><h2>Inheritance tree</h2>
+        <div class="graph-filter" role="group" aria-label="Show inheritance by resource">
+        ${["All", "Settings", "Extensions"].map((k) => `<button data-do="resource" data-key="${k}" aria-pressed="${k === resource}">${k}</button>`).join("")}</div></div>
+        <p class="helper">Arrows point from a source to its targets. Select a profile to open its details.</p>
+        <div class="tree" role="group" aria-label="Profile inheritance">
+        ${level(above.map((e) => e.parent))}${branches(above, false)}${level(["Work"])}${branches(below, true)}${level(below.map((e) => e.child))}
+        </div>
+        <div class="row graph-note">${icon("info")}Numbers show source order for each target. Later sources take priority.</div>
+        ${standalone.length ? `<h3 class="section">Standalone profiles</h3><div class="actions">${standalone.map(treeNode).join("")}</div>` : ""}`;
       }
       function extension(key, status = "") {
         const [name, id] = catalog[key];
@@ -946,7 +1198,7 @@
   <div class="track">${p.parents
     .map(
       (n, i) => `<span class="row"><span class="order">${i + 1}</span><strong>${n}</strong>
-  ${tag(n === "Base" ? "Settings + Extensions" : "Extensions")}</span>`,
+  ${tag(resourceLabel(n, p.name))}</span>`,
     )
     .join(icon("arrow", "arrow"))}</div></section>`;
       }
@@ -1040,7 +1292,7 @@
           '<div class="layout">' +
           sidebar() +
           "<main>" +
-          (mode === "manage" ? manage(current()) : review()) +
+          (mode === "manage" ? (treeOpen ? treeView() : manage(current())) : review()) +
           "</main></div>";
         if (document.getElementById("filter"))
           document.getElementById("filter").oninput = (event) => {
@@ -1116,7 +1368,18 @@
             catalog[key][1],
             "In the extension, this opens the details in the current VS Code window. Check the active profile before installing. If unavailable, use the Marketplace link. This offline preview does not contact the store.",
           );
+        if (action === "tree") {
+          if (editing || selection)
+            return tell(
+              "Finish editing first",
+              "Save or discard your definition before opening the inheritance tree.",
+            );
+          treeOpen = true;
+          resource = "All";
+        }
+        if (action === "resource") resource = key;
         if (action === "tab") {
+          treeOpen = false;
           mode = key;
           editing = false;
           selection = "";
@@ -1124,6 +1387,7 @@
           if (mode !== "manage") selected = "Work";
         }
         if (action === "select") {
+          treeOpen = false;
           selected = key;
           editing = false;
           selection = "";
@@ -1137,6 +1401,17 @@
           selection = "";
         }
         render();
+        if (action === "tree" || action === "resource") {
+          document
+            .querySelector(".graph-filter [aria-pressed=true]")
+            .focus({ preventScroll: true });
+          if (action === "tree")
+            document.querySelector("main").scrollIntoView({ block: "nearest" });
+        }
+        if (action === "select" && control.classList.contains("tree-node")) {
+          document.querySelector("main h2").tabIndex = -1;
+          document.querySelector("main h2").focus();
+        }
       });
       document.getElementById("theme").onclick = () => document.body.classList.toggle("light");
       document.getElementById("theme").innerHTML = icon("theme") + "Switch theme";
