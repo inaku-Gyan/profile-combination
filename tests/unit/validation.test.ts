@@ -11,7 +11,9 @@ import { fixture, source, sources } from "./fixtures.js";
 test("every local profile is checked, even when Default and an unconfigured profile are broken", async () => {
   const f = await fixture({
     Default: {
-      [prefix + "mergeRules"]: { theme: { strategy: "mistake", children: { "ui.a": "wrong" } } },
+      [prefix + "global.settings"]: {
+        mergeRules: { theme: { strategy: "mistake", children: { "ui.a": "wrong" } } },
+      },
     },
     Base: { [prefix + "id"]: "copy" },
     Work: {
@@ -21,7 +23,8 @@ test("every local profile is checked, even when Default and an unconfigured prof
         source("MissingOne"),
         source("MissingTwo"),
       ],
-      [prefix + "exclude"]: { settings: [[]], extensions: ["wrong", "wrong2"] },
+      [prefix + "settings"]: { remove: [[]] },
+      [prefix + "extensions"]: { remove: ["wrong", "wrong2"] },
       [prefix + "state"]: "private-invalid-state",
     },
     Unrelated: '{"key": 1,"key": 2}',
@@ -63,11 +66,12 @@ test("unknown controls and misplaced settings warn. Unknown ordinary values and 
     Default: sources("Not used"),
     Base: {
       [prefix + "sorces"]: [],
-      [prefix + "mergeRules"]: {},
+      [prefix + "global.settings"]: {},
       "editor.fontSize": "not validated",
       "vendor.unknown": { anything: null },
       "[python]": { [prefix + "id"]: "wrong" },
-      [prefix + "exclude"]: { settings: [["unknown", "x.y"]], extensions: ["unused.tool"] },
+      [prefix + "settings"]: { remove: [["unknown", "x.y"]] },
+      [prefix + "extensions"]: { remove: ["unused.tool"] },
     },
   });
   const { findings } = await validate(f.env);

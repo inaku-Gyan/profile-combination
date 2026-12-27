@@ -4,7 +4,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { apply } from "../../src/apply.js";
 import { preview } from "../../src/plan.js";
 import { snapshot } from "../../src/snapshot.js";
-import { decode, encode, stateKey } from "../../src/state.js";
+import { decode } from "../../src/state.js";
 import { fixture, source } from "./fixtures.js";
 
 const id = "test.one";
@@ -92,22 +92,6 @@ test("leaving global scope only asks about missing or extra copies", async () =>
     protectLocal: true,
   });
   expect(f.run).not.toHaveBeenCalled();
-});
-test("legacy state keeps verified ownership and asks about an unknown ordinary ID", async () => {
-  const f = await group();
-  const data = await f.get("Child");
-  const old = decode(data)!;
-  delete old.globalExtensions;
-  old.installed = [];
-  await f.put("Child", { ...data, [stateKey]: encode(old) });
-  expect(preview(await snapshot(f.env)).pending).toBe(0);
-  old.upstream = {};
-  await f.put("Child", { ...data, [stateKey]: encode(old) });
-  expect(preview(await snapshot(f.env)).pending).toBe(1);
-  await f.putList("Default", [shared]);
-  const b = preview(await snapshot(f.env));
-  expect(b.pending).toBe(0);
-  expect(b.plans.every((p) => !p.ops.actions.length)).toBe(true);
 });
 test("a former source keeps its own globally provided IDs when becoming a target", async () => {
   const f = await group();

@@ -7,7 +7,9 @@ import {
   prefix,
   reason,
   refKey,
-  rules,
+  globalKeys,
+  globalConfig,
+  resourceNames,
   settingsTree,
   sharedKey,
   type Document,
@@ -57,9 +59,14 @@ type ReportIssue = (
 ) => void;
 
 const sourcesKey = prefix + "sources";
-const rulesKey = prefix + "mergeRules";
 const idKey = prefix + "id";
-const controls = [idKey, sourcesKey, prefix + "exclude", stateKey, rulesKey];
+const controls = [
+  idKey,
+  sourcesKey,
+  ...resourceNames.map((k) => prefix + k),
+  stateKey,
+  ...globalKeys,
+];
 
 function location(p: Profile, span: TextSpan) {
   const body = p.text!.replace(/^\uFEFF/, "");
@@ -93,10 +100,10 @@ function checkPlacement(p: Profile, report: ReportIssue) {
       warn("Unknown Profile Combination setting. Check the spelling of " + name + ".");
     else if (path.length > 1)
       warn("Move " + name + " out of the language block. It is ignored here.");
-    else if (p.id === builtIn && name !== rulesKey)
+    else if (p.id === builtIn && [sourcesKey, idKey, stateKey].includes(name))
       warn("Default is a source only. Move " + name + " to an ordinary profile.");
-    else if (p.id !== builtIn && name === rulesKey)
-      warn("Move profileCombination.mergeRules to Default's settings.json.");
+    else if (p.id !== builtIn && globalKeys.includes(name))
+      warn("Move " + name + " to Default's settings.json.");
   }
   for (const [name, value] of Object.entries(p.data)) {
     inspect(name, [name]);
@@ -195,7 +202,11 @@ export async function validate(
   const general = (message: string) =>
     findings.push({ profile: "Local desktop", category: "blocker", message });
   const profiles = await readProfiles(env.user, general);
-  const catalog: Catalog = { profiles, shared: sharedSettings({}, env.application), rules: {} };
+  const catalog: Catalog = {
+    profiles,
+    shared: sharedSettings({}, env.application),
+    ...globalConfig({}),
+  };
   const roots = new Map<Profile, Node>();
   const invalid = new Set<Profile>();
   const report: ReportIssue = (p, category, message, path = [], key = false) => {
@@ -234,15 +245,30 @@ export async function validate(
       } catch (error) {
         report(p, "error", reason(error), [sharedKey]);
       }
-      if (p.data[rulesKey] !== undefined)
-        catalog.rules = rules(p.data[rulesKey], (path, msg) =>
-          report(p, "error", msg, [rulesKey, ...path]),
-        );
-    } else {
-      p.config = fromSettings(p.data, ([name, ...path], msg) =>
-        report(p, "error", msg, [prefix + name, ...path]),
+      Object.assign(
+        catalog,
+        globalConfig(p.data, ([name, ...path], msg) =>
+          report(p, "error", msg, [prefix + name, ...path]),
+        ),
       );
+      for (const resource of resourceNames) {
+        const key = prefix + resource;
+        const value = p.data[key];
+        if (object(value) && value.remove !== undefined)
+          report(
+            p,
+            "warning",
+            "Default is read-only. Only ignore applies here.",
+            [key, "remove"],
+            true,
+          );
+      }
     }
+    p.config = fromSettings(
+      p.data,
+      ([name, ...path], msg) => report(p, "error", msg, [prefix + name, ...path]),
+      p === base,
+    );
   }
   let bindings: Bindings = {};
   try {
@@ -258,13 +284,13 @@ export async function validate(
   for (const p of profiles.values()) {
     for (const message of p.problems.slice(initial.get(p)))
       report(p, "error", message, [stateKey], true);
-    const exclude = p.data[prefix + "exclude"];
-    if (!p.sharedSettings && object(exclude) && Array.isArray(exclude.extensions))
-      exclude.extensions.forEach((entry: unknown, index: number) => {
+    const options = p.data[prefix + "extensions"];
+    if (p !== base && !p.sharedSettings && object(options) && Array.isArray(options.remove))
+      options.remove.forEach((entry: unknown, index: number) => {
         if (isExtension(entry) && snap.globalExtensions.has(entry.toLowerCase()))
           report(p, "error", globalExclusionMessage(entry), [
-            prefix + "exclude",
-            "extensions",
+            prefix + "extensions",
+            "remove",
             index,
           ]);
       });

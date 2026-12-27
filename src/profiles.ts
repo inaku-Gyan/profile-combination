@@ -10,7 +10,9 @@ import {
   prefix,
   reason,
   refKey,
-  rules,
+  globalConfig,
+  globalKeys,
+  type ItemList,
   sharedKey,
   type Config,
   type Document,
@@ -34,6 +36,7 @@ export interface Profile {
 export interface Catalog {
   profiles: Map<string, Profile>;
   rules: Rules;
+  globalIgnore: ItemList;
   shared: Set<string>;
 }
 
@@ -161,7 +164,7 @@ export function sharedSettings(data: Document, application: Iterable<string> = [
     for (const key of common) shared.add(key as string);
   }
   check(
-    ![...shared].some((key) => key.startsWith(prefix) && key !== prefix + "mergeRules"),
+    ![...shared].some((key) => key.startsWith(prefix) && !globalKeys.includes(key)),
     "Profile Combination controls cannot be applied to all profiles.",
   );
   return shared;
@@ -175,11 +178,15 @@ export async function discover(user: string, application: Iterable<string> = [])
     try {
       if (p.sharedSettings) p.data = base.data;
       else if (p.text !== undefined) p.data = parseSettings(p.text);
-      if (p !== base && !p.sharedSettings)
-        p.config = fromSettings(p.data, ([field], msg) => {
-          if (field === "sources") p.uncertainScope = true;
-          p.problems.push(msg);
-        });
+      if (!p.sharedSettings)
+        p.config = fromSettings(
+          p.data,
+          ([field], msg) => {
+            if (field === "sources") p.uncertainScope = true;
+            p.problems.push(msg);
+          },
+          p === base,
+        );
     } catch (e) {
       p.uncertainScope = true;
       p.problems.push(reason(e));
@@ -190,11 +197,10 @@ export async function discover(user: string, application: Iterable<string> = [])
   check(!base.problems.length, "Cannot read Default settings. " + base.problems.join(" "));
   for (const p of profiles.values())
     if ((aliases.get(p.config.id) ?? 0) > 1) p.problems.push("Duplicate custom ID: " + p.config.id);
-  const rawRules = base.data[prefix + "mergeRules"];
   return {
     profiles,
     shared: sharedSettings(base.data, application),
-    rules: rawRules === undefined ? {} : rules(rawRules),
+    ...globalConfig(base.data),
   };
 }
 

@@ -1,4 +1,4 @@
-import { check, reason, refKey, type Config } from "./config.js";
+import { check, listOf, reason, refKey, type Config } from "./config.js";
 import { operations, type Operations } from "./extensions.js";
 import {
   pathFrom,
@@ -31,12 +31,12 @@ import {
   type Local,
   type Snapshot,
 } from "./snapshot.js";
-import { checkpoint, type State } from "./state.js";
+import type { State } from "./state.js";
 import {
   within,
   managed,
   pathOf,
-  excluded,
+  listKeys,
   overlay,
   regroup,
   remove,
@@ -83,9 +83,7 @@ function observed(graph: Graph, snap: Snapshot) {
   return seen;
 }
 function requiresGlobalInventory(snap: Snapshot, p: Profile) {
-  return (
-    p.config.exclude.extensions.length || snap.items.get(p.id)?.state?.globalExtensions?.length
-  );
+  return p.config.extensions.remove.length || snap.items.get(p.id)?.state?.globalExtensions?.length;
 }
 function checkSourceFiles(graph: Graph, snap: Snapshot) {
   const root = snap.items.get(graph.root.id)!;
@@ -212,7 +210,6 @@ function buildPlan(
     tracksExtensions: !block.has("extensions"),
     sourceOnly: false,
     observed: observed(graph, snap),
-    pending: [],
   };
   const ops = operations(
     item.installed,
@@ -321,21 +318,26 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
 function restorePlan(snap: Snapshot, item: Local): Plan {
   const { p } = item;
   writable(p);
-  check(checkpoint(item.state), "No complete recovery point for " + p.name);
+  check(item.state?.definition, "No complete recovery point for " + p.name);
   const profiles = new Map<string, Profile>();
   const defs = new Map<string, Definition>();
   for (const [id, node] of snap.items) {
-    const previous = checkpoint(node.state);
+    const previous = node.state?.definition;
     const conf: Config = previous
-      ? { id: node.p.config.id, sources: previous.sources, exclude: previous.exclude }
+      ? {
+          id: node.p.config.id,
+          sources: previous.sources,
+          settings: previous.settings,
+          extensions: previous.extensions,
+        }
       : node.p.config;
     profiles.set(id, { ...node.p, config: conf });
     if (previous)
       defs.set(id, {
         ...previous,
-        exclude: {
-          ...previous.exclude,
-          extensions: previous.exclude.extensions.filter((k) => !snap.globalExtensions.has(k)),
+        extensions: {
+          ...previous.extensions,
+          remove: previous.extensions.remove.filter((k) => !snap.globalExtensions.has(k)),
         },
         own: regroup(previous.own, snap.catalog.rules),
       });
@@ -355,7 +357,7 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
   }
   const from = combine(graph, defs, undefined, snap.globalExtensions);
   const final: Units = new Map(from.values);
-  for (const key of excluded(own.exclude)) remove(final, key);
+  for (const key of listKeys(listOf(own, "remove"))) remove(final, key);
   for (const [key, value] of own.own)
     if (!snap.globalExtensions.has(key)) overlay(final, key, value);
   const global = snap.items.get(builtIn)!.installed;
@@ -383,7 +385,7 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
   check(!ops.skipped.size, [...ops.skipped].map(([id, msg]) => id + " · " + msg).join(" "));
   check(!ops.actions.length || snap.env.run, "The local CLI is required to restore this profile.");
   const result = digests(final);
-  const notes = ["Restore sources and exclusions from the last confirmed definition."];
+  const notes = ["Restore sources and removal rules from the last confirmed definition."];
   if (item.state!.sourceOnly)
     notes.push(
       "Only the definition was recorded. Restoring can apply inherited content for the first time.",
@@ -417,7 +419,6 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
       upstream: digests(from.values),
       result,
       observed: observed(graph, snap),
-      pending: [],
       sourceOnly: false,
     },
     ops,

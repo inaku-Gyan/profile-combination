@@ -102,7 +102,7 @@ test("daily changes have no defaults. Overrides, exclusions and returning to inh
   expect(keep.baseline.definition.own.get(unit("font"))).toBe(14);
   const deleted = compare(base, initial.final, updated, initial.baseline, pick(row, "delete"));
   expect(deleted.final.size).toBe(0);
-  const masked = { ...base, exclude: deleted.baseline.definition.exclude };
+  const masked = { ...base, settings: deleted.baseline.definition.settings };
   const stable = compare(masked, deleted.final, updated, deleted.baseline);
   expect(stable.rows[0]?.group).toBe("unchanged");
   const resume = compare(
@@ -113,7 +113,7 @@ test("daily changes have no defaults. Overrides, exclusions and returning to inh
     pick(stable.rows[0]!, "inherit"),
   );
   expect(resume.final.get(unit("font"))).toBe(16);
-  expect(resume.baseline.definition.exclude.settings).toEqual([]);
+  expect(resume.baseline.definition.settings.remove).toEqual([]);
   expect(resume.baseline.definition.own.size).toBe(0);
   const manual = compare(base, new Map(), updated, resume.baseline);
   expect(manual.rows[0]).toMatchObject({
@@ -147,7 +147,7 @@ test("diamond exclusions mask earlier contributions until an explicit local entr
   const common = defs.get("Base")!;
   common.own.set(unit("font"), 14).set("x.plugin", "gallery");
   defs.get("Web")!.own.set(unit("font"), 16);
-  defs.get("Web")!.exclude = { settings: [], extensions: ["x.plugin"] };
+  defs.get("Web")!.extensions.remove = ["x.plugin"];
   expect(combine(graph, defs).values).toEqual(split({ font: 16 }));
   defs.get("Back")!.own.set("x.plugin", "gallery");
   expect(combine(graph, defs).values.has("x.plugin")).toBe(true);
@@ -163,7 +163,7 @@ test("type changes are one decision", () => {
 
 test("restoring a single child of an excluded setting keeps its siblings excluded", () => {
   const incoming = input(split({ "files.exclude": { a: true, "b.c": true } }));
-  const conf = config({ ...base, exclude: { settings: ["files.exclude"] } });
+  const conf = config({ ...base, settings: { remove: ["files.exclude"] } });
   const first = compare(conf, new Map(), incoming, undefined);
   const restored = compare(
     conf,
@@ -173,9 +173,9 @@ test("restoring a single child of an excluded setting keeps its siblings exclude
     pick(first.rows[0]!, "inherit"),
   );
   expect(restored.final).toEqual(split({ "files.exclude": { a: true } }));
-  expect(restored.baseline.definition.exclude.settings).toEqual([["files.exclude", "b.c"]]);
+  expect(restored.baseline.definition.settings.remove).toEqual([["files.exclude", "b.c"]]);
   const repeat = compare(
-    { ...conf, exclude: restored.baseline.definition.exclude },
+    { ...conf, settings: restored.baseline.definition.settings },
     restored.final,
     incoming,
     restored.baseline,
@@ -185,7 +185,7 @@ test("restoring a single child of an excluded setting keeps its siblings exclude
 
 test("exclusions can remove individual paths inside an atomic source value", () => {
   const incoming = input(split({ options: { "a.b": { hidden: 1, visible: 2 } } }));
-  const conf = config({ ...base, exclude: { settings: [["options", "a.b", "hidden"]] } });
+  const conf = config({ ...base, settings: { remove: [["options", "a.b", "hidden"]] } });
   const first = compare(conf, new Map(), incoming, undefined);
   expect(first.final.get(unit("options"))).toEqual({ "a.b": { visible: 2 } });
   expect(incoming.values.get(unit("options"))).toEqual({ "a.b": { hidden: 1, visible: 2 } });

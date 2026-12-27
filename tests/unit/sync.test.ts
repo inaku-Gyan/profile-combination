@@ -5,7 +5,7 @@ import { apply, saveConfig } from "../../src/apply.js";
 import { config, prefix } from "../../src/config.js";
 import { preview, type Batch } from "../../src/plan.js";
 import { snapshot } from "../../src/snapshot.js";
-import { checkpoint, decode, stateKey } from "../../src/state.js";
+import { decode, stateKey } from "../../src/state.js";
 import { unit } from "../../src/units.js";
 import type { Choice, Selection } from "../../src/merge.js";
 import { fixture, sources, source } from "./fixtures.js";
@@ -169,7 +169,7 @@ test("partial CLI failure keeps a complete recovery point. Retry never repeats s
   const results = await apply(fresh, preview(fresh, choose(first)));
   expect(results.some((r) => !r.ok)).toBe(true);
   const partial = decode(await f.get("B"))!;
-  expect(checkpoint(partial)).toEqual(decode({ [stateKey]: old })?.definition);
+  expect(partial.definition).toEqual(decode({ [stateKey]: old })?.definition);
   expect((await f.get("B"))[stateKey]).toBe(old);
   fail = false;
   const retry = await snapshot(env);
@@ -178,7 +178,10 @@ test("partial CLI failure keeps a complete recovery point. Retry never repeats s
   expect(second.pending).toBe(2);
   expect((await apply(retry, preview(retry, choose(second)))).every((r) => r.ok)).toBe(true);
   expect(calls).toEqual(["x.ok", "x.error", "x.error"]);
-  expect(decode(await f.get("B"))!.pending).toEqual([]);
+  expect(decode(await f.get("B"))!.result).toMatchObject({
+    "x.ok": "installed",
+    "x.error": "installed",
+  });
 });
 
 test("saving a new source binds it locally and a rebind cannot authorize a different layer", async () => {
@@ -204,7 +207,9 @@ test("new global merge rules do not turn inherited values of an intermediate int
   });
   const original = await snapshot(f.env);
   await apply(original, preview(original));
-  await f.put("Default", { "profileCombination.mergeRules": { options: "deep" } });
+  await f.put("Default", {
+    "profileCombination.global.settings": { mergeRules: { options: "deep" } },
+  });
   await f.put("A", { ...(await f.get("A")), options: { font: 16 } });
   const result = preview(await snapshot(f.env));
   expect(result.conflicts).toEqual([]);

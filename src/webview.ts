@@ -219,7 +219,7 @@ function editSources(p: Profile) {
 }
 function editExclusions(kind: "settings" | "extensions") {
   const panel = div("grow", el("h3", "", kind === "settings" ? "Settings" : "Extensions"));
-  const items = draft.exclude[kind];
+  const items = draft[kind].remove;
   for (const [i, entry] of items.entries()) {
     const name = Array.isArray(entry) ? entry.join(" › ") : entry;
     panel.append(
@@ -254,7 +254,7 @@ function editExclusions(kind: "settings" | "extensions") {
           !path.every((s) => typeof s === "string" && s.length > 0)
         )
           throw new Error();
-        draft.exclude.settings.push(path);
+        draft.settings.remove.push(path);
       } catch {
         input.setCustomValidity('Use a path like ["files.exclude","**/*.js"].');
         input.reportValidity();
@@ -460,7 +460,7 @@ function decision(plan: Plan, row: Row) {
             ? row.restoreOwn
               ? "Reinstall"
               : "Override"
-            : "Delete & exclude";
+            : "Remove & block inheritance";
       const id = JSON.stringify([plan.id, row.key, choice]);
       const b = button(
         label,
@@ -504,7 +504,7 @@ function changes(plan: Plan) {
     part.append(plan.restore && msg.includes("first time") ? alertBox(msg) : note(msg));
   if (plan.config) {
     const { current, restored } = plan.config;
-    for (const key of ["sources", "exclude"] as const)
+    for (const key of ["sources", "remove"] as const)
       if (JSON.stringify(current[key]) !== JSON.stringify(restored[key]))
         part.append(configChange(key, current[key], restored[key]));
   }
@@ -565,7 +565,7 @@ function checkpointChanges(metadata: View["metadata"][number]) {
       ),
     );
   if (list !== part) part.append(list);
-  for (const key of ["sources", "exclusions"] as const) {
+  for (const key of ["sources", "remove"] as const) {
     const diff = metadata[key];
     if (diff)
       part.append(

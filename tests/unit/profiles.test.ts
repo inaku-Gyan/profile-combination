@@ -61,7 +61,7 @@ test("custom ID survives rename and is never confused with the native ID, name o
 test("only user files define inheritance, shared settings alias Default and shared extensions remain separate", async () => {
   const f = await fixture({
     Default: {
-      "profileCombination.mergeRules": { x: "deep" },
+      "profileCombination.global.settings": { mergeRules: { x: "deep" } },
       "workbench.settings.applyToAllProfiles": ["y"],
       font: 14,
     },
@@ -129,7 +129,7 @@ test("reject malformed controls, ambiguous references and invalid nested rules",
   ]) {
     expect(() => config({ sources: [{ ...source, settings: true, extensions: true }] })).toThrow();
   }
-  expect(() => config({ exclude: { settings: [[]] } })).toThrow();
+  expect(() => config({ settings: { remove: [[]] } })).toThrow();
   expect(() => config({ sources: [{ id: "x", settings: false, extensions: false }] })).toThrow();
   expect(() => rules({ theme: { strategy: "deep", children: { nested: "typo" } } })).toThrow();
 });

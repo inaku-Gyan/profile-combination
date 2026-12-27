@@ -10,6 +10,9 @@ import {
   reason,
   type Config,
   type Edit,
+  resourceNames,
+  listOf,
+  withList,
 } from "./config.js";
 import { operations, type Operation } from "./extensions.js";
 import { fingerprint, trace, type Graph } from "./graph.js";
@@ -65,10 +68,14 @@ async function locked<T>(env: Environment, work: () => Promise<T>) {
 }
 function configEdits(before: Config, after: Config): Edit[] {
   const edits: Edit[] = [];
-  for (const k of ["id", "sources", "exclude"] as const) {
+  for (const k of ["id", "sources"] as const) {
     if (fingerprint(before[k]) !== fingerprint(after[k]))
       edits.push({ path: [prefix + k], value: after[k] === "" ? undefined : after[k] });
   }
+  for (const name of resourceNames)
+    for (const field of ["ignore", "remove"] as const)
+      if (fingerprint(before[name][field]) !== fingerprint(after[name][field]))
+        edits.push({ path: [prefix + name, field], value: after[name][field] });
   return edits;
 }
 async function writeProfile(snap: Snapshot, id: string, edits: Edit[]) {
@@ -153,11 +160,11 @@ export interface Result {
 }
 function prepare(plan: Plan): Edit[] {
   const { item, state, final } = plan;
-  const conf = {
-    ...item.p.config,
-    exclude: state.definition.exclude,
-    sources: state.definition.sources,
-  };
+  const conf = withList(
+    { ...item.p.config, sources: state.definition.sources },
+    "remove",
+    listOf(state.definition, "remove"),
+  );
   // Only reached after every CLI operation succeeds. Compute this in advance
   // so an oversized state can never fail after an install has started.
   const installed = new Set(state.installed);

@@ -141,16 +141,13 @@
             "additionalProperties": false
           }
         },
-        "profileCombination.exclude": {
+        "profileCombination.settings": {
           "scope": "window",
           "type": "object",
-          "default": {
-            "settings": [],
-            "extensions": []
-          },
-          "description": "Settings, literal key paths and extension IDs to exclude.",
+          "default": {},
+          "description": "Local settings rules for this profile. Edit in user settings.",
           "properties": {
-            "settings": {
+            "ignore": {
               "type": "array",
               "items": {
                 "oneOf": [
@@ -167,40 +164,92 @@
                     "minItems": 1
                   }
                 ]
-              }
+              },
+              "description": "Keep these setting names or literal key paths local. Sync and restore leave them untouched, even when missing."
             },
-            "extensions": {
+            "remove": {
               "type": "array",
               "items": {
-                "type": "string",
-                "minLength": 1
-              }
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1
+                  }
+                ]
+              },
+              "description": "Remove these setting names or literal key paths and block future inheritance."
             }
           },
           "additionalProperties": false
         },
-        "profileCombination.mergeRules": {
+        "profileCombination.extensions": {
+          "scope": "window",
+          "type": "object",
+          "default": {},
+          "description": "Local extensions rules for this profile. Edit in user settings.",
+          "properties": {
+            "ignore": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+              },
+              "description": "Keep these extension IDs local. Sync and restore leave them untouched, even when missing."
+            },
+            "remove": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+              },
+              "description": "Remove these extension IDs and block future inheritance."
+            }
+          },
+          "additionalProperties": false
+        },
+        "profileCombination.global.settings": {
           "scope": "application",
           "type": "object",
           "default": {},
-          "description": "Merge strategies by full setting name. Use strategy and children for nested overrides.",
-          "additionalProperties": {
-            "oneOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "replace",
-                  "shallow",
-                  "deep"
+          "description": "Rules for settings across all profiles. Edit in Default user settings.",
+          "properties": {
+            "ignore": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1
+                  }
                 ]
               },
-              {
-                "type": "object",
-                "required": [
-                  "strategy"
-                ],
-                "properties": {
-                  "strategy": {
+              "description": "Keep these setting names or literal key paths local. Sync and restore leave them untouched, even when missing."
+            },
+            "mergeRules": {
+              "type": "object",
+              "default": {},
+              "description": "Merge strategies by full setting name. Use strategy and children for nested overrides.",
+              "additionalProperties": {
+                "oneOf": [
+                  {
                     "type": "string",
                     "enum": [
                       "replace",
@@ -208,15 +257,50 @@
                       "deep"
                     ]
                   },
-                  "children": {
+                  {
                     "type": "object",
-                    "description": "Nested rules keyed by literal property names."
+                    "required": [
+                      "strategy"
+                    ],
+                    "properties": {
+                      "strategy": {
+                        "type": "string",
+                        "enum": [
+                          "replace",
+                          "shallow",
+                          "deep"
+                        ]
+                      },
+                      "children": {
+                        "type": "object",
+                        "description": "Nested rules keyed by literal property names."
+                      }
+                    },
+                    "additionalProperties": false
                   }
-                },
-                "additionalProperties": false
+                ]
               }
-            ]
-          }
+            }
+          },
+          "additionalProperties": false
+        },
+        "profileCombination.global.extensions": {
+          "scope": "application",
+          "type": "object",
+          "default": {},
+          "description": "Rules for extensions across all profiles. Edit in Default user settings.",
+          "properties": {
+            "ignore": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+              },
+              "description": "Keep these extension IDs local. Sync and restore leave them untouched, even when missing."
+            }
+          },
+          "additionalProperties": false
         },
         "profileCombination.state": {
           "type": "string",

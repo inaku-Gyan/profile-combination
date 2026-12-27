@@ -11,8 +11,14 @@ import {
 export type Document = Record<string, unknown>;
 export type Reference = { profile: string } | { id: string } | { builtin: "default" };
 export type Source = Reference & { settings: boolean; extensions: boolean };
-export type Exclusions = { settings: (string | string[])[]; extensions: string[] };
-export type Config = { id: string; sources: Source[]; exclude: Exclusions };
+export type SettingPath = string | string[];
+export type ItemList = { settings: SettingPath[]; extensions: string[] };
+type ResourceOptions<T> = { ignore: T[]; remove: T[] };
+export type Controls = {
+  settings: ResourceOptions<SettingPath>;
+  extensions: ResourceOptions<string>;
+};
+export type Config = Controls & { id: string; sources: Source[] };
 export type Strategy = "replace" | "shallow" | "deep";
 export type Rule = Strategy | { strategy: Strategy; children?: Record<string, Rule> };
 export type Rules = Record<string, Rule>;
@@ -49,9 +55,9 @@ const reject: Issue = (_, message) => {
 // Sync stops on the first invalid input. A read-only inspection can instead
 // collect independent errors and retain valid references for graph checks.
 export function config(v: unknown, report: Issue = reject): Config {
-  fields(v, ["id", "sources", "exclude"], "profile configuration");
-  const { id = "", sources = [], exclude = {} } = v;
-  const result: Config = { id: "", sources: [], exclude: { settings: [], extensions: [] } };
+  fields(v, ["id", "sources", "settings", "extensions"], "profile configuration");
+  const { id = "", sources = [] } = v;
+  const result: Config = { id: "", sources: [], ...resources(v, false, report) };
   if (id === "" || label(id)) result.id = id;
   else report(["id"], "Use a non-empty custom ID without leading or trailing spaces.");
   if (!Array.isArray(sources)) report(["sources"], "Expected a list of sources.");
@@ -85,18 +91,51 @@ export function config(v: unknown, report: Issue = reject): Config {
       if (valid) result.sources.push(source as Source);
     });
 
-  if (!object(exclude))
-    report(["exclude"], "Expected an object with settings and extensions lists.");
-  else
-    for (const [field, items] of Object.entries(exclude)) {
-      const path = ["exclude", field];
-      if (field !== "settings" && field !== "extensions") {
-        report(path, "Unknown exclusion field. Use settings or extensions.");
-      } else if (!Array.isArray(items)) report(path, "Expected a list of exclusions.");
+  return result;
+}
+
+export const resourceNames = ["settings", "extensions"] as const;
+export const globalKeys: string[] = resourceNames.map((k) => prefix + "global." + k);
+
+export function listOf(controls: Controls, field: "ignore" | "remove"): ItemList {
+  return { settings: controls.settings[field], extensions: controls.extensions[field] };
+}
+
+export function withList<T extends Controls>(
+  controls: T,
+  field: "ignore" | "remove",
+  items: ItemList,
+): T {
+  return {
+    ...controls,
+    settings: { ...controls.settings, [field]: items.settings },
+    extensions: { ...controls.extensions, [field]: items.extensions },
+  };
+}
+
+function resources(input: Document, global: boolean, report: Issue) {
+  const result: Controls = {
+    settings: { ignore: [], remove: [] },
+    extensions: { ignore: [], remove: [] },
+  };
+  for (const name of resourceNames) {
+    const key = global ? "global." + name : name;
+    const options = input[key];
+    if (options === undefined) continue;
+    if (!object(options)) {
+      report([key], "Expected a resource options object.");
+      continue;
+    }
+    for (const [field, items] of Object.entries(options)) {
+      const path = [key, field];
+      if (global && name === "settings" && field === "mergeRules") continue;
+      if (field !== "ignore" && (global || field !== "remove")) {
+        report(path, "Unknown " + key + " option: " + field + ".");
+      } else if (!Array.isArray(items)) report(path, "Expected a list of items.");
       else
         items.forEach((item: unknown, index) => {
-          if (field === "extensions") {
-            if (isExtension(item)) result.exclude.extensions.push(item.toLowerCase());
+          if (name === "extensions") {
+            if (isExtension(item)) result.extensions[field].push(item.toLowerCase());
             else report([...path, index], "Use an extension ID in publisher.name format.");
           } else if (
             label(item) ||
@@ -104,22 +143,49 @@ export function config(v: unknown, report: Issue = reject): Config {
               item.length > 0 &&
               item.every((s) => typeof s === "string" && s.length > 0))
           )
-            result.exclude.settings.push(item);
+            result.settings[field].push(item);
           else report([...path, index], "Use a setting name or a non-empty path of literal keys.");
         });
     }
+  }
   return result;
 }
-export function fromSettings(settings: Document, report?: Issue): Config {
-  return config(
+
+export function fromSettings(settings: Document, report?: Issue, builtin = false): Config {
+  const parsed = config(
     {
-      id: settings[prefix + "id"],
-      sources: settings[prefix + "sources"],
-      exclude: settings[prefix + "exclude"],
+      id: builtin ? undefined : settings[prefix + "id"],
+      sources: builtin ? undefined : settings[prefix + "sources"],
+      settings: settings[prefix + "settings"],
+      extensions: settings[prefix + "extensions"],
     },
     report,
   );
+  if (builtin) {
+    parsed.settings.remove = [];
+    parsed.extensions.remove = [];
+  }
+  return parsed;
 }
+
+export function globalConfig(data: Document, report: Issue = reject) {
+  const settings = data[prefix + "global.settings"];
+  const controls = resources(
+    { "global.settings": settings, "global.extensions": data[prefix + "global.extensions"] },
+    true,
+    report,
+  );
+  return {
+    globalIgnore: listOf(controls, "ignore"),
+    rules:
+      object(settings) && settings.mergeRules !== undefined
+        ? rules(settings.mergeRules, (path, msg) =>
+            report(["global.settings", "mergeRules", ...path], msg),
+          )
+        : {},
+  };
+}
+
 export function rules(value: unknown, report?: Issue): Rules {
   let valid = true;
   function invalid(path: string[], message: string) {

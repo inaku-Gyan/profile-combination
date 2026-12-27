@@ -12,7 +12,7 @@ const restore = (...ids: string[]) => ({ restore: new Set(ids) });
 async function conflicted() {
   const f = await fixture({
     A: { font: 14 },
-    B: { ...sources("A"), "profileCombination.exclude": { settings: ["x"] } },
+    B: { ...sources("A"), "profileCombination.settings": { remove: ["x"] } },
     C: { color: "blue" },
     D: sources("C"),
   });
@@ -23,7 +23,7 @@ async function conflicted() {
     ...(await f.get("B")),
     font: 18,
     ...sources("A", "C"),
-    "profileCombination.exclude": { settings: ["y"] },
+    "profileCombination.settings": { remove: ["y"] },
   });
   return f;
 }
@@ -54,7 +54,7 @@ test.each([["A"], ["B"], ["A", "B"]])(
       expect(affected["profileCombination.sources"]).toEqual(
         sources("A")["profileCombination.sources"],
       );
-      expect(affected["profileCombination.exclude"]).toEqual({ settings: ["x"], extensions: [] });
+      expect(affected["profileCombination.settings"]).toEqual({ remove: ["x"] });
     }
     expect(preview(await snapshot(f.env)).conflicts).toHaveLength(0);
   },
@@ -158,7 +158,9 @@ test("recovery re-evaluates local values and source definitions using today's me
     ]),
   });
   await apply(original, batch);
-  await f.put("Default", { "profileCombination.mergeRules": { options: "deep" } });
+  await f.put("Default", {
+    "profileCombination.global.settings": { mergeRules: { options: "deep" } },
+  });
   await f.put("A", { ...(await f.get("A")), other: true });
   await f.put("B", { ...(await f.get("B")), options: { personal: 3 } });
   const conflict = await snapshot(f.env);

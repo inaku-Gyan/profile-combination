@@ -50,7 +50,9 @@ test("changing merge granularity alone cannot manufacture direct changes along a
   });
   const s = await snapshot(f.env);
   await apply(s, preview(s));
-  await f.put("Default", { "profileCombination.mergeRules": { options: "deep" } });
+  await f.put("Default", {
+    "profileCombination.global.settings": { mergeRules: { options: "deep" } },
+  });
   const current = await snapshot(f.env);
   const batch = preview(current);
   expect(batch.conflicts).toEqual([]);
@@ -151,7 +153,7 @@ test("Default rule changes do not cause conflicts and a missing Default file can
   await apply(s, preview(s));
   await f.put("Default", {
     options: { color: "blue" },
-    "profileCombination.mergeRules": { options: "deep" },
+    "profileCombination.global.settings": { mergeRules: { options: "deep" } },
   });
   await f.put("Work", { ...(await f.get("Work")), local: 42 });
   expect(preview(await snapshot(f.env)).conflicts).toHaveLength(0);

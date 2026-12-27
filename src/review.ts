@@ -1,13 +1,14 @@
+import { listOf } from "./config.js";
 import { fingerprint, setting } from "./graph.js";
 import type { Batch, Plan } from "./plan.js";
 import { builtIn } from "./profiles.js";
 import { eligible, invalidExclusions, type Local, type Snapshot } from "./snapshot.js";
-import { checkpoint, type State } from "./state.js";
+import type { State } from "./state.js";
 import { showKey } from "./units.js";
 import type { Result } from "./apply.js";
 
 function definitionChanges(item: Local, state: State, global: Set<string>) {
-  const old = checkpoint(item.state);
+  const old = item.state?.definition;
   const next = state.definition;
   const keys = new Set([...(old?.own.keys() ?? []), ...next.own.keys()]);
   const changes = [];
@@ -28,9 +29,9 @@ function definitionChanges(item: Local, state: State, global: Set<string>) {
       old && fingerprint(old.sources) !== fingerprint(next.sources)
         ? { before: old.sources, after: next.sources }
         : undefined,
-    exclusions:
-      old && fingerprint(old.exclude) !== fingerprint(next.exclude)
-        ? { before: old.exclude, after: next.exclude }
+    remove:
+      old && fingerprint(listOf(old, "remove")) !== fingerprint(listOf(next, "remove"))
+        ? { before: listOf(old, "remove"), after: listOf(next, "remove") }
         : undefined,
   };
 }
@@ -38,7 +39,7 @@ function recoveryProblem({ p, state }: Local) {
   if (p.id === builtIn) return "The built-in Default profile is read-only.";
   if (p.sharedSettings) return "Settings are shared with Default.";
   if (p.problems.length) return p.problems.join(" ");
-  if (!checkpoint(state)) return "No complete recovery point.";
+  if (!state?.definition) return "No complete recovery point.";
   return "";
 }
 
@@ -106,10 +107,13 @@ export function display(
       })),
       config: plan.restore
         ? {
-            current: { sources: plan.item.p.config.sources, exclude: plan.item.p.config.exclude },
+            current: {
+              sources: plan.item.p.config.sources,
+              remove: listOf(plan.item.p.config, "remove"),
+            },
             restored: {
               sources: plan.state.definition.sources,
-              exclude: plan.state.definition.exclude,
+              remove: listOf(plan.state.definition, "remove"),
             },
           }
         : undefined,

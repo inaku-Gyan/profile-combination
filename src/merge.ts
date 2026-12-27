@@ -1,4 +1,4 @@
-import { refKey, type Config, type Source } from "./config.js";
+import { refKey, listOf, withList, type Config } from "./config.js";
 import { builtIn } from "./profiles.js";
 import {
   differences,
@@ -11,17 +11,14 @@ import {
   type Resource,
   type Units,
 } from "./graph.js";
-import { ancestors, asExclusions, excluded, groupTypes, overlay, remove, within } from "./units.js";
+import { ancestors, asList, listKeys, groupTypes, overlay, remove, within } from "./units.js";
 
 export type Choice = "inherit" | "override" | "delete";
-export interface Definition {
-  sources: Source[];
-  exclude: Config["exclude"];
+export interface Definition extends Omit<Config, "id"> {
   own: Units;
 }
 export interface Baseline {
-  // Absent on legacy snapshots. An empty array means we verified an empty scope.
-  globalExtensions?: string[];
+  globalExtensions: string[];
   definition: Definition;
   upstream: Digests;
   result: Digests;
@@ -35,7 +32,12 @@ export interface Contribution {
 }
 export function definition(config: Config, values: Units): Definition {
   // A pure source contributes its current entries. Only explicit exclusions mask earlier sources.
-  return { sources: config.sources, exclude: config.exclude, own: new Map(values) };
+  return {
+    sources: config.sources,
+    settings: config.settings,
+    extensions: config.extensions,
+    own: new Map(values),
+  };
 }
 export const kind = (key: string): Resource => (setting(key) ? "settings" : "extensions");
 export function combine(
@@ -68,7 +70,7 @@ export function combine(
     for (const p of layers(graph, resource)) {
       const shared = p.sharedExtensions && resource === "extensions";
       const def = definitions.get(shared ? builtIn : p.id)!;
-      for (const key of excluded(def.exclude))
+      for (const key of listKeys(listOf(def, "remove")))
         if (kind(key) === resource && !globalExtensions.has(key)) {
           remove(values, key);
           supplied(key, p.id);
@@ -125,7 +127,7 @@ export function compare(
   const local = new Map(raw);
   const source = new Map(from.values);
   // A path may exclude a property inside an otherwise indivisible replacement value.
-  const configured = new Set(excluded(config.exclude));
+  const configured = new Set(listKeys(listOf(config, "remove")));
   for (const key of configured) {
     if (ancestors(key).some((parent) => source.has(parent))) remove(source, key);
   }
@@ -136,9 +138,7 @@ export function compare(
   const upstream = previous?.upstream ?? {};
   const localChanges = new Set(differences(before, localHashes));
   const sourceChanges = new Set(differences(upstream, sourceHashes));
-  const previousMask = new Set(
-    excluded(previous?.definition.exclude ?? { settings: [], extensions: [] }),
-  );
+  const previousMask = new Set(previous ? listKeys(listOf(previous.definition, "remove")) : []);
   // Never let a choice for one child change the preview or the defaults of its siblings.
   const mask = new Set(configured);
   const previouslyGlobal = new Set(recorded?.globalExtensions);
@@ -194,22 +194,13 @@ export function compare(
     let group: Decision["group"] = "unchanged";
     let choice: Choice | undefined;
     const restoreOwn = resumed && existingOwn && !local.has(key);
-    const legacyUnknown =
-      previous &&
-      !previous.globalExtensions &&
-      !setting(key) &&
-      !!before[key] &&
-      !existingOwn &&
-      !upstream[key] &&
-      !previous.installed.includes(key);
     if (waitingFor) group = "review";
     else if (resumed) {
       const wanted = !ex && (existingOwn || source.has(key));
       if (wanted !== local.has(key) || !!ex !== wasExcluded) group = "review";
       else if (!wanted && !ex) continue;
       else choice = ex ? "delete" : existingOwn ? "override" : "inherit";
-    } else if (legacyUnknown) group = "review";
-    else if (first) {
+    } else if (first) {
       if (ex && !local.has(key)) choice = "delete";
       else if (ex || (both && !same)) group = "review";
       else if (both) {
@@ -306,7 +297,7 @@ export function compare(
     rows,
     final,
     baseline: {
-      definition: { sources: config.sources, exclude: asExclusions(mask), own },
+      definition: withList(definition(config, own), "remove", asList(mask)),
       globalExtensions: [...globalExtensions].sort(),
       installed: previous?.installed ?? [],
       result,

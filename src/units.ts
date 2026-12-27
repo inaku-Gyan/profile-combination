@@ -4,7 +4,7 @@ import {
   prefix,
   type Document,
   type Edit,
-  type Exclusions,
+  type ItemList,
   type Rule,
   type Rules,
 } from "./config.js";
@@ -71,11 +71,11 @@ export function settings(
   }
   return result;
 }
-export function excluded(exclude: Exclusions): string[] {
-  return [...exclude.settings.map(unit), ...exclude.extensions];
+export function listKeys(items: ItemList): string[] {
+  return [...items.settings.map(unit), ...items.extensions];
 }
-export function asExclusions(keys: Iterable<string>): Exclusions {
-  const result: Exclusions = { settings: [], extensions: [] };
+export function asList(keys: Iterable<string>): ItemList {
+  const result: ItemList = { settings: [], extensions: [] };
   for (const key of keys) {
     if (setting(key)) {
       const path = pathOf(key);

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { check, object, reason, type Config } from "./config.js";
 import { extensionValues, inventory, type Inventory, type Runner } from "./extensions.js";
+import { definition } from "./merge.js";
 import { digests, fingerprint, type Bindings, type Units } from "./graph.js";
 import { builtIn, discover, readOptional, type Catalog, type Profile } from "./profiles.js";
 import { decode, type State } from "./state.js";
@@ -44,9 +45,7 @@ export function eligible(item: Local) {
       p.config.sources.length ||
       (state &&
         !state.sourceOnly &&
-        (state.definition.sources.length ||
-          state.pending.length ||
-          Object.keys(state.upstream).length))
+        (state.definition.sources.length || Object.keys(state.upstream).length))
     )
   );
 }
@@ -137,7 +136,7 @@ export async function readSnapshot(
 }
 
 export function invalidExclusions(snap: Snapshot, config: Config) {
-  return config.exclude.extensions.filter((id) => snap.globalExtensions.has(id));
+  return config.extensions.remove.filter((id) => snap.globalExtensions.has(id));
 }
 export function globalExclusionMessage(id: string) {
   return (
@@ -155,11 +154,12 @@ export function sourceUpdate(snap: Snapshot, id: string) {
 }
 
 function sourceSignature(state: State) {
-  const { own, sources, exclude } = state.definition;
+  const { own, sources, settings, extensions } = state.definition;
   return fingerprint({
     own: Object.fromEntries(own),
     sources,
-    exclude,
+    settings,
+    extensions,
     globalExtensions: state.globalExtensions,
     tracksExtensions: state.tracksExtensions,
     result: state.result,
@@ -173,13 +173,12 @@ function sourceState(item: Local, globalExtensions: ReadonlySet<string>): State 
   for (const id of globalExtensions) if (previous?.has(id)) own.set(id, previous.get(id));
   return {
     globalExtensions: [...globalExtensions].sort(),
-    definition: { sources: p.config.sources, exclude: p.config.exclude, own },
+    definition: definition(p.config, own),
     content: settingContent(raw),
     tracksExtensions: !item.extensionIssue && !p.sharedExtensions,
     result: digests(raw),
     installed: [],
     upstream: {},
-    pending: [],
     observed: {},
     sourceOnly: true,
   };

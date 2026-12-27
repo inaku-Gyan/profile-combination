@@ -10,17 +10,14 @@ export interface Comparison {
   result: Digests;
   tracksExtensions: boolean;
 }
-// During a partial sync, successful items advance while recovery keeps the last complete definition.
 export interface State extends Baseline, Comparison {
-  recovery?: Definition | null;
   observed: Record<string, Comparison>;
-  pending: string[];
   sourceOnly: boolean;
 }
 const maxBytes = 8 * 1024 * 1024;
 export function encode(state: State) {
   const raw = Buffer.from(
-    JSON.stringify({ ...state, v: 1 }, (_, value: unknown) =>
+    JSON.stringify({ ...state, v: 2 }, (_, value: unknown) =>
       value instanceof Map ? [...value] : value,
     ),
   );
@@ -62,10 +59,19 @@ function comparison(v: unknown): v is Comparison {
 }
 function readDefinition(v: unknown): Definition {
   check(
-    object(v) && Array.isArray(v.own) && Array.isArray(v.sources) && object(v.exclude),
+    object(v) &&
+      Array.isArray(v.own) &&
+      Array.isArray(v.sources) &&
+      object(v.settings) &&
+      object(v.extensions) &&
+      [v.settings, v.extensions].every((r) => Array.isArray(r.ignore) && Array.isArray(r.remove)),
     "Invalid profile definition.",
   );
-  const { sources, exclude } = config({ sources: v.sources, exclude: v.exclude });
+  const { sources, settings, extensions } = config({
+    sources: v.sources,
+    settings: v.settings,
+    extensions: v.extensions,
+  });
   const own = new Map<string, unknown>();
   for (const entry of v.own) {
     check(
@@ -78,7 +84,7 @@ function readDefinition(v: unknown): Definition {
     );
     own.set(entry[0], entry[1]);
   }
-  return { sources, exclude, own };
+  return { sources, settings, extensions, own };
 }
 export function decode(data: Document): State | undefined {
   const text = data[stateKey];
@@ -93,47 +99,33 @@ export function decode(data: Document): State | undefined {
     );
     check(
       object(v) &&
-        v.v === 1 &&
+        v.v === 2 &&
+        Array.isArray(v.globalExtensions) &&
+        v.globalExtensions.every(isExtension) &&
         comparison(v) &&
         digestMap(v.upstream) &&
         object(v.observed) &&
         Object.values(v.observed).every(comparison) &&
         Array.isArray(v.installed) &&
         v.installed.every(isExtension) &&
-        Array.isArray(v.pending) &&
-        v.pending.every(isExtension) &&
         typeof v.sourceOnly === "boolean",
       "Invalid profile state.",
     );
     const state: State = {
       content: v.content,
+      globalExtensions: [...new Set(v.globalExtensions.map((id) => id.toLowerCase()))].sort(),
       tracksExtensions: v.tracksExtensions,
       result: v.result,
       upstream: v.upstream,
       definition: readDefinition(v.definition),
       installed: v.installed,
       observed: v.observed as State["observed"],
-      pending: v.pending,
       sourceOnly: v.sourceOnly,
     };
-    if (v.globalExtensions !== undefined) {
-      check(
-        Array.isArray(v.globalExtensions) && v.globalExtensions.every(isExtension),
-        "Invalid global extension IDs.",
-      );
-      state.globalExtensions = [
-        ...new Set(v.globalExtensions.map((id) => id.toLowerCase())),
-      ].sort();
-    }
-    if (v.recovery !== undefined)
-      state.recovery = v.recovery === null ? null : readDefinition(v.recovery);
     return state;
   } catch {
     throw new Error(
       "Unreadable or unsupported profileCombination.state. Restore a valid setting before syncing.",
     );
   }
-}
-export function checkpoint(s: State | undefined) {
-  return s && (s.recovery === undefined ? s.definition : (s.recovery ?? undefined));
 }

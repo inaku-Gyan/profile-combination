@@ -19,12 +19,12 @@ const extendsBase = { "profileCombination.sources": [source("Base", false, true)
 const ui = () => ({ open: vi.fn(async () => {}), confirm: vi.fn(async () => true) });
 const path = (dir: string) => join(dir, "extensions.json");
 const globalExt = { ...tools[0], metadata: { source: "gallery", isApplicationScoped: true } };
-const exclusion = "profileCombination.exclude";
+const exclusion = "profileCombination.extensions";
 
 test("a global exclusion is located in the unsaved original array even beside an invalid entry", async () => {
   const f = await fixture({ Work: sources("Base"), Base: {}, Unrelated: {} });
   await writeFile(path(f.extensions), JSON.stringify([globalExt]));
-  const draft = JSON.stringify({ [exclusion]: { extensions: ["bad", "PUB.First", "pub.other"] } });
+  const draft = JSON.stringify({ [exclusion]: { remove: ["bad", "PUB.First", "pub.other"] } });
   const report = await validate(f.env, (file) =>
     file === f.path("Unrelated") ? draft : undefined,
   );
@@ -39,7 +39,7 @@ test("a global exclusion is located in the unsaved original array even beside an
   expect(await f.get("Work")).toEqual(sources("Base"));
 });
 test("only relevant global exclusions block the entire sync and can be fixed via the editor", async () => {
-  const excluded = { [exclusion]: { extensions: ["PUB.FIRST"] } };
+  const excluded = { [exclusion]: { remove: ["PUB.FIRST"] } };
   const f = await fixture({
     Base: excluded,
     Work: sources("Base"),
@@ -59,7 +59,7 @@ test("only relevant global exclusions block the entire sync and can be fixed via
   expect(api.confirm).not.toHaveBeenCalled();
   expect((await f.get("Study")).tabs).toBeUndefined();
   await expect(
-    saveConfig(await snapshot(f.env), "Base", { exclude: excluded[exclusion] }),
+    saveConfig(await snapshot(f.env), "Base", { extensions: excluded[exclusion] }),
   ).rejects.toThrow(/all profiles/);
   await session.handle({ action: "save", id: "Base", config: {} }, api);
   expect(session.view().canApply).toBe(true);
@@ -71,7 +71,7 @@ test("only relevant global exclusions block the entire sync and can be fixed via
 test("a previously legal exclusion in a checkpoint never restores a global exclusion", async () => {
   const f = await fixture({
     Base: {},
-    Work: { ...extendsBase, [exclusion]: { extensions: ["pub.first"] } },
+    Work: { ...extendsBase, [exclusion]: { remove: ["pub.first"] } },
   });
   const s = await snapshot(f.env);
   await apply(s, preview(s));
@@ -84,7 +84,7 @@ test("a previously legal exclusion in a checkpoint never restores a global exclu
   expect(b.plans[0]?.ops.actions).toEqual([]);
   await apply(now, b);
   expect((await f.get("Work"))[exclusion]).toBeUndefined();
-  expect(decode(await f.get("Work"))?.definition.exclude.extensions).toEqual([]);
+  expect(decode(await f.get("Work"))?.definition.extensions.remove).toEqual([]);
 });
 test("an unreadable profile with unknown scope blocks all writes", async () => {
   const f = await fixture({ Base: { font: 14 }, Work: sources("Base"), Unknown: "{" });
@@ -112,7 +112,9 @@ test.each([
   const change = async () => {
     if (when === "global scope") await writeFile(path(f.extensions), JSON.stringify([globalExt]));
     else if (when === "invalid global rules")
-      await f.put("Default", { "profileCombination.mergeRules": { font: "unknown" } });
+      await f.put("Default", {
+        "profileCombination.global.settings": { mergeRules: { font: "unknown" } },
+      });
     else if (when === "dirty editor") dirty = true;
     else if (when === "new target") await f.put("Other", sources("Base"));
     else await f.put("Study", { ...sources("Base"), tabs: 2 });
@@ -276,7 +278,7 @@ test("a changed source invalidates the entire restore, even if its original valu
 test("a checkpoint exclusion requires a readable global inventory on restore", async () => {
   const f = await fixture({
     Base: {},
-    Work: { ...sources("Base"), [exclusion]: { extensions: ["pub.first"] } },
+    Work: { ...sources("Base"), [exclusion]: { remove: ["pub.first"] } },
   });
   const s = await snapshot(f.env);
   await apply(s, preview(s));
