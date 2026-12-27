@@ -1,3 +1,8 @@
+@font-face {
+  font-family: "Codicon";
+  src: url("../dist/ui/codicon.ttf") format("truetype");
+  font-display: block;
+}
 * {
   box-sizing: border-box;
 }
@@ -90,6 +95,12 @@ summary,
   stroke-width: 1.7;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.profile-icon {
+  display: inline-grid;
+  place-items: center;
+  font: normal 16px/1 "Codicon";
+  -webkit-font-smoothing: antialiased;
 }
 .bar,
 .heading {
@@ -683,7 +694,7 @@ button.picked {
   .tab .glyph {
     display: none;
   }
-  .name .glyph {
+  .tree-entry .glyph {
     display: none;
   }
 }
@@ -811,6 +822,7 @@ button.picked {
   color: var(--subtle);
 }
 .tree-node > .glyph:first-child {
+  font-size: 18px;
   background: var(--tint);
   border-radius: 7px;
   padding: 8px;
@@ -899,6 +911,7 @@ button.picked {
     min-height: 58px;
   }
   .tree-node > .glyph:first-child {
+    font-size: 16px;
     width: 22px;
     height: 22px;
     padding: 3px;

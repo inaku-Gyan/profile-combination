@@ -55,6 +55,8 @@ Requires desktop VS Code 1.100 or later. For a downloaded VSIX, run **Extensions
 
 Run **Profile Combination: Manage Profiles**. The sidebar lists persistent profiles on this desktop. **Default** is a read-only source. **Managed** includes roots, targets and profiles with rules or configuration issues. **Unmanaged** profiles stay outside validation, apply and import while you browse.
 
+The sidebar and inheritance tree show the icon you chose in the VS Code Profiles editor. Select **Refresh** after changing an icon. Default and profiles with missing or unrecognized icons show a gear. The manager uses built-in Codicons, so shapes may differ from a custom product icon theme.
+
 1. Select an unmanaged profile. Choose **Use as a root** to share its current settings and installed extensions, or **Use as a target** to start with an empty source list. **Save definition** keeps existing settings and installations intact. A profile sharing Default's settings needs its own settings first.
 2. For a target, select **Edit definition** to add and reorder sources, choose resources and edit local rules. Use **Open JSON** for direct edits. After saving changes outside the manager, select **Refresh**. For a target with existing content, preview **Import current settings** before the first apply.
 3. Open **Inheritance tree** in the sidebar. Arrows run from sources to targets. Each number is the source's position in that target's list. Filter by **Settings** or **Extensions** to trace one resource. Select a node to open its details.

@@ -31,7 +31,7 @@ jobs:
         run: |
           vsix="profile-combination-$(jq -r .version package.json).vsix"
           unzip -t "$vsix"
-          for file in dist/extension.cjs dist/ui/panel.js media/panel.css THIRD_PARTY_NOTICES.md; do
+          for file in dist/extension.cjs dist/ui/panel.js dist/ui/codicon.ttf media/panel.css THIRD_PARTY_NOTICES.md; do
             unzip -p "$vsix" "extension/$file" | cmp - "$file"
           done
       - name: Save the verified package for release

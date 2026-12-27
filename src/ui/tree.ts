@@ -1,6 +1,17 @@
 import type { View } from "../review.js";
 import type { Link } from "../inheritance.js";
-import { alertBox, button, count, div, el, icon, note, resources, svg } from "./dom.js";
+import {
+  alertBox,
+  button,
+  count,
+  div,
+  el,
+  icon,
+  note,
+  profileIcon,
+  resources,
+  svg,
+} from "./dom.js";
 import { levels, type Filter } from "./layers.js";
 
 type Profile = View["profiles"][number];
@@ -114,7 +125,7 @@ export function treePage(
     );
     b.dataset.node = id;
     b.append(
-      icon(p.builtin || p.shared ? "lock" : p.role === "root" ? "root" : "profile"),
+      profileIcon(p.icon),
       div("grow", el("strong", "", p.name), el("small", "", role)),
       icon("chevron"),
     );

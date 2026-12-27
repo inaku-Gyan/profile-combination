@@ -15,6 +15,7 @@ import {
   button,
   action,
   icon,
+  profileIcon,
   checkbox,
   count,
   details,
@@ -116,7 +117,6 @@ function sidebar() {
     const managed = "config" in p;
     const active = mode === "manage" && !treeOpen && selected === p.id;
     const label = roleLabel(p);
-    const role = label === "Root" ? "root" : label === "Built-in" || p.shared ? "lock" : "profile";
     const status =
       p.problems.length || (managed && (p.blocked || p.ruleIssues.length))
         ? "Check"
@@ -133,7 +133,7 @@ function sidebar() {
       [p.name, label, status].filter(Boolean).join(" · "),
     );
     node.dataset.profile = p.id;
-    node.append(icon(role), el("span", "grow", p.name));
+    node.append(profileIcon(p.icon), el("span", "grow", p.name));
     if (mode === "manage" && label !== "Unmanaged") node.append(el("small", "", label));
     if (status) node.append(el("span", "warning tag", status));
     if (active) node.setAttribute("aria-current", "true");

@@ -1,5 +1,11 @@
 # Third-party notices
 
+## @vscode/codicons 0.0.45
+
+[Codicons](https://github.com/microsoft/vscode-codicons) © Microsoft Corporation and contributors.
+The extension includes the unmodified icon font and uses its name-to-character mapping under
+the [Creative Commons Attribution 4.0 International license](https://creativecommons.org/licenses/by/4.0/).
+
 ## jsonc-parser 3.3.1
 
 The MIT License (MIT)

@@ -4,11 +4,59 @@ import { expect, test, vi } from "vite-plus/test";
 import { builtIn } from "../../src/profiles.js";
 import { Session } from "../../src/session.js";
 import { snapshot } from "../../src/snapshot.js";
+import { profileGlyph } from "../../src/ui/dom.js";
 import { validate } from "../../src/validation.js";
 import { fixture, root, sources } from "./fixtures.js";
 
 const ui = { open: async () => {}, confirm: async () => true };
 const enroll = (id: string, role = "target") => ({ action: "enroll", id, role });
+
+test("the manager reads native icons across roles and falls back to the VS Code gear", async () => {
+  const f = await fixture({
+    Base: root,
+    Work: sources("Base", "Shared"),
+    Shared: {},
+    Scratch: {},
+    Other: {},
+    Unknown: {},
+  });
+  const icons = ["rocket", "zap", "book", "snake", "file:///private/icon.png", "unknown-icon"];
+  await f.register(
+    f.entries.map((e, i) => ({
+      ...e,
+      icon: icons[i],
+      useDefaultFlags: { settings: e.name === "Shared" },
+    })),
+  );
+  const session = await Session.start(f.env);
+  const view = session.view();
+  expect(view.profiles.map((p) => p.icon)).toEqual([undefined, "rocket", "zap", "book"]);
+  expect(view.unmanaged.map((p) => p.icon)).toEqual(["snake", undefined, "unknown-icon"]);
+  expect(JSON.stringify(view)).not.toContain("private/icon");
+  expect(view.errors).toEqual([]);
+  expect(profileGlyph("rocket")).toBe("\ueb44");
+  expect(profileGlyph("zap")).toBe("\uea86");
+  for (const id of [undefined, "", "settings-view-bar-icon", "unknown-icon", "constructor"])
+    expect(profileGlyph(id)).toBe("\ueb51");
+});
+
+test("changing only an icon refreshes the display without invalidating apply or enrollment", async () => {
+  const f = await fixture({ Base: { ...root, font: 14 }, Work: sources("Base"), Scratch: {} });
+  const session = await Session.start(f.env);
+  const changeIcons = (icon: unknown) => f.register(f.entries.map((e) => ({ ...e, icon })));
+  await changeIcons("mic");
+  await session.handle({ action: "apply" }, ui);
+  expect((await f.get("Work")).font).toBe(14);
+  expect(session.view().profiles.find((p) => p.id === "Work")?.icon).toBe("mic");
+  await changeIcons("terminal-linux");
+  await session.handle({ action: "refresh" }, ui);
+  expect(session.view().unmanaged[0]?.icon).toBe("terminal-linux");
+  expect(session.view().plans[0]?.baseline).toBe(false);
+  await changeIcons({ path: "external" });
+  await session.handle(enroll("Scratch", "root"), ui);
+  expect(await f.get("Scratch")).toEqual(root);
+  expect(session.view().profiles.every((p) => p.icon === undefined)).toBe(true);
+});
 
 test("only the manager lists unconfigured profiles, without exposing or validating their contents", async () => {
   const f = await fixture({

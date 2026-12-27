@@ -10,10 +10,10 @@ const data = join(temp, "user-data"),
   extensions = join(temp, "extensions");
 process.once("exit", () => rmSync(temp, { recursive: true, force: true, maxRetries: 3 }));
 const profiles = [
-  { location: "aa11", name: "Base" },
+  { location: "aa11", name: "Base", icon: "rocket" },
   { location: "builtin/agents", name: "Agents" },
-  { location: "bb22", name: "Work" },
-  { location: "cc33", name: "Scratch" },
+  { location: "bb22", name: "Work", icon: "terminal-linux" },
+  { location: "cc33", name: "Scratch", icon: "book" },
 ];
 mkdirSync(join(user, "globalStorage"), { recursive: true });
 writeFileSync(

@@ -16,7 +16,7 @@ Profile Combination 为桌面版 VS Code 提供多来源 Profile 合并与继承
 
 采用单包项目、严格模式 TypeScript 和 pnpm 锁文件。开发环境固定为 Node.js 26.15.1、pnpm 12.31.0、Vite+ 1.12.0。开发工具的 Node.js 版本不改变扩展的最低宿主要求。
 
-Vite+ 统一格式化、静态分析、类型检查、单元测试、构建与监听。`vp pack` 将宿主打包为 `dist/extension.cjs`，内含 `jsonc-parser`，由 VS Code 提供 `vscode` 模块。编辑器页加载本地的 `dist/ui/panel.js` 与 `media/panel.css`。F5 为调试宿主在 `.vscode-test/development` 下隔离用户数据及扩展，支持以源映射调试 TypeScript。
+Vite+ 统一格式化、静态分析、类型检查、单元测试、构建与监听。`vp pack` 将宿主打包为 `dist/extension.cjs`，内含 `jsonc-parser`，由 VS Code 提供 `vscode` 模块。编辑器页加载本地的 `dist/ui/panel.js`、`media/panel.css` 和 `dist/ui/codicon.ttf`。F5 为调试宿主在 `.vscode-test/development` 下隔离用户数据及扩展，支持以源映射调试 TypeScript。
 
 ## D4 验证、打包与协作
 
@@ -448,6 +448,8 @@ VS Code 将某个扩展应用于所有配置文件时，每份 Profile 定义都
 
 - `Managed` 包含已配置的根、目标、仅声明规则的项和需要修正的配置。仅有身份或忽略规则的项标为 `Rules only`，按 D13 不参与目标写入。共用 Default 设置且已被引用的项在这里标为只读。
 - `Unmanaged` 包含尚未配置的普通项和未被引用的共享设置项。仅浏览列表不会将它们加入来源、校验、预览、同步状态或写入范围。
+
+管理、应用定义和导入当前设置的侧栏与继承树节点共用原生 Profile 图标。打开或刷新页面时从 D8 的本机登记信息读取 `icon`，使用随包提供的 VS Code 官方 Codicons，颜色跟随页面主题和选中状态。内置 Default、未设置图标和无法识别的图标统一显示齿轮。保留原有角色文字及警告。第三方产品图标主题可能采用不同字形。图标只用于展示，变更图标不影响纳管校验、身份绑定、同步指纹和操作预览。
 
 用户可打开未管理项的用户设置 JSON，或在界面明确选择根节点或普通目标，保存后才纳管。根写入 `profileCombination.root: true`，无来源的普通目标显式写入 `profileCombination.sources: []`。保存只编辑定义，保留已有设置和注释，不自动导入或应用。写入前复核本机身份、共享状态、设置文件及未保存编辑。整类共享设置时提示先在 VS Code 中切换到独立设置，不能借此修改 Default。
 

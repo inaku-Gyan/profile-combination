@@ -14,6 +14,7 @@
     "dist/extension.cjs",
     "LICENSE",
     "dist/ui/panel.js",
+    "dist/ui/codicon.ttf",
     "media/panel.css",
     "THIRD_PARTY_NOTICES.md"
   ],
@@ -33,6 +34,7 @@
     "@types/mocha": "10.0.10",
     "@types/node": "26.6.12",
     "@types/vscode": "1.100.0",
+    "@vscode/codicons": "0.0.45",
     "@vscode/test-cli": "0.0.16",
     "@vscode/test-electron": "4.0.0",
     "@vscode/vsce": "4.1.1",

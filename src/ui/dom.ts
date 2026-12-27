@@ -1,4 +1,6 @@
 /// <reference lib="dom" />
+import mapping from "@vscode/codicons/src/template/mapping.json" with { type: "json" };
+
 export function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   cls = "",
@@ -44,7 +46,6 @@ const icons = {
   manage: "M3 6h5m4 0h9M3 17h10m4 0h4 M8 4h4v4H8z M13 15h4v4h-4z",
   apply: "M12 3v12m-5-5 5 5 5-5 M4 14v6h16v-6",
   import: "M12 15V3m-5 5 5-5 5 5 M4 14v6h16v-6",
-  lock: "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3",
   root: "M10 3h4v4h-4z M12 7v5H5v5m7-5h7v5 M3 17h4v4H3z M17 17h4v4h-4z",
   tree: "M9 2h6v5H9z M12 7v5m-8 5v-5h16v5M12 12v5 M2 17h4v5H2z M10 17h4v5h-4z M18 17h4v5h-4z",
   profile: "M8 8a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M4 21a8 7 0 0 1 16 0",
@@ -69,6 +70,23 @@ export function icon(key: keyof typeof icons) {
   shape.append(svg("path", { d: icons[key] }));
   return shape;
 }
+
+// Use only glyphs from the bundled font, including Codicon aliases such as zap.
+const glyphs = new Map<string, string>();
+for (const [code, ids] of Object.entries(mapping))
+  for (const id of ids) glyphs.set(id, String.fromCodePoint(Number(code)));
+
+export function profileGlyph(id: string | undefined) {
+  // VS Code's settings-view-bar-icon and unassigned profiles use the same gear.
+  return glyphs.get(id ?? "") ?? glyphs.get("settings-gear")!;
+}
+
+export function profileIcon(id: string | undefined) {
+  const node = el("span", "glyph profile-icon", profileGlyph(id));
+  node.setAttribute("aria-hidden", "true");
+  return node;
+}
+
 export function action(
   key: keyof typeof icons,
   label: string,

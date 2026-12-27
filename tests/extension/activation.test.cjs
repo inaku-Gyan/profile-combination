@@ -122,12 +122,16 @@ suite("Desktop profiles", () => {
     /** @type {import("../../src/review.js").View} */
     const managed = api.session().view();
     assert.deepEqual(
-      managed.profiles.map((p) => p.name),
-      ["Default", "Base", "Work"],
+      managed.profiles.map((p) => [p.name, p.icon]),
+      [
+        ["Default", undefined],
+        ["Base", "rocket"],
+        ["Work", "terminal-linux"],
+      ],
     );
     assert.deepEqual(
-      managed.unmanaged.map((p) => p.name),
-      ["Scratch"],
+      managed.unmanaged.map((p) => [p.name, p.icon]),
+      [["Scratch", "book"]],
     );
     assert.deepEqual(managed.tree.edges, [
       { source: "aa11", target: "bb22", order: 1, settings: true, extensions: false },

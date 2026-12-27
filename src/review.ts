@@ -3,7 +3,7 @@ import { inheritance } from "./inheritance.js";
 import { setting, fingerprint } from "./graph.js";
 import { reader } from "./merge.js";
 import type { Batch } from "./plan.js";
-import { builtIn, role } from "./profiles.js";
+import { builtIn, profileIconId, role } from "./profiles.js";
 import { eligible, type Snapshot } from "./snapshot.js";
 import { showKey } from "./units.js";
 import type { Result } from "./apply.js";
@@ -26,6 +26,7 @@ export function display(
     unmanaged: Array.from(snap.catalog.unmanaged?.values() ?? [], (p) => ({
       id: p.id,
       name: p.name,
+      icon: profileIconId(p),
       shared: p.sharedSettings,
       sharedExtensions: p.sharedExtensions,
       problems: p.problems,
@@ -50,6 +51,7 @@ export function display(
       return {
         id: p.id,
         name: p.name,
+        icon: profileIconId(p),
         builtin: p.id === builtIn,
         shared: p.sharedSettings,
         sharedExtensions: p.sharedExtensions,

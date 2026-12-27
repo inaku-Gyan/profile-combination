@@ -32,6 +32,8 @@ export default defineConfig({
     {
       entry: { panel: "src/webview.ts" },
       outDir: "dist/ui",
+      copy: ["node_modules/@vscode/codicons/dist/codicon.ttf"],
+      deps: { onlyBundle: ["@vscode/codicons"] },
       platform: "browser",
       target: "es2022",
       format: "esm",

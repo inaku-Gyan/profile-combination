@@ -29,9 +29,9 @@ Run `pnpm watch` in another terminal for repeated builds. After a rebuild, run *
 
 Run `pnpm check` and `pnpm test` for code changes. Run the host suite for changes to activation, the VS Code API integration or bundled assets. Its first run downloads the minimum supported VS Code version under `.vscode-test/`. On headless Linux, install Xvfb and use `xvfb-run -a pnpm test:extension`.
 
-The development version of Node.js is newer than the runtime in VS Code 1.100. Keep host code compatible with the minimum version, leave `vscode` external and bundle runtime dependencies. The VSIX contains the host entry point, webview script, stylesheet, manifest, user guide, license and third-party notices.
+The development version of Node.js is newer than the runtime in VS Code 1.100. Keep host code compatible with the minimum version, leave `vscode` external and bundle runtime dependencies. The VSIX contains the host entry point, webview script, stylesheet, Codicons font, manifest, user guide, license and third-party notices.
 
-[CI](.github/workflows/ci.yml) runs for pull requests and pushes to `main`. It installs locked dependencies, runs the checks and both test suites, packages the extension and compares the executable assets, stylesheet and notices in the archive with the build.
+[CI](.github/workflows/ci.yml) runs for pull requests and pushes to `main`. It installs locked dependencies, runs the checks and both test suites, packages the extension and compares the executable assets, stylesheet, font and notices in the archive with the build.
 
 ### Testing the CLI integration
 

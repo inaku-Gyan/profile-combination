@@ -194,6 +194,9 @@ importers:
       '@types/vscode':
         specifier: 1.100.0
         version: 1.100.0
+      '@vscode/codicons':
+        specifier: 0.0.45
+        version: 0.0.45
       '@vscode/test-cli':
         specifier: 0.0.16
         version: 0.0.16
@@ -1029,6 +1032,9 @@ packages:
     engines: {node: '>=20.0.0'}
     cpu: [x64]
     os: [win32]
+
+  '@vscode/codicons@0.0.45':
+    resolution: {integrity: sha512-1KAZ7XCMagp5Gdrlr4bbbcAqgcIL623iO1wW6rfcSVGAVUQvR0WP7bQx1SbJ11gmV3fdQTSEFIJQ/5C+HuVasw==}
 
   '@vscode/test-cli@0.0.16':
     resolution: {integrity: sha512-im9TWfLIx6iuszHu/WhMX50/WaB5nSIM9blX1nwZZ9HC2DBrRjvZ/vQPJM8lOTHHEiTtFFCfLle2/MrDZbQcfw==}
@@ -2733,6 +2739,8 @@ snapshots:
 
   '@voidzero-dev/vite-plus-win32-x64-msvc@1.12.0':
     optional: true
+
+  '@vscode/codicons@0.0.45': {}
 
   '@vscode/test-cli@0.0.16':
     dependencies:

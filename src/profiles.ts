@@ -46,6 +46,13 @@ export interface Catalog {
   shared: Set<string>;
 }
 
+// Enrollment compares the complete Profile record. Icon changes are display-only.
+const icons = new WeakMap<Profile, string>();
+
+export function profileIconId(p: Profile) {
+  return icons.get(p);
+}
+
 export async function readOptional(path: string): Promise<string | undefined> {
   try {
     const stat = await lstat(path);
@@ -143,10 +150,16 @@ export async function readProfiles(user: string, report?: (message: string) => v
         object(flags) && Object.values(flags).every((x) => typeof x === "boolean"),
         "Unknown sharing flags.",
       );
-      profiles.set(
+      const profile = await readProfile(
         id,
-        await readProfile(id, name, dir, flags.settings === true, flags.extensions === true),
+        name,
+        dir,
+        flags.settings === true,
+        flags.extensions === true,
       );
+      if (typeof entry.icon === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(entry.icon))
+        icons.set(profile, entry.icon);
+      profiles.set(id, profile);
     } catch (error) {
       if (!report) throw error;
       report("Cannot verify registry entry " + (index + 1) + ". " + reason(error));
