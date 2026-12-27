@@ -91,9 +91,14 @@ export async function snapshot(env: Environment): Promise<Snapshot> {
       if (p.sharedExtensions) item.installed = global;
       else {
         const list = await inventory(env.extensions, p.id === builtIn ? env.extensions : p.dir);
-        check(list, "Cannot verify the installed extensions list for " + p.name + ".");
-        item.installed = list;
-        if (p.id === builtIn) for (const [k, v] of list) global.set(k, v);
+        // A newly created independent profile can have no manifest before its first install.
+        check(
+          list ||
+            (p.id !== builtIn && !Object.keys(state?.result ?? {}).some((k) => !k.startsWith("["))),
+          "Cannot verify the installed extensions list for " + p.name + ".",
+        );
+        item.installed = list ?? new Map();
+        if (p.id === builtIn) for (const [k, v] of item.installed) global.set(k, v);
       }
       for (const [k, v] of extensionValues(item.installed, global, skipped)) raw.set(k, v);
     } catch (e) {

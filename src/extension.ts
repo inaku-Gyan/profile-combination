@@ -1,11 +1,170 @@
+import { randomBytes } from "node:crypto";
+import { basename, dirname, resolve } from "node:path";
 import * as vscode from "vscode";
+import { check, extensionId, object, reason } from "./config.js";
+import { desktopRunner } from "./extensions.js";
+import { Session, type Interaction } from "./session.js";
+import type { Environment } from "./snapshot.js";
 
-export function activate(context: vscode.ExtensionContext): void {
-  const selfCheck = vscode.commands.registerCommand("profileCombination.selfCheck", () => {
-    const message = `Profile Combination is running in VS Code ${vscode.version}.`;
-    void vscode.window.showInformationMessage(message);
-    return message;
-  });
+async function schemaKeys(name: string) {
+  const uri = vscode.Uri.parse("vscode://schemas/settings/" + name);
+  const value: unknown = JSON.parse(
+    Buffer.from(await vscode.workspace.fs.readFile(uri)).toString(),
+  );
+  check(
+    object(value) && object(value.properties),
+    "Unable to identify application-level settings.",
+  );
+  return new Set(Object.keys(value.properties));
+}
 
-  context.subscriptions.push(selfCheck);
+async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
+  const storage = context.globalStorageUri.fsPath;
+  const user = dirname(dirname(storage));
+  check(
+    vscode.env.uiKind === vscode.UIKind.Desktop &&
+      ["file", "vscode-userdata"].includes(context.globalStorageUri.scheme) &&
+      !context.globalStorageUri.authority &&
+      basename(storage).toLowerCase() === extensionId &&
+      basename(dirname(storage)) === "globalStorage" &&
+      basename(user) === "User",
+    "Open Profile Combination on the local desktop. Its VS Code user directory could not be verified.",
+  );
+  const [all, profile] = await Promise.all([schemaKeys("user"), schemaKeys("profile")]);
+  check(all.size > 0 && profile.size > 0, "Unable to read the local settings schema.");
+  const extensions = basename(context.extensionPath)
+    .toLowerCase()
+    .startsWith(extensionId + "-")
+    ? dirname(context.extensionPath)
+    : context.extensionMode === vscode.ExtensionMode.Test
+      ? resolve(user, "..", "..", "extensions")
+      : undefined;
+  const same = (a: string, b: string) =>
+    process.platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+  return {
+    user,
+    storage,
+    extensions,
+    application: [...all].filter((k) => !profile.has(k)),
+    run: extensions
+      ? desktopRunner(user, extensions, vscode.env.appRoot, process.execPath)
+      : undefined,
+    dirty: (path) =>
+      vscode.workspace.textDocuments.some((d) => d.isDirty && same(d.uri.fsPath, path)),
+  };
+}
+
+const interaction: Interaction = {
+  async confirm(title, detail) {
+    return (
+      (await vscode.window.showWarningMessage(title, { modal: true, detail }, "Confirm")) ===
+      "Confirm"
+    );
+  },
+  async open(path, exists) {
+    const uri = vscode.Uri.file(path);
+    const doc = await vscode.workspace.openTextDocument(
+      exists ? uri : uri.with({ scheme: "untitled" }),
+    );
+    await vscode.window.showTextDocument(doc, { preview: false });
+  },
+};
+
+function html(webview: vscode.Webview, root: vscode.Uri) {
+  const nonce = randomBytes(24).toString("base64");
+  const asset = (...path: string[]) =>
+    webview.asWebviewUri(vscode.Uri.joinPath(root, ...path)).toString();
+  return (
+    '<!doctype html><html lang="en"><head><meta charset="UTF-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src ' +
+    webview.cspSource +
+    "; script-src 'nonce-" +
+    nonce +
+    "';\">" +
+    '<link rel="stylesheet" href="' +
+    asset("media", "panel.css") +
+    '"></head><body>' +
+    '<div id="app">Reading local profiles…</div><script nonce="' +
+    nonce +
+    '" type="module" src="' +
+    asset("dist", "ui", "panel.js") +
+    '"></script></body></html>'
+  );
+}
+
+export function activate(context: vscode.ExtensionContext) {
+  let panel: vscode.WebviewPanel | undefined;
+  let session: Session | undefined;
+  let mode = "manage";
+  let busy = false;
+  let ready = false;
+  async function open(view: "manage" | "sync") {
+    if (busy) return;
+    busy = true;
+    try {
+      const env = await desktop(context);
+      session = await Session.start(env);
+      mode = view;
+      if (panel) {
+        panel.reveal();
+        await panel.webview.postMessage({ view: session.view(), mode });
+        return;
+      }
+      const root = context.extensionUri;
+      const current = vscode.window.createWebviewPanel(
+        "profileCombination",
+        "Profile Combination",
+        vscode.ViewColumn.Active,
+        {
+          enableScripts: true,
+          retainContextWhenHidden: true,
+          localResourceRoots: [
+            vscode.Uri.joinPath(root, "media"),
+            vscode.Uri.joinPath(root, "dist", "ui"),
+          ],
+        },
+      );
+      panel = current;
+      current.onDidDispose(() => {
+        panel = undefined;
+        session = undefined;
+      });
+      current.webview.onDidReceiveMessage(async (message: unknown) => {
+        if (busy || !session || panel !== current) return;
+        busy = true;
+        try {
+          const initial = object(message) && message.action === "ready";
+          if (initial) ready = true;
+          if (!initial) await session.handle(message, interaction);
+          await current.webview.postMessage({
+            view: session.view(),
+            mode: initial ? mode : undefined,
+          });
+        } catch (error) {
+          await current.webview.postMessage({ error: reason(error) });
+        } finally {
+          busy = false;
+        }
+      });
+      current.webview.html = html(current.webview, root);
+    } catch (error) {
+      void vscode.window.showErrorMessage("Profile Combination: " + reason(error));
+      if (context.extensionMode === vscode.ExtensionMode.Test) throw error;
+    } finally {
+      busy = false;
+    }
+  }
+  context.subscriptions.push(
+    vscode.commands.registerCommand("profileCombination.selfCheck", () => {
+      const message = "Profile Combination is running in VS Code " + vscode.version + ".";
+      void vscode.window.showInformationMessage(message);
+      return message;
+    }),
+    vscode.commands.registerCommand("profileCombination.manage", () => open("manage")),
+    vscode.commands.registerCommand("profileCombination.sync", () => open("sync")),
+    { dispose: () => panel?.dispose() },
+  );
+  if (context.extensionMode === vscode.ExtensionMode.Test)
+    return { ready: () => ready, session: () => session, environment: () => desktop(context) };
 }

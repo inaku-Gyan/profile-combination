@@ -4,6 +4,7 @@ import { activate } from "../../src/extension.js";
 
 const host = vi.hoisted(() => ({
   version: "1.120.0",
+  ExtensionMode: { Test: 3 },
   commands: {
     registerCommand: vi.fn<(id: string, run: () => string) => Disposable>(),
   },
@@ -19,14 +20,15 @@ test("activation registers a disposable command and waits for the user before no
   activate({ subscriptions } as ExtensionContext);
 
   expect(host.window.showInformationMessage).not.toHaveBeenCalled();
-  expect(host.commands.registerCommand).toHaveBeenCalledExactlyOnceWith(
+  expect(host.commands.registerCommand).toHaveBeenCalledWith(
     "profileCombination.selfCheck",
     expect.any(Function),
   );
-  expect(subscriptions).toEqual([registration]);
+  expect(subscriptions).toContain(registration);
+  expect(host.commands.registerCommand).toHaveBeenCalledTimes(3);
 
   const run = host.commands.registerCommand.mock.calls[0]![1];
   const message = run();
   expect(message).toContain(host.version);
-  expect(host.window.showInformationMessage).toHaveBeenCalledExactlyOnceWith(message);
+  expect(host.window.showInformationMessage).toHaveBeenCalledWith(message);
 });

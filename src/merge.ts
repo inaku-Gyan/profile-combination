@@ -82,6 +82,7 @@ export function combine(
   return { values, by, fresh };
 }
 export interface Decision {
+  protectLocal?: boolean;
   key: string;
   local: unknown;
   upstream: unknown;
@@ -182,12 +183,19 @@ export function compare(
     } else choice = ex ? "delete" : existingOwn ? "override" : "inherit";
     const signature = fingerprint([localHashes[key], sourceHashes[key], provider, ex, group]);
     const pick = selected.get(key);
-    if (pick?.signature === signature && (pick.choice !== "override" || local.has(key))) {
+    const protectLocal =
+      local.has(key) && !source.has(key) && (first || existingOwn || !before[key]);
+    if (
+      pick?.signature === signature &&
+      !(pick.choice === "inherit" && protectLocal) &&
+      (pick.choice !== "override" || local.has(key))
+    ) {
       choice = pick.choice;
       if (group === "unchanged") group = "review";
     }
     rows.push({
       key,
+      protectLocal,
       local: value,
       upstream: offered,
       provider,

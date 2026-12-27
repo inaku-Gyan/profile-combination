@@ -3,7 +3,7 @@
   "displayName": "Profile Combination",
   "version": "0.0.1",
   "private": true,
-  "description": "A desktop VS Code extension for profile merging and inheritance, currently offering an activation self-check.",
+  "description": "Combine desktop VS Code profiles with ordered settings and extension inheritance, a manual sync preview and conflict recovery.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -12,7 +12,9 @@
   "publisher": "inaku-Gyan",
   "files": [
     "dist/extension.cjs",
-    "LICENSE"
+    "LICENSE",
+    "dist/ui/panel.js",
+    "media/panel.css"
   ],
   "type": "module",
   "main": "./dist/extension.cjs",
@@ -43,9 +45,185 @@
         "command": "profileCombination.selfCheck",
         "category": "Profile Combination",
         "title": "Self Check"
+      },
+      {
+        "command": "profileCombination.manage",
+        "category": "Profile Combination",
+        "title": "Manage Profiles"
+      },
+      {
+        "command": "profileCombination.sync",
+        "category": "Profile Combination",
+        "title": "Sync Profiles"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "Profile Combination",
+      "properties": {
+        "profileCombination.id": {
+          "type": "string",
+          "default": "",
+          "scope": "window",
+          "description": "Optional unique ID for this local user profile. Only user settings are read."
+        },
+        "profileCombination.sources": {
+          "scope": "window",
+          "type": "array",
+          "default": [],
+          "description": "Ordered sources. Later explicit values have priority. Changes apply only on manual sync.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "builtin": {
+                "type": "string",
+                "enum": [
+                  "default"
+                ]
+              },
+              "profile": {
+                "type": "string",
+                "minLength": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "settings": {
+                "type": "boolean"
+              },
+              "extensions": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "settings",
+              "extensions"
+            ],
+            "oneOf": [
+              {
+                "required": [
+                  "builtin"
+                ]
+              },
+              {
+                "required": [
+                  "profile"
+                ]
+              },
+              {
+                "required": [
+                  "id"
+                ]
+              }
+            ],
+            "anyOf": [
+              {
+                "properties": {
+                  "settings": {
+                    "const": true
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "extensions": {
+                    "const": true
+                  }
+                }
+              }
+            ],
+            "additionalProperties": false
+          }
+        },
+        "profileCombination.exclude": {
+          "scope": "window",
+          "type": "object",
+          "default": {
+            "settings": [],
+            "extensions": []
+          },
+          "description": "Settings, literal key paths and extension IDs to exclude.",
+          "properties": {
+            "settings": {
+              "type": "array",
+              "items": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "minItems": 1
+                  }
+                ]
+              }
+            },
+            "extensions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "profileCombination.mergeRules": {
+          "scope": "application",
+          "type": "object",
+          "default": {},
+          "description": "Merge strategies by full setting name. Use strategy and children for nested overrides.",
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "replace",
+                  "shallow",
+                  "deep"
+                ]
+              },
+              {
+                "type": "object",
+                "required": [
+                  "strategy"
+                ],
+                "properties": {
+                  "strategy": {
+                    "type": "string",
+                    "enum": [
+                      "replace",
+                      "shallow",
+                      "deep"
+                    ]
+                  },
+                  "children": {
+                    "type": "object",
+                    "description": "Nested rules keyed by literal property names."
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "profileCombination.state": {
+          "type": "string",
+          "default": "",
+          "scope": "window",
+          "description": "Last confirmed definition and fingerprints. Compressed Base64, readable and eligible for Settings Sync. May contain previous setting values. Managed by Profile Combination."
+        }
+      }
+    }
   },
+  "extensionKind": [
+    "ui"
+  ],
   "engines": {
     "vscode": "^1.100.0"
   },

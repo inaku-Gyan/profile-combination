@@ -13,15 +13,30 @@ export default defineConfig({
   test: {
     include: ["tests/unit/**/*.test.ts"],
   },
-  pack: {
-    entry: ["src/extension.ts"],
-    platform: "node",
-    target: "node20",
-    format: "cjs",
-    dts: false,
-    sourcemap: true,
-    deps: {
-      neverBundle: ["vscode"],
+  pack: [
+    {
+      entry: ["src/extension.ts"],
+      platform: "node",
+      // The UMD entry uses dynamic require calls that cannot be bundled.
+      inputOptions: { resolve: { mainFields: ["module", "main"] } },
+      target: "node20",
+      format: "cjs",
+      dts: false,
+      sourcemap: true,
+      deps: {
+        neverBundle: ["vscode"],
+        alwaysBundle: ["jsonc-parser"],
+        onlyBundle: ["jsonc-parser"],
+      },
     },
-  },
+    {
+      entry: { panel: "src/webview.ts" },
+      outDir: "dist/ui",
+      platform: "browser",
+      target: "es2022",
+      format: "esm",
+      sourcemap: true,
+      dts: false,
+    },
+  ],
 });

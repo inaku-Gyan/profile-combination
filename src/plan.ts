@@ -189,8 +189,9 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
           !selected.has(p.id) &&
           !p.sharedSettings &&
           p.id !== builtIn &&
-          !p.config.sources.length &&
-          !eligible(snap.items.get(p.id)!) &&
+          (!snap.items.get(p.id)!.state ||
+            snap.items.get(p.id)!.state?.sourceOnly ||
+            !eligible(snap.items.get(p.id)!)) &&
           p.text !== undefined
         )
           batch.metadata.add(p.id);
