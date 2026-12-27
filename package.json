@@ -3,7 +3,7 @@
   "displayName": "Profile Combination",
   "version": "0.1.0",
   "private": true,
-  "description": "Combine desktop VS Code profiles with ordered settings and extension inheritance, a manual sync preview and conflict recovery.",
+  "description": "Inherit settings and extensions from desktop VS Code profiles. Review changes together, resolve conflicts by item and restore selected profiles.",
   "license": "MIT",
   "repository": {
     "type": "git",
