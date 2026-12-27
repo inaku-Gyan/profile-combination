@@ -12,6 +12,7 @@ import {
   type Catalog,
   type Profile,
 } from "./profiles.js";
+import type { Probe } from "./requirements.js";
 import { decode, type State } from "./state.js";
 import { settings } from "./units.js";
 
@@ -21,6 +22,8 @@ export interface Environment {
   extensions?: string | undefined;
   application?: string[] | undefined;
   run?: Runner | undefined;
+  probe?: (() => Probe) | undefined;
+  builtin?: ReadonlySet<string> | undefined;
   buffer?: (path: string) => string | undefined;
   dirty?: (path: string) => boolean;
 }

@@ -3,6 +3,7 @@ import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import {
+  extensionId,
   check,
   config,
   parseSettings,
@@ -28,7 +29,7 @@ import {
 } from "./snapshot.js";
 import { decode, encode, stateKey } from "./state.js";
 import { settings, settingsEdits, settingContent, valueAt, pathOf, showKey } from "./units.js";
-import type { Batch, Plan } from "./plan.js";
+import { prepare, planId, groupedProblems, type Batch, type Plan } from "./plan.js";
 
 async function replace(path: string, old: string | undefined, text: string, env: Environment) {
   if (old === text) return;
@@ -199,7 +200,7 @@ export async function saveConfig(snap: Snapshot, id: string, value: unknown, reb
 export interface Result {
   name: string;
   ok: boolean;
-  status?: "completed" | "failed" | "skipped";
+  status?: "completed" | "failed" | "skipped" | "notRun";
   message: string;
 }
 function verifyBatch(expected: Snapshot, now: Snapshot) {
@@ -209,7 +210,7 @@ function verifyBatch(expected: Snapshot, now: Snapshot) {
   );
   verify(expected, now, [...expected.items.keys()]);
   for (const item of now.items.values())
-    check(!item.issues.length && !item.extensionIssue, "Cannot verify " + item.p.name + ".");
+    check(!item.issues.length, "Cannot verify " + item.p.name + ".");
 }
 
 function checkedText(snap: Snapshot, plan: Plan, mode: Batch["mode"]) {
@@ -280,12 +281,21 @@ export async function preflight(snap: Snapshot, batch: Batch) {
   const texts = new Map<string, string>();
   for (const plan of batch.plans) {
     const { p, ignore } = plan.item;
+    if (plan.ops.skipped.size) continue;
+    const installs = plan.expansion?.installs ?? [];
     check(
-      !plan.ops.skipped.size &&
+      installs.length === plan.ops.missing.length &&
+        installs.every(
+          (ext) =>
+            batch.mode === "apply" && !ignore.has(ext.id) && plan.ops.missing.includes(ext.id),
+        ) &&
         plan.ops.actions.every((op) => batch.mode === "apply" && !ignore.has(op.id)),
       "Unsafe extension operation.",
     );
-    check(!plan.ops.actions.length || snap.env.run, "Local desktop CLI unavailable.");
+    check(
+      !(plan.ops.actions.length + installs.length) || snap.env.run,
+      "Local desktop CLI unavailable.",
+    );
     const text = checkedText(now, plan, batch.mode);
     const warning = sizeWarning(text);
     if (warning && !batch.warnings.includes(p.name + " · " + warning))
@@ -300,18 +310,36 @@ async function changeExtension(expected: Snapshot, plan: Plan, op: Operation) {
   const item = expected.items.get(id)!;
   const { env } = expected;
   // A reviewed pack removal may have already removed a listed member.
-  if (!item.installed.has(op.id)) return;
+  if (!op.install && !item.installed.has(op.id)) return;
   check(env.run && !item.extensionIssue, "Local extension management unavailable.");
-  const safety = operations(
-    item.installed,
-    expected.items.get(builtIn)!.installed,
-    filtered(item.raw, plan.item.ignore),
-    plan.final,
-  );
-  check(
-    safety.actions.some((a) => a.id === op.id),
-    safety.skipped.get(op.id) ?? "The extension operation changed.",
-  );
+  if (op.install) {
+    check(
+      !item.installed.has(op.id) &&
+        plan.final.has(op.id) &&
+        op.install.id === op.id &&
+        !expected.globalExtensions.has(op.id),
+      "The planned installation changed.",
+    );
+    for (const id of op.install.requires)
+      check(
+        item.installed.has(id) ||
+          expected.globalExtensions.has(id) ||
+          expected.env.builtin?.has(id) ||
+          id === extensionId,
+        "Missing required dependency " + id + " for " + op.id + ".",
+      );
+  } else {
+    const safety = operations(
+      item.installed,
+      expected.items.get(builtIn)!.installed,
+      filtered(item.raw, plan.item.ignore),
+      plan.final,
+    );
+    check(
+      !safety.skipped.size && !safety.missing.length && safety.actions.some((a) => a.id === op.id),
+      safety.skipped.get(op.id) ?? "The extension operation changed.",
+    );
+  }
   let problem: string | undefined;
   try {
     await env.run(item.p, op);
@@ -330,21 +358,38 @@ async function changeExtension(expected: Snapshot, plan: Plan, op: Operation) {
       !updated.p.sharedSettings,
     "Target changed during extension management. Refresh first.",
   );
-  const applied = !updated.installed.has(op.id);
+  const installed = updated.installed.get(op.id);
+  const applied = op.install ? !!installed : !installed;
   if (problem !== undefined)
     throw new Error(problem + (applied ? " The requested change took effect." : ""));
   check(applied, "CLI did not apply the requested change.");
+  if (op.install)
+    check(
+      isDeepStrictEqual(installed, op.install),
+      "The installed version, identity or scope of " +
+        op.id +
+        " differs from the preview. Inspect installed extensions.",
+    );
+  const affected = new Set([op.id]);
+  if (!op.install)
+    for (const id of affected)
+      for (const member of item.installed.get(id)?.pack ?? [])
+        if (item.installed.has(member)) affected.add(member);
   for (const key of new Set([...item.installed.keys(), ...updated.installed.keys()])) {
     const previous = item.installed.get(key),
       current = updated.installed.get(key);
-    if (key === op.id || (!current && plan.ops.actions.some((a) => a.id === key))) continue;
+    if (
+      key === op.id ||
+      (!current && affected.has(key) && plan.ops.actions.some((a) => a.id === key))
+    )
+      continue;
     check(
       previous && current && fingerprint(previous) === fingerprint(current),
       "Unexpected extension change for " + key + ". Review the installed list.",
     );
   }
   expected.items.set(id, updated);
-  verify(expected, after, [id]);
+  verifyBatch(expected, after);
 }
 
 interface Step {
@@ -378,6 +423,15 @@ function steps(expected: Snapshot, batch: Batch, texts: Map<string, string>) {
   let bindings = expected.bindings;
   for (const plan of batch.plans) {
     const { id, name } = plan.item.p;
+    if (plan.ops.skipped.size) continue;
+    for (const install of plan.expansion?.installs ?? []) {
+      if (batch.mode === "apply")
+        result.push({
+          name,
+          label: "Install " + install.id + " @ " + install.version,
+          run: () => changeExtension(expected, plan, { id: install.id, install }),
+        });
+    }
     for (const op of plan.ops.actions)
       result.push({
         name,
@@ -409,16 +463,41 @@ function steps(expected: Snapshot, batch: Batch, texts: Map<string, string>) {
   return result;
 }
 
-export async function apply(snap: Snapshot, batch: Batch): Promise<Result[]> {
+export function skippedResults(batch: Batch): Result[] {
+  return batch.plans
+    .filter((p) => p.ops.skipped.size)
+    .map((p) => ({
+      name: p.item.p.name,
+      status: "skipped",
+      ok: false,
+      message:
+        "Skipped entire profile · " +
+        groupedProblems(p.ops.skipped)
+          .map(({ ids, reason }) => reason + " Affected: " + ids.join(", "))
+          .join(" "),
+    }));
+}
+
+export async function apply(snap: Snapshot, batch: Batch, recheck = false): Promise<Result[]> {
   return locked(snap.env, async () => {
+    if (batch.planId) check(batch.planId === planId(snap, batch), "Review the changed plan first.");
+    if (recheck && batch.mode === "apply") {
+      const current = await snapshot(snap.env);
+      verifyBatch(snap, current);
+      const fresh = await prepare(current);
+      check(
+        fresh.planId === batch.planId,
+        "The plan changed after preview. Refresh and review again.",
+      );
+    }
     const texts = await preflight(snap, batch);
     const expected = { ...snap, items: new Map(snap.items) };
-    const report: Result[] = [];
+    const report: Result[] = skippedResults(batch);
     let failed = false;
     for (const step of steps(expected, batch, texts)) {
       const { name, label } = step;
       if (failed) {
-        report.push({ name, status: "skipped", ok: false, message: "Not run · " + label });
+        report.push({ name, status: "notRun", ok: false, message: "Not run · " + label });
         continue;
       }
       try {

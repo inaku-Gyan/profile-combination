@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { check, extensionId, isExtension, object, reason } from "./config.js";
 import { setting, type Units } from "./graph.js";
@@ -17,10 +17,17 @@ export interface Installed {
   pack: string[];
   requires: string[];
   verified: boolean;
+  problem?: string;
+  folder?: string;
+  uuid?: string;
+  platform?: string;
+  pinned?: boolean;
+  preRelease?: boolean;
 }
 export type Inventory = Map<string, Installed>;
 export interface Operation {
   id: string;
+  install?: Installed;
 }
 export type Runner = (profile: Profile, op: Operation) => Promise<void>;
 const exec = promisify(execFile);
@@ -52,35 +59,71 @@ async function readInstalled(root: string, row: unknown): Promise<Installed> {
     pack: [],
     requires: [],
   };
-  const folder = row.relativeLocation;
-  if (
-    typeof folder !== "string" ||
-    !/^[\w.-]+$/.test(folder) ||
-    !folder.toLowerCase().startsWith(id + "-")
-  )
-    return item;
+  if (typeof meta.id === "string") item.uuid = meta.id;
+  if (typeof meta.targetPlatform === "string") item.platform = meta.targetPlatform;
+  if (meta.pinned) item.pinned = true;
+  if (meta.isPreReleaseVersion) item.preRelease = true;
   try {
+    const folder = localFolder(root, row);
+    item.folder = folder;
     const location = join(root, folder);
+    await checkDir(root);
     await checkDir(location);
     const text = await readOptional(join(location, "package.json"));
-    if (!text) return item;
+    check(text, "Missing package.json.");
     const m: unknown = JSON.parse(text);
-    if (
-      !object(m) ||
-      typeof m.publisher !== "string" ||
-      typeof m.name !== "string" ||
-      (m.publisher + "." + m.name).toLowerCase() !== id ||
-      m.version !== item.version
-    )
-      return item;
+    check(
+      object(m) &&
+        typeof m.publisher === "string" &&
+        typeof m.name === "string" &&
+        (m.publisher + "." + m.name).toLowerCase() === id,
+      "Manifest ID does not match " + id + ".",
+    );
+    check(
+      m.version === item.version,
+      "Expected version " + item.version + ", found " + String(m.version) + ".",
+    );
     item.pack = list(m.extensionPack);
     item.requires = list(m.extensionDependencies);
     item.verified = true;
     rememberManifest(item, location, m);
-  } catch {
-    /* Unknown manifests block removals, but still count as installed. */
+  } catch (error) {
+    item.problem =
+      error instanceof SyntaxError
+        ? "Invalid package.json."
+        : object(error) && typeof error.code === "string"
+          ? "Cannot read the local manifest (" + error.code + ")."
+          : reason(error);
   }
   return item;
+}
+
+// Native profiles prefer relativeLocation. A stale absolute path must never
+// override that location or lead to inspecting an unrelated package.
+function localFolder(root: string, row: Record<string, unknown>) {
+  let folder = row.relativeLocation;
+  if (folder === undefined && object(row.location)) {
+    const loc = row.location;
+    const input = loc.fsPath ?? loc.path;
+    check(
+      loc.scheme === "file" && !loc.authority && typeof input === "string",
+      "Expected a local extension path.",
+    );
+    const path =
+      process.platform === "win32" && /^\/[A-Za-z]:/.test(input) ? input.slice(1) : input;
+    check(
+      isAbsolute(path) &&
+        !path.split(/[\\/]/).includes("..") &&
+        resolve(dirname(path)) === resolve(root),
+      "Extension path outside the local extensions directory.",
+    );
+    folder = basename(path);
+  }
+  check(
+    typeof folder === "string" && /^[\w-][\w.+-]*$/.test(folder),
+    "Unrecognized extension location.",
+  );
+  return folder;
 }
 
 export async function inventory(dir: string, file: string): Promise<Inventory | undefined> {
@@ -106,7 +149,8 @@ export function extensionValues(
     if (global.get(ext.id)?.applicationScoped) continue;
     if (ext.protected || global.get(ext.id)?.protected)
       notes.push(ext.id + " is protected or shared.");
-    else values.set(ext.id, ext.origin);
+    else if (ext.origin === "gallery") values.set(ext.id, true);
+    else notes.push(ext.id + " is provided locally and unmanaged.");
   }
   return values;
 }
@@ -114,32 +158,29 @@ export interface Operations {
   actions: Operation[];
   skipped: Map<string, string>;
   missing: string[];
+  removals: string[];
 }
 export function operations(
   installed: Inventory,
   global: Inventory,
   current: Units,
   desired: Units,
-  pending?: ReadonlySet<string>,
+  installs: Installed[] = [],
 ): Operations {
   const actions: Operation[] = [],
     skipped = new Map<string, string>();
   const remove = new Set(
     [...current.keys()].filter(
-      (k) =>
-        !setting(k) && !pending?.has(k) && !desired.has(k) && !global.get(k)?.applicationScoped,
+      (k) => !setting(k) && !desired.has(k) && !global.get(k)?.applicationScoped,
     ),
   );
   const missing = [...desired.keys()].filter(
-    (id) =>
-      !setting(id) &&
-      !pending?.has(id) &&
-      !installed.has(id) &&
-      !global.get(id)?.protected &&
-      id !== extensionId,
+    (id) => !setting(id) && !installed.has(id) && !global.get(id)?.protected && id !== extensionId,
   );
+  const removals = [...remove];
   // Both manifests may survive a scope change, with different dependencies.
   const all = new Map(installed);
+  for (const added of installs) all.set(added.id, added);
   for (const [id, shared] of global) {
     if (!shared.protected) continue;
     const local = installed.get(id);
@@ -175,7 +216,11 @@ export function operations(
         (e) => !remove.has(e.id) && e.requires.some((k) => affected.has(k)),
       );
       const problem = unknown
-        ? "Cannot verify dependencies of " + unknown.id
+        ? "Cannot verify dependencies of " +
+          unknown.id +
+          ". " +
+          (unknown.problem ?? "") +
+          " Check or reinstall this extension, then preview again."
         : protectedId
           ? "Removal may affect " + protectedId
           : dependent
@@ -200,7 +245,15 @@ export function operations(
   }
   for (const id of remove) visit(id);
   for (const id of order) actions.push({ id });
-  return { actions, skipped, missing };
+  return { actions, skipped, missing, removals };
+}
+
+export function installArguments(id: string) {
+  check(
+    isExtension(id) && id !== extensionId && !id.endsWith(".vsix"),
+    "Invalid Marketplace extension ID.",
+  );
+  return ["--install-extension", id, "--do-not-include-pack-dependencies"];
 }
 
 export function cliArguments(user: string, dir: string, p: Profile, op: Operation) {
@@ -217,8 +270,7 @@ export function cliArguments(user: string, dir: string, p: Profile, op: Operatio
     "--user-data-dir=" + dirname(user),
     "--extensions-dir=" + dir,
     "--profile=" + p.name,
-    "--uninstall-extension",
-    op.id,
+    ...(op.install ? installArguments(op.id) : ["--uninstall-extension", op.id]),
   ];
 }
 export function cliEnvironment() {

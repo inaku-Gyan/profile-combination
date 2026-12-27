@@ -141,11 +141,11 @@ test("responses locate conflicts without exposing settings and allow a deliberat
 });
 test("report invalid inputs, missing extensions, blockers, failures and partial success separately", async () => {
   const f = await fixture({ R: root, A: { "profileCombination.source": [] }, T: sources("R") });
-  expect((await operate(f.env, { op: "apply", force: true })).status).toBe("invalid");
+  expect((await operate(f.env, { op: "apply" })).status).toBe("invalid");
   await f.put("A", { ...sources(), "profileCombination.extensions": { install: ["test.local"] } });
-  expect((await operate(f.env, { op: "apply" })).missing).toEqual([
-    { profile: "A", extensions: ["test.local"] },
-  ]);
+  expect(
+    (await operate(f.env, { op: "apply", preview: true })).plans?.[0]?.extensions,
+  ).toMatchObject([{ id: "test.local", action: "install" }]);
   await f.put("A", {
     ...(await f.get("A")),
     "profileCombination.settings": { override: { x: 2 } },
@@ -155,7 +155,7 @@ test("report invalid inputs, missing extensions, blockers, failures and partial 
     ...(await f.get("T")),
     "profileCombination.extensions": { remove: ["test.local"] },
   });
-  const cmd = { op: "apply", force: true } as const;
+  const cmd = { op: "apply" } as const;
   expect((await operate(f.env, cmd)).status).toBe("blocked");
   const env = {
     ...f.env,
@@ -163,9 +163,10 @@ test("report invalid inputs, missing extensions, blockers, failures and partial 
       throw new Error("test failure");
     },
   };
+  await f.installed("A", ["test.local"]);
   const result = await operate(env, cmd);
   expect(result.status).toBe("partial");
-  expect(result.results?.map((r) => r.status)).toEqual(["completed", "failed", "skipped"]);
+  expect(result.results?.map((r) => r.status)).toEqual(["completed", "failed", "notRun", "notRun"]);
   expect((await operate(env, cmd)).status).toBe("failed");
 });
 test("the generated Linux script quotes the real path and reads the response rather than the launcher exit code", async () => {

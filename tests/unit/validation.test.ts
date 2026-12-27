@@ -128,7 +128,9 @@ test("checking is read-only, never installs anything and only requires a CLI for
   expect((await validate(f.env)).findings).toEqual([]);
   await writeFile(base, data);
   const before = await contents();
-  expect((await validate(f.env)).findings).toEqual([]);
+  expect((await validate(f.env)).findings).toMatchObject([
+    { category: "blocker", message: expect.stringContaining("CLI") },
+  ]);
   const run = vi.fn(async () => {});
   expect((await validate({ ...f.env, run })).findings).toEqual([]);
   expect(run).not.toHaveBeenCalled();
@@ -166,7 +168,7 @@ test("an unreadable registry or binding file reports incomplete checks without e
   expect(JSON.stringify(findings)).not.toContain("private-token");
 });
 
-test("an unreadable extension inventory is reported on the affected source without exposing its contents", async () => {
+test("an unreadable extension inventory is reported on the affected target without exposing its contents", async () => {
   const f = await fixture({
     Base: root,
     Work: { [prefix + "sources"]: [source("Base", true, true)] },
@@ -175,7 +177,11 @@ test("an unreadable extension inventory is reported on the affected source witho
   await writeFile(join(f.profile("Base"), "extensions.json"), '{"secret": malformed}');
   const { findings } = await validate(f.env);
   expect(findings).toMatchObject([
-    { category: "blocker", profile: "Base", message: expect.stringContaining("extensions list") },
+    {
+      category: "blocker",
+      profile: "Work",
+      message: expect.stringMatching(/Base.*extensions list/),
+    },
   ]);
   expect(JSON.stringify(findings)).not.toContain("secret");
 });

@@ -1,6 +1,7 @@
+import { type Expansion, type Probes } from "./requirements.js";
 import { check, reason, type Config } from "./config.js";
-import { operations, type Operations } from "./extensions.js";
-import { trace, type Conflict, type Graph, type Units } from "./graph.js";
+import { operations, type Installed, type Operations } from "./extensions.js";
+import { fingerprint, layers, trace, type Conflict, type Graph, type Units } from "./graph.js";
 import { filtered } from "./ignore.js";
 import {
   compare,
@@ -11,7 +12,7 @@ import {
   type Selection,
 } from "./merge.js";
 import { builtIn, writable, scope } from "./profiles.js";
-import { eligible, type Local, type Snapshot } from "./snapshot.js";
+import { stamp, eligible, type Local, type Snapshot } from "./snapshot.js";
 import type { State } from "./state.js";
 import { asList, showKey } from "./units.js";
 
@@ -24,10 +25,12 @@ export interface Plan {
   config: Config;
   state: State | undefined;
   ops: Operations;
+  expansion?: Expansion;
   notes: string[];
   newIgnores: string[];
 }
 export interface Batch {
+  planId?: string;
   mode: Direction;
   force: boolean;
   plans: Plan[];
@@ -35,16 +38,28 @@ export interface Batch {
   conflicts: Conflict[];
   pending: number;
   warnings: string[];
+  invalidDependencies: Map<string, Map<string, string>>;
 }
 export interface Request {
   mode?: Direction;
+  probes?: Probes;
   force?: boolean;
   decisions?: Map<string, Map<string, Selection>>;
   ignores?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 function emptyOps(): Operations {
-  return { actions: [], skipped: new Map(), missing: [] };
+  return { actions: [], skipped: new Map(), missing: [], removals: [] };
+}
+
+export function groupedProblems(problems: Map<string, string>) {
+  const groups = new Map<string, string[]>();
+  for (const [id, reason] of problems) {
+    const ids = groups.get(reason) ?? [];
+    ids.push(id);
+    groups.set(reason, ids);
+  }
+  return [...groups].map(([reason, ids]) => ({ reason, ids }));
 }
 
 function build(
@@ -84,13 +99,14 @@ function build(
     item = { ...item, ignore, raw: filtered(item.raw, ignore) };
     snap = { ...snap, items: new Map(snap.items).set(p.id, item) };
   }
-  const { rows, config, final, state, actual, current, def } = compare(
+  const { rows, config, final, state, actual, current, def, expanded, initial } = compare(
     snap,
     graph,
     defs,
     batch.mode,
     batch.force,
     request.decisions?.get(p.id),
+    request.probes,
   );
   if (newIgnores.length) {
     const additions = asList(newIgnores);
@@ -101,22 +117,52 @@ function build(
     };
   }
   defs.set(p.id, def);
+  const global = snap.items.get(builtIn)!.installed;
   const ops =
     batch.mode === "apply"
-      ? operations(item.installed, snap.items.get(builtIn)!.installed, current, final, def.pending)
+      ? operations(item.installed, global, current, final, expanded.installs)
       : emptyOps();
-  for (const op of ops.actions) {
-    const id = op.id;
-    if (!snap.env.run) ops.skipped.set(id, "Local desktop CLI unavailable.");
+  if (enabled.extensions) {
+    const unreadable = [
+      p,
+      ...layers(graph, "extensions").filter((node) => node.config.root || node.sharedSettings),
+    ].filter((node) => snap.items.get(node.id)?.extensionIssue);
+    for (const node of unreadable) {
+      const msg = node.name + " · " + snap.items.get(node.id)!.extensionIssue;
+      if (batch.mode === "import") batch.errors.set(p.id, msg);
+      else ops.skipped.set("extensions.json", msg);
+    }
   }
-  for (const [id, msg] of ops.skipped) notes.push(id + " · " + msg);
+  const contradictions = new Map([...initial.contradictions, ...expanded.contradictions]);
+  if (contradictions.size) {
+    batch.invalidDependencies.set(p.id, contradictions);
+    batch.errors.set(p.id, [...contradictions.values()].join(" "));
+  }
+  if (batch.mode === "apply") for (const [id, msg] of expanded.problems) ops.skipped.set(id, msg);
+  if (!snap.env.run)
+    for (const id of [...ops.removals, ...ops.missing])
+      if (!ops.skipped.has(id)) ops.skipped.set(id, "Local desktop CLI unavailable.");
+  for (const { reason, ids } of groupedProblems(ops.skipped))
+    notes.push(reason + " Affected: " + ids.join(", "));
   for (const row of rows) {
     if (!row.choice && !row.waitingFor) batch.pending++;
     if (row.conflict) batch.conflicts.push({ path: row.conflict, key: row.key });
     if (row.protectedChild)
       notes.push(showKey(row.key) + " would replace ignored " + row.protectedChild + ".");
   }
-  return { item, graph, rows, actual, final, state, config, ops, notes, newIgnores };
+  return {
+    item,
+    graph,
+    rows,
+    actual,
+    final,
+    state,
+    config,
+    ops,
+    notes,
+    newIgnores,
+    expansion: expanded,
+  };
 }
 
 export function preview(snap: Snapshot, request: Request = {}): Batch {
@@ -128,6 +174,7 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
     conflicts: [],
     pending: 0,
     warnings: [],
+    invalidDependencies: new Map(),
   };
   check(batch.mode === "apply" || batch.mode === "import", "Unknown operation.");
   if (batch.force)
@@ -141,7 +188,7 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
     const problems = [
       ...p.problems,
       ...item.issues.map((i) => i.message),
-      item.extensionIssue,
+      id === builtIn && item.extensionIssue,
     ].filter(Boolean);
     if (problems.length) batch.errors.set(id, problems.join(" "));
     if (!eligible(item)) {
@@ -161,11 +208,130 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
       check(!graph.order.some((p) => batch.errors.has(p.id)), "A required profile is unavailable.");
       const plan = build(snap, graph, defs, request, batch);
       batch.plans.push(plan);
-      if (plan.ops.skipped.size)
-        batch.errors.set(id, [...plan.ops.skipped].map(([k, msg]) => k + " · " + msg).join(" "));
     } catch (error) {
       batch.errors.set(id, reason(error));
     }
   }
   return batch;
+}
+
+// Only explicit Apply requests reach the network. Recompute when a new
+// manifest reveals further dependencies. Share probe results across targets.
+export async function prepare(snap: Snapshot) {
+  const probes = new Map<string, Installed | string>();
+  let batch = preview(snap);
+  let lookup: ReturnType<NonNullable<Snapshot["env"]["probe"]>> | undefined;
+  while (!batch.errors.size) {
+    const missing = new Set(
+      batch.plans
+        .filter((p) => !p.ops.skipped.size)
+        .flatMap((p) => p.ops.missing.filter((id) => !probes.has(id))),
+    );
+    if (!missing.size) break;
+    lookup ??= snap.env.probe?.();
+    const pending = [...missing];
+    async function worker() {
+      for (let id = pending.shift(); id; id = pending.shift()) {
+        try {
+          check(lookup, "Marketplace preflight unavailable. Check the desktop CLI.");
+          probes.set(id, await lookup(id));
+        } catch (e) {
+          probes.set(id, reason(e));
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, pending.length) }, worker));
+    batch = preview(snap, { probes });
+  }
+  batch.planId = planId(snap, batch);
+  return batch;
+}
+
+export function planId(snap: Snapshot, batch: Batch) {
+  return fingerprint({
+    user: snap.env.user,
+    extensions: snap.env.extensions,
+    bindings: snap.bindings,
+    inputs: [...snap.items].map(([id, item]) => [id, stamp(item)]),
+    errors: [...batch.errors],
+    profiles: batch.plans.map((p) => ({
+      id: p.item.p.id,
+      final: [...p.final],
+      baseline: p.state,
+      bindings: p.graph.bindings,
+      install: p.expansion?.installs,
+      remove: p.ops.removals,
+      actions: p.ops.actions,
+      missing: p.ops.missing,
+      skipped: [...p.ops.skipped],
+    })),
+  });
+}
+
+// Shared by the webview and request files. Do not serialize settings values,
+// raw manifests, filesystem locations, bindings or the baseline.
+export function describe(plan: Plan) {
+  const scopeEnabled = scope(plan.item.p);
+  const profile = plan.item.p.name;
+  const skips = groupedProblems(plan.ops.skipped);
+  const settings = plan.rows
+    .filter(
+      (r) => r.key.startsWith("[") && fingerprint({ v: r.local }) !== fingerprint({ v: r.defined }),
+    )
+    .map((r) => ({
+      path: JSON.parse(r.key) as string[],
+      action: r.defined === undefined ? "remove" : r.local === undefined ? "add" : "change",
+      source: profileName(r.provider),
+      replacesLocal: r.localChange || (!plan.item.state?.tracksSettings && r.local !== undefined),
+    }));
+  function profileName(id?: string) {
+    return plan.graph.order.find((n) => n.id === id)?.name ?? profile;
+  }
+  const installed = plan.item.installed;
+  const extensions = [...new Set([...installed.keys(), ...plan.ops.missing])].map((id) => {
+    const ext = installed.get(id);
+    const row = plan.rows.find((r) => r.key === id);
+    const remove = plan.ops.removals.includes(id);
+    const action = remove ? "uninstall" : ext ? "keep" : "install";
+    const source = plan.config.extensions.install.includes(id)
+      ? profile
+      : row?.provider
+        ? profileName(row.provider)
+        : undefined;
+    const via = plan.expansion?.reasons.get(id);
+    const reason = ext?.protected
+      ? "Protected by VS Code or Profile Combination"
+      : ext?.origin === "manual"
+        ? "Provided locally · unmanaged"
+        : !scopeEnabled.extensions
+          ? "Extensions are unmanaged"
+          : plan.item.ignore.has(id)
+            ? "Ignored locally"
+            : remove
+              ? plan.config.extensions.remove.includes(id)
+                ? "Removed by definition"
+                : "No longer required"
+              : (via
+                  ?.map((v) => (v.kind === "dependency" ? "Required by " : "Member of ") + v.parent)
+                  .join(", ") ?? (source ? "Defined in " + source : "Retained"));
+    return {
+      id,
+      action,
+      reason,
+      source,
+      via,
+      version: ext?.version ?? plan.expansion?.installs.find((e) => e.id === id)?.version,
+    };
+  });
+  return {
+    profile,
+    scope: scopeEnabled,
+    settings,
+    extensions,
+    skips,
+    clearsSettings:
+      settings.some((s) => s.action === "remove") &&
+      ![...plan.final.keys()].some((k) => k.startsWith("[")),
+    clearsExtensions: plan.ops.removals.length > 0 && !plan.expansion?.ids.size,
+  };
 }

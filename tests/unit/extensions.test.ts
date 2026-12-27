@@ -28,7 +28,7 @@ function ext(id: string, values: Partial<Installed> = {}): Installed {
 }
 const inv = (...list: Installed[]): Inventory => new Map(list.map((e) => [e.id, e]));
 
-test("all missing IDs require manual installation and protected items never enter the union", async () => {
+test("only gallery IDs enter inherited requirements and local providers are retained", async () => {
   const f = await fixture({ X: {} });
   const names = ["pub.A", "pub.B", "pub.C", "pub.D", extensionId];
   await writeFile(
@@ -44,10 +44,10 @@ test("all missing IDs require manual installation and protected items never ente
   const all = await inventory(f.extensions, f.profile("X"));
   const global = inv(ext("pub.d", { protected: true }));
   const desired = extensionValues(all!, global);
-  expect([...desired.keys()]).toEqual(["pub.a", "pub.b", "pub.c"]);
+  expect([...desired.keys()]).toEqual(["pub.a"]);
   const add = operations(inv(), global, new Map(), desired);
   expect(add.actions).toEqual([]);
-  expect(add.missing).toEqual(["pub.a", "pub.b", "pub.c"]);
+  expect(add.missing).toEqual(["pub.a"]);
   const current = inv(ext("pub.a", { origin: "manual", version: "0.5" }));
   expect(operations(current, global, extensionValues(current, global), desired).actions).toEqual(
     [],
@@ -110,4 +110,32 @@ test("local CLI passes names as one argument, rejects shared, reserved and empty
     p.name = name;
     expect(run).toThrow();
   }
+});
+
+test("a missing relative location falls back only to a verified local child", async () => {
+  const f = await fixture({ W: sources() });
+  await f.installed("W", ["a.b"]);
+  const location = join(f.extensions, "a.b-1");
+  const row = {
+    identifier: { id: "a.b" },
+    version: "1",
+    metadata: { source: "gallery" },
+    location: { scheme: "file", path: location },
+  };
+  async function read(extra: Record<string, unknown>) {
+    await writeFile(
+      join(f.profile("W"), "extensions.json"),
+      JSON.stringify([{ ...row, ...extra }]),
+    );
+    return [...(await inventory(f.extensions, f.profile("W")))!.values()][0]!;
+  }
+  expect((await read({})).verified).toBe(true);
+  expect((await read({ version: "2" })).problem).toMatch(/Expected version 2, found 1/);
+  expect((await read({ identifier: { id: "a.c" } })).problem).toMatch(/ID does not match/);
+  for (const extra of [
+    { relativeLocation: "../a.b-1" },
+    { location: { scheme: "file", path: join(f.dir, "outside") } },
+    { location: { scheme: "https", path: location } },
+  ])
+    expect((await read(extra)).verified).toBe(false);
 });

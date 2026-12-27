@@ -20,9 +20,9 @@ test("requirements propagate before installation and a never installed ID surviv
   await f.installed("Base", [id]);
   const run = vi.fn(async () => {});
   for (const force of [false, true]) {
-    const batch = await execute({ ...f.env, run }, { force });
+    const batch = preview(await snapshot({ ...f.env, run }));
     for (const plan of batch.plans) expect(plan.ops.missing.sort()).toEqual(["test.local", id]);
-    expect((await f.get("Target")).font).toBe(15);
+    expect((await f.get("Target")).font).toBeUndefined();
     expect(decode(await f.get("Target"))?.actual[id]).toBeUndefined();
     await execute({ ...f.env, run }, { mode: "import", force });
     expect((await f.get("Target"))[ext]).toEqual({ install: ["test.local"] });
@@ -32,6 +32,7 @@ test("requirements propagate before installation and a never installed ID surviv
 test("manual install adopts identical requirements, uninstall imports removal only for upstream requirements", async () => {
   const f = await fixture({ Base: root, T: both });
   await f.installed("Base", [id]);
+  await f.installed("T", [id]);
   await execute(f.env);
   await f.installed("T", [id, "test.local"]);
   await execute(f.env, { mode: "import" });
@@ -88,7 +89,7 @@ test("global membership never becomes personal demand, but an existing personal 
   await f.installed("Mine", []);
   expect(preview(await snapshot(f.env)).pending).toBe(0);
   await f.installed("Other", []);
-  const after = await execute(f.env);
+  const after = preview(await snapshot(f.env));
   expect(after.plans.map((p) => p.ops.missing)).toEqual([[id], []]);
 });
 test("only current global exclusions fail, including mixed case in a draft", async () => {
@@ -123,7 +124,9 @@ test("changing active sharing skips the entire shared category and keeps the oth
   );
   await f.installed("Default", ["test.common"]);
   await f.installed("Base", [id]);
-  const batch = await execute(f.env);
+  const batch = preview(await snapshot(f.env));
+  await f.installed("Child", ["test.common"]);
+  await execute(f.env);
   expect(batch.plans[0]?.ops).toMatchObject({ actions: [], missing: [] });
   expect(batch.plans[1]?.ops.missing).toEqual(["test.common"]);
   expect((await f.get("Work")).x).toBe(1);

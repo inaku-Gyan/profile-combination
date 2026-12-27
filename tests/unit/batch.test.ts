@@ -83,7 +83,7 @@ test("a failed removal stops later operations and preserves the unfinished basel
   const result = await apply(snap, batch);
   expect(result[0]?.status).toBe("completed");
   expect(result[1]).toMatchObject({ status: "failed", name: "W" });
-  expect(result.slice(2).every((r) => r.status === "skipped")).toBe(true);
+  expect(result.slice(2).every((r) => r.status === "notRun")).toBe(true);
   expect(run).toHaveBeenCalledTimes(1);
   expect(await f.get("W")).toEqual(old);
   expect(await f.get("After")).toEqual(after);

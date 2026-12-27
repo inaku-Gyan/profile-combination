@@ -21,7 +21,7 @@ import {
   type TextSpan,
 } from "./config.js";
 import { bindingKey, type Bindings } from "./graph.js";
-import { preview } from "./plan.js";
+import { preview, groupedProblems } from "./plan.js";
 import {
   builtIn,
   candidates,
@@ -192,7 +192,25 @@ function readiness(snap: Snapshot, report: ReportIssue) {
       true,
     );
   }
+  for (const plan of batch.plans) {
+    for (const { reason, ids } of groupedProblems(plan.ops.skipped))
+      report(
+        plan.item.p,
+        "blocker",
+        "Apply · " + reason + " Affected: " + ids.join(", "),
+        [sourcesKey],
+        true,
+      );
+  }
+  for (const [id, issues] of batch.invalidDependencies) {
+    const p = snap.items.get(id)!.p;
+    for (const [key, msg] of issues) {
+      const index = p.config.extensions.remove.indexOf(key);
+      report(p, "error", msg, index < 0 ? [sourcesKey] : [prefix + "extensions", "remove", index]);
+    }
+  }
   for (const [id, problem] of batch.errors) {
+    if (batch.invalidDependencies.has(id)) continue;
     const p = snap.items.get(id)!.p;
     // Invalid references and files already have precise diagnostics.
     if (p.problems.length || problem === "A required profile is unavailable.") continue;

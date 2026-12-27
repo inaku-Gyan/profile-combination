@@ -26,11 +26,27 @@ export function parseRequest(text: string): Command | undefined {
     parseSettings(text); // reject duplicate fields, including escaped spellings
     if (data.op === "validate" && Object.keys(data).length === 1) return { op: "validate" };
     if (
-      (data.op === "apply" || data.op === "import") &&
+      data.op === "import" &&
       Object.keys(data).every((k) => k === "op" || k === "force") &&
       (data.force === undefined || typeof data.force === "boolean")
     )
       return { op: data.op, force: data.force ?? false };
+    if (
+      data.op === "apply" &&
+      Object.keys(data).every((k) => ["op", "preview", "planId"].includes(k))
+    ) {
+      if (data.planId !== undefined) {
+        if (
+          data.preview !== undefined ||
+          typeof data.planId !== "string" ||
+          !/^[\w-]{43}$/.test(data.planId)
+        )
+          return;
+        return { op: "apply", planId: data.planId };
+      }
+      if (data.preview === undefined) return { op: "apply" };
+      if (typeof data.preview === "boolean") return { op: "apply", preview: data.preview };
+    }
   } catch {
     // Invalid JSON must not leak user-supplied contents in the response.
   }

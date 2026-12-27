@@ -95,7 +95,9 @@ test("ordinary ignored extensions stay local when installed or missing and never
   await f.installed("Base", [key]);
   await f.installed("W", [local]);
   const run = vi.fn(async () => {});
-  const batch = await execute({ ...f.env, run }, { force: true });
+  const batch = preview(await snapshot({ ...f.env, run }));
+  await f.installed("Child", [key]);
+  await execute({ ...f.env, run });
   expect(batch.plans.map((p) => p.ops.missing)).toEqual([[], [key]]);
   const saved = await f.get("W");
   expect(decode(saved)?.actual).toEqual({});

@@ -12,6 +12,7 @@ import {
 } from "./graph.js";
 import { builtIn, role, scope } from "./profiles.js";
 import type { Local, Snapshot } from "./snapshot.js";
+import { expand, redundant, type Probes } from "./requirements.js";
 import type { State } from "./state.js";
 import {
   ancestors,
@@ -213,6 +214,7 @@ export function compare(
   mode: Direction,
   force: boolean,
   selected?: Map<string, Selection>,
+  probes: Probes = new Map(),
 ) {
   const p = graph.root,
     item = snap.items.get(p.id)!;
@@ -231,7 +233,27 @@ export function compare(
   );
   const def = definition(snap, item);
   const from = combine(graph, defs, global);
-  const upstream = filtered(from.values, ignore);
+  const direct = filtered(from.values, ignore);
+  const inputs = {
+    installed: item.installed,
+    global: snap.items.get(builtIn)!.installed,
+    builtin: snap.env.builtin,
+    ignored: ignore,
+    probes,
+  };
+  // Keep removal intent even when it suppressed an absent ID. A later local
+  // install can reintroduce it. A repeated common ancestor cannot.
+  const excluded = () =>
+    new Set([
+      ...[...from.by.keys()].filter((k) => !setting(k) && !from.values.has(k) && !def.own.has(k)),
+      ...def.remove,
+    ]);
+  const providers = (demand: Units) => {
+    const result = new Map(direct);
+    const expanded = expand(inputs, demand.keys(), excluded());
+    for (const id of expanded.ids) if (!demand.has(id)) result.set(id, true);
+    return { expanded, result };
+  };
   const current = new Map(item.raw);
   const track = (key: string) =>
     setting(key)
@@ -240,7 +262,9 @@ export function compare(
   for (const set of [def.remove, def.own, current])
     for (const k of set.keys()) if (!track(k) || ignored(ignore, k)) set.delete(k);
   const initialRemove = new Set(def.remove);
+  const { result: upstream, expanded: initial } = providers(resolved(direct, def));
   const wanted = resolved(upstream, def);
+  for (const id of wanted.keys()) if (!setting(id) && !initial.ids.has(id)) wanted.delete(id);
   const localValue = reader(current),
     offer = reader(upstream),
     desired = reader(wanted);
@@ -269,7 +293,8 @@ export function compare(
   const rows: Decision[] = [];
   const explicit = new Set(def.own.keys());
   for (const key of active) {
-    if (!track(key) || ignored(ignore, key)) continue;
+    if (!track(key) || ignored(ignore, key) || item.installed.get(key)?.origin === "manual")
+      continue;
     const local = localValue(key),
       up = offer(key),
       defined = desired(key);
@@ -303,10 +328,10 @@ export function compare(
     // An unmet extension requirement has no installation to lose. Preserve
     // the request until we have actually observed this ID installed.
     const uninstalled = !isSetting && !present && !old?.actual[key];
-    const direct = localChange || (first && present);
+    const editedHere = localChange || (first && present);
     const conflict =
       mode === "import" &&
-      direct &&
+      editedHere &&
       different &&
       (!!resumed ||
         (first ? own || removed : definitionChange || (sourceChange && !own && !removed)));
@@ -338,7 +363,7 @@ export function compare(
     if (waitingFor) choice = undefined;
     else if (pick?.signature === signature) choice = edit = pick.choice;
     else if (conflict && !force) choice = undefined;
-    else if (mode === "import" && !uninstalled && (force || direct)) {
+    else if (mode === "import" && !uninstalled && (force || editedHere)) {
       if (!present) {
         if (up !== undefined || removed) choice = edit = "delete";
         else choice = edit = "inherit";
@@ -375,19 +400,35 @@ export function compare(
       row.ignoreProblem = "Ignore the entire setting or adjust mergeRules first.";
     rows.push(row);
   }
+  if (mode === "import") {
+    const fixed = new Set([...explicit, ...(selected?.keys() ?? [])]);
+    for (const id of redundant(inputs, def.own, fixed, direct, excluded())) {
+      def.own.delete(id);
+      const row = rows.find((r) => r.key === id);
+      if (row) row.choice = "inherit";
+    }
+  }
   def.own = regroup(def.own, rules);
   const config =
     mode === "import"
       ? updateConfig(p.config, def, initialRemove, p.sharedExtensions, global)
       : p.config;
-  const final = resolved(upstream, def);
+  const { result: after, expanded } = providers(resolved(direct, def));
+  const final = resolved(after, def);
+  for (const id of final.keys()) if (!setting(id) && !expanded.ids.has(id)) final.delete(id);
   const actual =
-    mode === "import" ? current : new Map([...final].filter(([k]) => setting(k) || current.has(k)));
+    mode === "import"
+      ? current
+      : new Map(
+          [...final].filter(
+            ([k]) => setting(k) || current.has(k) || expanded.installs.some((e) => e.id === k),
+          ),
+        );
   const state = baseline(
     snap,
     item,
     actual,
-    upstream,
+    after,
     def,
     accepted,
     mode === "apply" || force,
@@ -395,5 +436,5 @@ export function compare(
   );
   // A profile sharing Default's extensions can still contribute those as a source.
   if (p.sharedExtensions) for (const [id, v] of item.raw) if (!setting(id)) def.own.set(id, v);
-  return { rows, def, config, final, actual, state, current };
+  return { rows, def, config, final, actual, state, current, expanded, initial };
 }

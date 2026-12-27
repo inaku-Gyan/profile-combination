@@ -7,6 +7,7 @@ import { guide, guideScheme } from "./guide.js";
 import { operate } from "./operation.js";
 import type { Direction } from "./merge.js";
 import { ValidationCommand } from "./diagnostics.js";
+import { builtinIds, desktopProbe } from "./marketplace.js";
 import { desktopRunner } from "./extensions.js";
 import { Session, type Interaction } from "./session.js";
 import type { Environment } from "./snapshot.js";
@@ -84,6 +85,10 @@ async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
     storage,
     extensions,
     application: [...all].filter((k) => !profile.has(k)),
+    builtin: await builtinIds(vscode.env.appRoot),
+    probe: extensions
+      ? () => desktopProbe(extensions, vscode.env.appRoot, process.execPath)
+      : undefined,
     run: extensions
       ? desktopRunner(user, extensions, vscode.env.appRoot, process.execPath)
       : undefined,
@@ -262,11 +267,7 @@ export function activate(context: vscode.ExtensionContext) {
             if (choice) void open(op);
           });
       } else {
-        const missing =
-          outcome.missing?.map(
-            (m) => "Install manually in " + m.profile + " · " + m.extensions.join(", "),
-          ) ?? [];
-        const messages = [...(outcome.warnings ?? []), ...missing];
+        const messages = outcome.warnings ?? [];
         const summary =
           label + " · " + (outcome.results?.length ? "Completed." : "No updates needed.");
         if (messages.length)
