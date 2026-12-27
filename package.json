@@ -3,7 +3,7 @@
   "displayName": "Profile Combination",
   "version": "0.2.0",
   "private": true,
-  "description": "Manage local VS Code profiles with reusable definitions. Apply inherited settings, import local edits and review extension requirements.",
+  "description": "Inherit settings and extension requirements from multiple VS Code profiles. Preview changes and keep local overrides.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -77,35 +77,40 @@
           "type": "string",
           "default": "",
           "scope": "window",
-          "description": "Optional unique ID for this local user profile. Only user settings are read."
+          "description": "Give this profile a unique ID so other profiles can reference it even after a rename. Set it in user settings."
         },
         "profileCombination.sources": {
           "scope": "window",
           "type": "array",
           "default": [],
-          "description": "Ordered sources. Later explicit values take priority. Set [] to manage a profile without any sources.",
+          "description": "Choose the profiles to inherit from in order. Later explicit values take priority. Use [] to manage a target with no sources. Edit in user settings.",
           "items": {
             "type": "object",
             "properties": {
               "builtin": {
                 "type": "string",
+                "description": "Use the built-in Default profile as a read-only source. Add it explicitly to inherit its settings or extensions.",
                 "enum": [
                   "default"
                 ]
               },
               "profile": {
                 "type": "string",
+                "description": "Exact, case-sensitive name of an ordinary source profile.",
                 "minLength": 1
               },
               "id": {
                 "type": "string",
+                "description": "Custom ID declared in the source profile's profileCombination.id setting.",
                 "minLength": 1
               },
               "settings": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Inherit settings from this source."
               },
               "extensions": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "Inherit extension requirements from this source. Install missing extensions manually."
               }
             },
             "required": [
@@ -152,7 +157,7 @@
           "scope": "window",
           "type": "object",
           "default": {},
-          "description": "Local settings rules for this profile. Edit in user settings.",
+          "description": "Choose which settings to override, leave alone or remove in this profile. Edit in user settings.",
           "properties": {
             "ignore": {
               "type": "array",
@@ -172,7 +177,7 @@
                   }
                 ]
               },
-              "description": "Keep these setting names or literal key paths local. Apply and import leave them untouched, even when missing."
+              "description": "Leave these settings untouched, even when absent. Other profiles cannot inherit this profile's values for them. Use a full setting name or an array of literal keys."
             },
             "remove": {
               "type": "array",
@@ -192,11 +197,11 @@
                   }
                 ]
               },
-              "description": "Remove these setting names or literal key paths and block future inheritance."
+              "description": "Delete these settings on apply and block inheritance until you remove the rule. Use a full setting name or an array of literal keys."
             },
             "override": {
               "type": "object",
-              "description": "Settings owned by this profile. Delete an entry to follow the source again."
+              "description": "Set local values that take priority over all sources. Delete an entry and apply to follow the source again."
             }
           },
           "additionalProperties": false
@@ -205,7 +210,7 @@
           "scope": "window",
           "type": "object",
           "default": {},
-          "description": "Local extensions rules for this profile. Edit in user settings.",
+          "description": "Choose which extensions to require, leave alone or remove in this profile. Edit in user settings.",
           "properties": {
             "ignore": {
               "type": "array",
@@ -214,7 +219,7 @@
                 "minLength": 1,
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
               },
-              "description": "Keep these extension IDs local. Apply and import leave them untouched, even when missing."
+              "description": "Leave these extensions installed or absent as they are. Other profiles cannot inherit them from this profile's own list."
             },
             "remove": {
               "type": "array",
@@ -223,7 +228,7 @@
                 "minLength": 1,
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
               },
-              "description": "Remove these extension IDs and block future inheritance."
+              "description": "Request uninstallation on apply and block inheritance. Extensions applied to all profiles cannot be removed here."
             },
             "install": {
               "type": "array",
@@ -232,7 +237,7 @@
                 "minLength": 1,
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
               },
-              "description": "Extension IDs this profile requires. Install missing extensions manually."
+              "description": "Keep these extension requirements even if a source drops them. Install missing extensions manually."
             }
           },
           "additionalProperties": false
@@ -241,7 +246,7 @@
           "scope": "application",
           "type": "object",
           "default": {},
-          "description": "Rules for settings across all profiles. Edit in Default user settings.",
+          "description": "Set merge and ignore rules for all profiles in Default's user settings. These rules also apply to targets that do not inherit from Default.",
           "properties": {
             "ignore": {
               "type": "array",
@@ -261,12 +266,12 @@
                   }
                 ]
               },
-              "description": "Keep these setting names or literal key paths local. Apply and import leave them untouched, even when missing."
+              "description": "Leave these settings untouched in every profile. Local ignore lists can add more settings."
             },
             "mergeRules": {
               "type": "object",
               "default": {},
-              "description": "Merge strategies by full setting name. Use strategy and children for nested overrides.",
+              "description": "Choose replace, shallow or deep by full setting name. Use strategy and children to change how individual keys merge.",
               "additionalProperties": {
                 "oneOf": [
                   {
@@ -293,7 +298,7 @@
                       },
                       "children": {
                         "type": "object",
-                        "description": "Nested rules keyed by literal property names."
+                        "description": "Specify a rule for each child key that needs one. Dots are part of the key."
                       }
                     },
                     "additionalProperties": false
@@ -308,7 +313,7 @@
           "scope": "application",
           "type": "object",
           "default": {},
-          "description": "Rules for extensions across all profiles. Edit in Default user settings.",
+          "description": "Set extension rules for all profiles in Default's user settings. These rules also apply to targets that do not inherit from Default.",
           "properties": {
             "ignore": {
               "type": "array",
@@ -317,7 +322,7 @@
                 "minLength": 1,
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
               },
-              "description": "Keep these extension IDs local. Apply and import leave them untouched, even when missing."
+              "description": "Leave these extensions untouched in every profile. Local ignore lists can add more IDs."
             }
           },
           "additionalProperties": false
@@ -326,13 +331,13 @@
           "type": "string",
           "default": "",
           "scope": "window",
-          "description": "Comparison baseline managed by Profile Combination. May contain readable setting values and sync across devices. Leave unchanged."
+          "description": "Profile Combination uses this field to detect edits. Leave it unchanged. It may contain readable setting values and sync across devices."
         },
         "profileCombination.root": {
           "type": "boolean",
           "default": false,
           "scope": "window",
-          "description": "Use this profile's current settings and installed extensions as a read-only source. A root cannot inherit or define overrides, installs or removals."
+          "description": "Use this profile's current settings and installed extensions as a read-only source. A root can have an ID and ignore rules. Clear sources, overrides, install and remove lists first. Default is already a read-only source."
         }
       }
     }
