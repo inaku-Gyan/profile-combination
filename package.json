@@ -43,9 +43,9 @@
   "contributes": {
     "commands": [
       {
-        "command": "profileCombination.selfCheck",
+        "command": "profileCombination.validate",
         "category": "Profile Combination",
-        "title": "Self Check"
+        "title": "Validate Configuration"
       },
       {
         "command": "profileCombination.manage",

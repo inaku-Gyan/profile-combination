@@ -159,3 +159,17 @@ test("an unreadable registry or binding file reports incomplete checks without e
   expect(findings.filter((x) => x.category === "warning")).toHaveLength(1);
   expect(JSON.stringify(findings)).not.toContain("private-token");
 });
+
+test("an unreadable extension inventory does not expose its contents or block settings-only validation", async () => {
+  const f = await fixture({
+    Base: {},
+    Work: { [prefix + "sources"]: [source("Base", true, true)] },
+    SettingsOnly: sources("Base"),
+  });
+  await writeFile(join(f.profile("Base"), "extensions.json"), '{"secret": malformed}');
+  const { findings } = await validate(f.env);
+  expect(findings).toMatchObject([
+    { category: "blocker", profile: "Work", message: expect.stringContaining("extensions list") },
+  ]);
+  expect(JSON.stringify(findings)).not.toContain("secret");
+});

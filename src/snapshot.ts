@@ -119,7 +119,10 @@ export async function readSnapshot(
       }
       for (const [k, v] of extensionValues(item.installed, global, skipped)) raw.set(k, v);
     } catch (e) {
-      item.extensionIssue = reason(e);
+      item.extensionIssue =
+        e instanceof SyntaxError
+          ? "Cannot parse the installed extensions list for " + p.name + "."
+          : reason(e);
       if (p.id === builtIn) globalIssue = item.extensionIssue;
     }
   }

@@ -2,15 +2,100 @@ const assert = require("node:assert/strict");
 const vscode = require("vscode");
 
 suite("Profile Combination", () => {
-  test("the self-check command activates the extension on demand", async () => {
+  test("configuration validation activates the extension on demand", async () => {
     const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
     assert.ok(extension, "The extension must be discoverable before activation");
     assert.equal(extension.isActive, false);
 
-    const message = await vscode.commands.executeCommand("profileCombination.selfCheck");
+    const result = await vscode.commands.executeCommand("profileCombination.validate");
 
     assert.equal(extension.isActive, true);
-    assert.equal(message, `Profile Combination is running in VS Code ${vscode.version}.`);
+    assert.ok((await vscode.commands.getCommands()).includes("workbench.actions.view.problems"));
+    assert.deepEqual(result, { checked: 3, errors: 0, warnings: 0, blockers: 0 });
+  });
+});
+
+suite("Configuration diagnostics", () => {
+  test("checks unsaved JSON, locates all issues and invalidates stale diagnostics without saving", async () => {
+    const { readFile } = require("node:fs/promises");
+    const { join } = require("node:path");
+    const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
+    assert.ok(extension);
+    const env = await (await extension.activate()).environment();
+    const path = join(env.user, "profiles", "aa11", "settings.json");
+    const uri = vscode.Uri.file(path);
+    const original = await readFile(path, "utf8");
+    const doc = await vscode.workspace.openTextDocument(uri);
+    const editor = await vscode.window.showTextDocument(doc);
+    const diagnostics = () =>
+      vscode.languages.getDiagnostics(uri).filter((d) => d.source === "Profile Combination");
+    const validate = () => vscode.commands.executeCommand("profileCombination.validate");
+    const edit = async (/** @type {string} */ text) => {
+      const range = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+      assert.ok(await editor.edit((e) => e.replace(range, text)));
+    };
+    try {
+      await edit(
+        JSON.stringify(
+          {
+            "profileCombination.sorces": [],
+            "profileCombination.sources": [
+              { profile: "Missing A", settings: true, extensions: false },
+              { profile: "Missing B", settings: false, extensions: true },
+            ],
+          },
+          null,
+          2,
+        ),
+      );
+      assert.ok(doc.isDirty);
+      assert.deepEqual(await validate(), { checked: 3, errors: 2, warnings: 1, blockers: 1 });
+      const issues = diagnostics();
+      assert.equal(issues.length, 4);
+      const locations = issues
+        .filter((d) => d.severity === vscode.DiagnosticSeverity.Error)
+        .map((d) => doc.getText(d.range));
+      assert.deepEqual(locations.sort(), ['"Missing A"', '"Missing B"']);
+      assert.ok(issues.some((d) => d.code === "sync" && d.message.includes("Unsaved")));
+      assert.ok(issues.some((d) => doc.getText(d.range) === '"profileCombination.sorces"'));
+      assert.equal(await readFile(path, "utf8"), original);
+      await edit('{"editor.fontSize":15}');
+      assert.equal(diagnostics().length, 0);
+      assert.deepEqual(await validate(), { checked: 3, errors: 0, warnings: 0, blockers: 1 });
+      assert.equal(diagnostics().length, 1);
+      assert.equal(await readFile(path, "utf8"), original);
+    } finally {
+      await vscode.commands.executeCommand("workbench.action.files.revert");
+    }
+    assert.equal(doc.isDirty, false);
+    assert.equal(diagnostics().length, 0);
+    assert.deepEqual(await validate(), { checked: 3, errors: 0, warnings: 0, blockers: 0 });
+  });
+
+  test("invalidates a report after a closed profile changes on disk", async () => {
+    const { readFile, writeFile } = require("node:fs/promises");
+    const { join } = require("node:path");
+    const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
+    assert.ok(extension);
+    const env = await (await extension.activate()).environment();
+    const path = join(env.user, "profiles", "bb22", "settings.json");
+    const original = await readFile(path, "utf8");
+    const uri = vscode.Uri.file(path);
+    const issues = () =>
+      vscode.languages.getDiagnostics(uri).filter((d) => d.source === "Profile Combination");
+    try {
+      await writeFile(path, '{"profileCombination.sorces":[]}');
+      const report = await vscode.commands.executeCommand("profileCombination.validate");
+      assert.deepEqual(report, { checked: 3, errors: 0, warnings: 1, blockers: 0 });
+      assert.equal(issues().length, 1);
+      // The watcher is registered asynchronously in the desktop process.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    } finally {
+      await writeFile(path, original);
+    }
+    for (let i = 0; i < 100 && issues().length; i++)
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(issues().length, 0);
   });
 });
 
@@ -34,6 +119,14 @@ suite("Desktop profiles", () => {
     const current = async (id = "bb22") => JSON.parse(await readFile(file(id), "utf8"));
     const session = api.session();
     const view = session.view();
+    assert.deepEqual(await vscode.commands.executeCommand("profileCombination.validate"), {
+      checked: 3,
+      errors: 0,
+      warnings: 0,
+      blockers: 0,
+    });
+    assert.equal(api.session(), session);
+    assert.deepEqual(session.view(), view);
     assert.equal(view.plans[0]?.name, "Work", JSON.stringify(view));
     assert.equal(view.plans[0].rows.length, 1);
     await session.handle({ action: "apply" }, { confirm: async () => false });

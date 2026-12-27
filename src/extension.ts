@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { basename, dirname, resolve } from "node:path";
 import * as vscode from "vscode";
 import { check, extensionId, object, reason } from "./config.js";
+import { ValidationCommand } from "./diagnostics.js";
 import { desktopRunner } from "./extensions.js";
 import { Session, type Interaction } from "./session.js";
 import type { Environment } from "./snapshot.js";
@@ -100,6 +101,7 @@ function html(webview: vscode.Webview, root: vscode.Uri) {
 export function activate(context: vscode.ExtensionContext) {
   let panel: vscode.WebviewPanel | undefined;
   let session: Session | undefined;
+  let validation: ValidationCommand | undefined;
   let mode = "manage";
   let busy = false;
   let ready = false;
@@ -160,10 +162,12 @@ export function activate(context: vscode.ExtensionContext) {
     }
   }
   context.subscriptions.push(
-    vscode.commands.registerCommand("profileCombination.selfCheck", () => {
-      const message = "Profile Combination is running in VS Code " + vscode.version + ".";
-      void vscode.window.showInformationMessage(message);
-      return message;
+    vscode.commands.registerCommand("profileCombination.validate", () => {
+      if (!validation) {
+        validation = new ValidationCommand();
+        context.subscriptions.push(validation);
+      }
+      return validation.run(() => desktop(context));
     }),
     vscode.commands.registerCommand("profileCombination.manage", () => open("manage")),
     vscode.commands.registerCommand("profileCombination.sync", () => open("sync")),
