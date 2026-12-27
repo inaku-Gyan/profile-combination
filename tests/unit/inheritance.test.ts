@@ -4,6 +4,7 @@ import { inheritance } from "../../src/inheritance.js";
 import { builtIn, discover } from "../../src/profiles.js";
 import { Session } from "../../src/session.js";
 import { levels } from "../../src/ui/layers.js";
+import { treeHint } from "../../src/ui/tree.js";
 import { fixture, root, source, sources } from "./fixtures.js";
 
 const refs = "profileCombination.sources";
@@ -93,5 +94,25 @@ test("empty and entirely unconfigured inventories have no graph", async () => {
   const f = await fixture({ A: {} });
   const s = await Session.start(f.env);
   expect(s.view().tree).toEqual({ edges: [], issues: [], standalone: [] });
+  expect(treeHint(s.view())).toContain("Use as a target");
   expect(levels([], "all")).toEqual([]);
+});
+
+test("the tree offers a next step for the profiles available on this desktop", async () => {
+  const f = await fixture({ Base: root, Shared: {} });
+  const entries = f.entries.map((e) => ({
+    ...e,
+    useDefaultFlags: { settings: e.name === "Shared" },
+  }));
+  await f.register(entries);
+  const hint = async () => treeHint((await Session.start(f.env)).view());
+  expect(await hint()).toContain("Create a profile");
+
+  await f.register([...entries, { name: "Work", location: "Work" }]);
+  await f.put("Work", sources());
+  expect(await hint()).toContain("Edit definition");
+  await f.put("Work", sources("Missing"));
+  expect(await hint()).toContain("review its configuration");
+  await f.put("Work", sources("Base"));
+  expect(await hint()).toContain("Arrows");
 });

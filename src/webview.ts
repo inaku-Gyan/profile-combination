@@ -41,7 +41,7 @@ let dirty = false;
 let draft: Config;
 let overrideText: string | undefined;
 let editing = false;
-let treeOpen = false;
+let treeOpen = true;
 let filter: Filter = "all";
 let disconnectTree: (() => void) | undefined;
 let enrollment: "root" | "target" | undefined;
@@ -918,15 +918,11 @@ function render(reset = false) {
   disconnectTree?.();
   disconnectTree = undefined;
   const candidate = state.unmanaged.find((p) => p.id === selected);
-  const p =
-    state.profiles.find((x) => x.id === selected) ??
-    state.profiles.find((x) => x.eligible) ??
-    state.profiles.find((x) => !x.builtin) ??
-    state.profiles[0]!;
-  selected = candidate?.id ?? p.id;
-  if (!dirty) {
-    draft = structuredClone(p.config);
-    overrideText = undefined;
+  const profile = state.profiles.find((p) => p.id === selected);
+  if (!candidate && !profile) {
+    selected = "";
+    treeOpen = true;
+    editing = false;
   }
   const main = app.querySelector("main");
   const lastPosition = main?.scrollTop ?? 0;
@@ -947,14 +943,21 @@ function render(reset = false) {
   const side = sidebar();
   let page: HTMLElement;
   if (mode !== "manage") page = review();
-  else if (treeOpen) {
+  else if (!treeOpen && candidate) page = onboard(candidate);
+  else if (!treeOpen && profile) {
+    if (!dirty) {
+      draft = structuredClone(profile.config);
+      overrideText = undefined;
+    }
+    page = manage(profile);
+  } else {
     const tree = treePage(state, selected, select, filter, (next) => {
       filter = next;
       render();
     });
     disconnectTree = tree.disconnect;
     page = tree.page;
-  } else page = candidate ? onboard(candidate) : manage(p);
+  }
   app.append(div("layout", side, page));
   side.scrollTop = sidePosition;
   if (!reset) page.scrollTop = lastPosition;
@@ -985,14 +988,9 @@ window.addEventListener(
       view?: View;
       listings?: Listings;
       mode?: Mode;
-      navigate?: Mode;
     }>,
   ) => {
     const message = event.data;
-    if (message.navigate) {
-      setMode(message.navigate);
-      return;
-    }
     const reset = !!message.mode || !!requestedMode || (!!message.view && dirty);
     busy = false;
     app.inert = false;

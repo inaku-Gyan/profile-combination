@@ -66,7 +66,9 @@ List a source only once per target. Use distinct names even with IDs. If a sourc
 
 In **Edit definition → Sources**, use the arrows to reorder sources. Later explicit values win, then the target’s local choices take priority. A shared ancestor contributes once per resource. For example, Frontend and Backend both inherit a font size of `14` from Base. Frontend sets `16` and Backend keeps following Base. A target that lists Frontend then Backend gets `16`.
 
-Select **Inheritance tree** to trace a setting or extension through the saved relationships. Filter by **Settings** or **Extensions**. The numbers preserve each target’s source order. Select a node to open its details. If you change an icon or edit JSON outside the manager, select **Refresh**.
+**Manage Profiles** opens on **Inheritance tree** with **All** selected. If the manager is already open, the command brings it back with your current view and edits intact. Close the tab and reopen it to start on the full tree again.
+
+Filter by **Settings** or **Extensions** to trace the saved relationships. The numbers show each target’s source order. Select a node to open its details. When you return to **Inheritance tree**, the node you visited is highlighted. If you change an icon or edit JSON outside the manager, select **Refresh**.
 
 ### Change a role or remove a source
 

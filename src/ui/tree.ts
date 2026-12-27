@@ -18,6 +18,18 @@ type Profile = View["profiles"][number];
 type Box = { x: number; y: number; bottom: number; width: number };
 type Wire = { from: HTMLElement; to: HTMLElement; label: HTMLElement; edge: Link; end: boolean };
 
+export function treeHint({ tree, profiles, unmanaged }: View) {
+  if (tree.edges.length)
+    return "Arrows point from a source to its targets. Select a profile to open its details.";
+  if (tree.issues.length)
+    return "Select the affected profile in the sidebar to review its configuration.";
+  if (profiles.some((p) => p.role === "target"))
+    return "Select a target, choose Edit definition and add a source under Sources.";
+  if (unmanaged.some((p) => !p.shared && !p.problems.length))
+    return "Select a profile under Unmanaged, choose Use as a target and save the definition. Then choose Edit definition to add a source.";
+  return "Create a profile with its own settings in VS Code, then select Refresh to find it under Unmanaged.";
+}
+
 // Connect the measured buttons and labels rather than assuming a fixed font,
 // window width or number of sources. The SVG is decorative for screen readers.
 function connect(canvas: HTMLElement, wires: Wire[]) {
@@ -100,7 +112,7 @@ export function treePage(
     "main",
     "",
     div("line heading", el("h2", "", "Inheritance tree"), options),
-    note("Arrows point from a source to its targets. Select a profile to open its details."),
+    note(treeHint(state)),
   );
   for (const issue of tree.issues) page.append(alertBox(issue));
   const canvas = div("tree-canvas");

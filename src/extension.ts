@@ -172,7 +172,6 @@ export function activate(context: vscode.ExtensionContext) {
     if (busy) return;
     if (panel && view === "manage") {
       panel.reveal();
-      await panel.webview.postMessage({ navigate: "manage" });
       return;
     }
     busy = true;
