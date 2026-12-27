@@ -2,11 +2,19 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, createReadStream } from "node:fs";
 import { mkdir, mkdtemp, readdir, lstat, rm, writeFile } from "node:fs/promises";
+import type { IncomingMessage } from "node:http";
+import { get } from "node:https";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { check, isExtension, object } from "./config.js";
-import { cliEnvironment, galleryNetworkArgs, installArguments, inventory } from "./extensions.js";
+import {
+  cliEnvironment,
+  galleryConnectMs,
+  galleryNetworkArgs,
+  installArguments,
+  inventory,
+} from "./extensions.js";
 import { fingerprint } from "./graph.js";
 import { checkDir, readOptional } from "./profiles.js";
 import type { Probe } from "./requirements.js";
@@ -42,9 +50,27 @@ async function replacements(appRoot: string) {
     typeof url === "string" && new URL(url).protocol === "https:",
     "Cannot verify Marketplace replacement policies.",
   );
-  const response = await fetch(url, { signal: AbortSignal.timeout(20000) });
-  check(response.ok, "Cannot verify Marketplace replacements.");
-  const data: unknown = await response.json();
+  // Match the CLI connection policy for this request only. Never change
+  // the shared extension host's networking defaults.
+  const options = {
+    autoSelectFamilyAttemptTimeout: galleryConnectMs,
+    signal: AbortSignal.timeout(20000),
+  };
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    get(url, options, resolve).on("error", reject);
+  });
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of response) {
+    bytes += chunk.length;
+    check(bytes <= 4 * 1024 * 1024, "Oversized Marketplace control manifest.");
+    chunks.push(chunk);
+  }
+  check(
+    response.statusCode === 200 && response.complete,
+    "Cannot verify Marketplace replacements.",
+  );
+  const data: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   check(object(data) && object(data.deprecated), "Invalid Marketplace control manifest.");
   return new Set(
     Object.entries(data.deprecated)

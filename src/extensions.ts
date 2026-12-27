@@ -301,7 +301,10 @@ export function cliEnvironment() {
 }
 // The bundled Node runtime normally gives an address 250 ms before
 // switching families. Long-distance CDN connections can need more time.
-export const galleryNetworkArgs = ["--network-family-autoselection-attempt-timeout=1200"];
+export const galleryConnectMs = 1200;
+export const galleryNetworkArgs = [
+  "--network-family-autoselection-attempt-timeout=" + galleryConnectMs,
+];
 
 export function desktopRunner(
   user: string,
