@@ -315,3 +315,50 @@
 ## Q52 恢复点对应哪一次选择
 
 可以保留本轮选择之前的旧定义，用于撤销整轮同步，或保存本轮已确认、尚未展开继承的定义。用户选择后者。操作成功后替换恢复点，反映用户刚确认的继承、覆盖或排除。恢复点只有一份，不记录各轮操作。
+
+## Q53 上级变化后的恢复结果
+
+比较按上级当前内容重算、用最近确认的各层定义重算和无法还原原值时暂停。用户选择用最近确认的定义重算并预览。如果「通用」原为 14，刚改成 16 还未确认，恢复「工作」得到 14。若「通用」已另行确认为 16，新结果为 16。Default 没有恢复点，采用当前值。恢复的是继承关系及自有内容，无法保证得到旧文件的每一个值。
+
+## Q54 只存定义是否足够
+
+用户提出既然定义足以重算，是否还要指纹。讨论了只存定义、整份结果记一个指纹和按项记录三种方式。若「通用」字号 16，「工作」定义为跟随，实际为 14，仅看定义无法区分还未同步和已同步后手改回 14。整份指纹可以识别存在变动，但难以定位具体改动项。
+
+用户确认恢复点只存定义，另存上次来源结果和落地结果的逐项指纹用于比较。这样可以在部分同步后正确判断同链冲突，保留逐项决策且避免重复询问。指纹不承担数据恢复功能。
+
+## Q55 恢复是否还原控制项
+
+用户选择恢复所选 Profile 的完整定义，连同 `sources`、`exclude` 一起还原，覆盖 Q46 中保留当前继承配置的约定。保留改动过的来源和排除会导致恢复后配置与结果不再一致。全局规则由 Default 提供，不随恢复操作回退。
+
+## Q56 整体计划确认
+
+首版在桌面 UI 宿主中用手动命令合并本机 Profile 的设置和扩展安装清单。支持有序多层继承、共享保护、JSON 配置与图形管理、首次和新增来源批量继承、日常逐项决策、上级预览联动和一次确认。每个普通 Profile 保存自己的定义与指纹，允许账号同步。同链多处直接修改时整批终止，单独预览恢复所选完整定义并重算。
+
+已写好协作指南。其余工作包括本机数据读取、合并算法、扩展增删保护、同步、恢复、图形界面、英文公开文档和隔离验收。运行静态检查、单元测试、VS Code 1.100.0 宿主测试与 VSIX 验证。仅本地提交，不触及个人数据，不推送或发布。
+
+用户指出内置 Default 与用户创建的同名 Profile 可能混淆，要求查清身份与操作范围。整体尚未确认，回到设计讨论。这会影响步骤 2、3、5、6、7、8、9。
+
+### 名称冲突的原生行为与实验
+
+VS Code 以内置 ID `__default__profile__`、`isDefault` 和独立资源位置构造内置项。它排在普通登记项之前，显示名称来自本地化。英文显示 `Default`，简体中文显示「默认」。[原生界面查重](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/contrib/userDataProfile/browser/userDataProfilesEditorModel.ts#L229-L237)和[新建 Profile 服务](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/userDataProfile/common/userDataProfile.ts#L384-L395)按名称精确匹配。英文界面通常阻止创建 `Default`，允许 `default`。其他界面语言下普通项可能使用英文 `Default`。参见[内置身份和顺序](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/userDataProfile/common/userDataProfile.ts#L235-L283)及[简体中文翻译](https://github.com/microsoft/vscode-loc/blob/f2ec9f33e8558c4d98766c64f312382fc985d9e2/i18n/vscode-language-pack-zh-hans/translations/main.i18n.json#L6395-L6397)。
+
+[读取本机登记](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/userDataProfile/common/userDataProfile.ts#L233-L244)时按原名加入普通项，不会对照新语言的内置名称重新查重。例如从简体中文切换到英语后就可能看到两个 Default。还要考虑[账号同步按 ID 更新名称](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/userDataSync/common/userDataProfilesManifestSync.ts#L192-L203)的情况。
+
+扩展管理 CLI 在 [1.100.0](https://github.com/microsoft/vscode/blob/1.100.0/src/cli.ts#L16-L18) 和 [1.151.1](https://github.com/microsoft/vscode/blob/1.151.1/src/cli.ts#L12-L14) 都指定英语。[1.100.0](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/code/node/cliProcessMain.ts#L283-L306) 和 [1.151.1](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/code/node/cliProcessMain.ts#L306-L329) 都在完整列表中取首个名称完全相同的项。省略 `--profile` 则使用内置项。非空名称失联时报错。新版还有[共用 Default 资源的内部 Profile](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/userDataProfile/common/userDataProfile.ts#L282-L303)，核对 CLI 候选时也要考虑。
+
+在 VS Code 1.100.0 的隔离用户目录、扩展目录中预置普通项，使用本项目的 0.0.1 VSIX 检查实际清单。未改动日常安装。该实验验证 CLI 路由，未在图形界面创建同名项。
+
+| 扩展 CLI 的参数                       | 观察到的结果                                                 |
+| ------------------------------------- | ------------------------------------------------------------ |
+| `--profile=Default --locale=zh-cn`    | 安装到内置项，同名普通项 `aa11` 保持空白。卸载也只影响内置项 |
+| `--profile=default`、`--profile=默认` | 各自在对应普通项的清单中安装                                 |
+| `--profile=__default__profile__`      | 命中以这串文字命名的普通项，未按内置 ID 查找                 |
+| `--profile=aa11`、`--profile=DEFAULT` | 列举时报找不到 Profile。前者是目录 ID，后者没有完全同名项    |
+
+## Q57 内置来源如何引用
+
+可将所有来源改为 ID，也可给内置项一个专用字段。用户选择内置项用 `builtin`，普通项用 `profile` 加显示名并在本机核验 ID。手写配置无需查找内部 ID 和本地化名称。管理页明确标注内置项，普通名查找失败时不能回退到内置 Default。
+
+## Q58 重名普通项的处理范围
+
+原提案允许独立设置继续合并，只暂停不安全的扩展增删。用户提出统一禁止重名并确认采用。重名普通项不作为来源和目标，也不允许写状态或恢复。这样避免只完成一半的同步。管理页指出改名位置，无关目标和显式引用的内置项仍然可用。原生 Profile 的新建和改名由 VS Code 自己管理。
