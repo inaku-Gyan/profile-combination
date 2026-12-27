@@ -17,6 +17,7 @@ export class Session {
   private restore = new Set<string>();
   private decisions = new Map<string, Map<string, Selection>>();
   private batch!: Batch;
+  private invalidated = false;
   private results: Result[] = [];
   constructor(snap: Snapshot, recovery = false) {
     this.recovery = recovery;
@@ -28,6 +29,7 @@ export class Session {
   }
   private reset(snap: Snapshot) {
     this.snap = snap;
+    this.invalidated = false;
     this.restore.clear();
     this.decisions.clear();
     this.recalculate();
@@ -48,7 +50,7 @@ export class Session {
     }
   }
   view() {
-    return display(this.snap, this.batch, this.restore, this.results);
+    return display(this.snap, this.batch, this.restore, this.results, this.invalidated);
   }
   async handle(message: unknown, ui: Interaction): Promise<void> {
     check(object(message) && typeof message.action === "string", "Invalid request.");
@@ -78,18 +80,23 @@ export class Session {
         view.canApply && (message.mode === undefined || message.mode === batch.mode),
         "Complete the preview before applying.",
       );
-      await preflight(snap, batch);
-      const recovery = batch.mode === "restore";
-      if (
-        await ui.confirm(
-          recovery ? "Restore the selected profiles?" : "Apply all reviewed changes?",
-          confirmation(batch, view),
-          recovery ? "Restore selected profiles" : "Apply changes",
-        )
-      ) {
-        check(this.batch === batch, "The preview changed. Review it again.");
-        this.results = await apply(snap, batch);
-        this.reset(await snapshot(snap.env));
+      try {
+        await preflight(snap, batch);
+        const recovery = batch.mode === "restore";
+        if (
+          await ui.confirm(
+            recovery ? "Restore the selected profiles?" : "Apply all reviewed changes?",
+            confirmation(batch, view),
+            recovery ? "Restore selected profiles" : "Apply changes",
+          )
+        ) {
+          check(this.batch === batch, "The preview changed. Review it again.");
+          this.results = await apply(snap, batch);
+          this.reset(await snapshot(snap.env));
+        }
+      } catch (error) {
+        if (this.batch === batch) this.invalidated = true;
+        throw error;
       }
       return;
     }

@@ -10,7 +10,9 @@ const api = acquireVsCodeApi();
 const app = document.querySelector<HTMLElement>("#app")!;
 let state: View;
 let selected = "";
-let mode: "manage" | "sync" | "restore" = "manage";
+type Mode = "manage" | View["mode"];
+let mode: Mode = "manage";
+let requestedMode: Mode | undefined;
 let busy = false;
 let error = "";
 let focusId = "";
@@ -51,14 +53,18 @@ function send(action: string, data: Record<string, unknown> = {}) {
   app.inert = true;
   api.postMessage({ action, ...data });
 }
-function setMode(next: typeof mode, id?: string) {
+function setMode(next: Mode, id?: string) {
   if (dirty && next !== "manage") {
     error = "Save or discard your profile edits before reviewing changes.";
     render();
     return;
   }
   const operation = next === "restore" ? "restore" : "sync";
-  if (operation !== state.mode || id) send("mode", { mode: operation, id });
+  if (operation !== state.mode || id) {
+    requestedMode = next;
+    send("mode", { mode: operation, id });
+    return;
+  }
   mode = next;
   error = "";
   window.scrollTo(0, 0);
@@ -364,7 +370,7 @@ function manage(p: Profile) {
         "",
         el("h3", "", "Inheritance"),
         chain(plan),
-        note("Review values and restore inheritance in Sync preview."),
+        note("Review values and restore inheritance in Sync all."),
       ),
     );
   return panel;
@@ -380,7 +386,8 @@ function chain(plan: Plan) {
 }
 function value(x: unknown, key: string) {
   if (x === undefined) return el("span", "muted", "Absent");
-  if (!key.startsWith("[")) return text("Installed");
+  if (!key.startsWith("["))
+    return text(x === "gallery" ? "Installed · Marketplace" : "Installed · manual origin");
   return el("code", "value", JSON.stringify(x));
 }
 function decision(plan: Plan, row: Row) {
@@ -578,6 +585,8 @@ function review() {
         : "Review changes from the top of each inheritance chain. All targets share one confirmation.",
     ),
   );
+  if (state.invalidated)
+    pane.append(alertBox("This preview is no longer valid. Refresh to review the latest changes."));
   if (state.globalExtensions.length)
     pane.append(extensionList("global", "Managed globally by VS Code", state.globalExtensions));
   if (state.errors.length) {
@@ -634,11 +643,12 @@ function review() {
       "primary",
     );
     apply.disabled = !state.canApply;
-    const status = state.errors.length
-      ? "Blocked"
-      : state.pending
-        ? state.pending + " choices remaining"
-        : state.plans.length + (state.plans.length === 1 ? " profile ready" : " profiles ready");
+    const status =
+      state.invalidated || state.errors.length
+        ? "Blocked"
+        : state.pending
+          ? state.pending + " choices remaining"
+          : state.plans.length + (state.plans.length === 1 ? " profile ready" : " profiles ready");
     pane.append(div("footer", text(status), apply));
   }
   return pane;
@@ -683,12 +693,17 @@ function render() {
 }
 window.addEventListener(
   "message",
-  (event: MessageEvent<{ error?: string; view?: View; mode?: typeof mode }>) => {
+  (event: MessageEvent<{ error?: string; view?: View; mode?: Mode }>) => {
     const message = event.data;
     busy = false;
     app.inert = false;
     app.removeAttribute("aria-busy");
     error = message.error ?? "";
+    if (requestedMode && message.view) {
+      mode = requestedMode;
+      window.scrollTo(0, 0);
+    }
+    requestedMode = undefined;
     if (message.mode) mode = message.mode;
     if (message.view) {
       state = message.view;

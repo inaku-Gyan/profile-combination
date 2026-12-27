@@ -82,6 +82,21 @@ function observed(graph: Graph, snap: Snapshot) {
     }
   return seen;
 }
+function requiresGlobalInventory(snap: Snapshot, p: Profile) {
+  return (
+    p.config.exclude.extensions.length || snap.items.get(p.id)?.state?.globalExtensions?.length
+  );
+}
+function checkSourceFiles(graph: Graph, snap: Snapshot) {
+  const root = snap.items.get(graph.root.id)!;
+  for (const p of layers(graph, "settings")) {
+    if (p.id === builtIn || p.sharedSettings) {
+      const previous = root.state?.observed[observedKey(p)];
+      if (previous && Object.keys(previous.result).some(setting))
+        check(snap.items.get(builtIn)!.p.text !== undefined, "Missing settings file for Default.");
+    } else check(p.text !== undefined, "Missing settings file for " + p.name);
+  }
+}
 function direct(graph: Graph, snap: Snapshot) {
   const changed = new Map<string, string[]>();
   const root = snap.items.get(graph.root.id)!;
@@ -89,8 +104,6 @@ function direct(graph: Graph, snap: Snapshot) {
     const local = snap.items.get(p.id)!;
     const previous = local.state ?? root.state?.observed[observedKey(p)];
     if (!previous) continue;
-    if ((p.id === builtIn || p.sharedSettings) && Object.keys(previous.result).some(setting))
-      check(snap.items.get(builtIn)!.p.text !== undefined, "Missing settings file for Default.");
     const edited = previous.content !== settingContent(local.raw);
     const delta = differences(previous.result, digests(local.raw)).filter((k) =>
       setting(k)
@@ -134,7 +147,7 @@ function markConflicts(graph: Graph, snap: Snapshot, rows: Decision[]) {
     if (path) row.conflict = path;
   }
 }
-export function definitions(snap: Snapshot) {
+function definitions(snap: Snapshot) {
   const defs = new Map<string, Definition>();
   for (const [id, item] of snap.items) {
     const { p, raw, state } = item;
@@ -150,7 +163,7 @@ export function definitions(snap: Snapshot) {
   }
   return defs;
 }
-export function extensionProblem(graph: Graph, snap: Snapshot) {
+function extensionProblem(graph: Graph, snap: Snapshot) {
   const p = graph.root;
   if (p.sharedExtensions) return "Extensions are shared with Default.";
   for (const source of [p, ...layers(graph, "extensions")]) {
@@ -159,7 +172,7 @@ export function extensionProblem(graph: Graph, snap: Snapshot) {
   }
   return "";
 }
-export function buildPlan(
+function buildPlan(
   snap: Snapshot,
   graph: Graph,
   defs: Map<string, Definition>,
@@ -171,12 +184,9 @@ export function buildPlan(
   const item = snap.items.get(p.id)!;
   const old = item.state?.sourceOnly ? undefined : item.state;
   const notes = [...item.skipped];
-  const parents = layers(graph, "settings");
-  for (const parent of parents) {
-    if (parent.id !== builtIn && !parent.sharedSettings)
-      check(parent.text !== undefined, "Missing settings file for " + parent.name);
+  checkSourceFiles(graph, snap);
+  for (const parent of layers(graph, "settings"))
     notes.push(...snap.items.get(parent.id)!.skipped.map((x) => parent.name + " · " + x));
-  }
   const block = new Set<Resource>();
   const extIssue = extensionProblem(graph, snap);
   if (extIssue) {
@@ -197,7 +207,15 @@ export function buildPlan(
       notes.push(extIssue);
   }
   const from = combine(graph, defs, old, snap.globalExtensions, waiting);
-  const preview = compare(p.config, item.raw, from, old, selections, block, snap.globalExtensions);
+  const preview = compare(
+    p.config,
+    item.raw,
+    from,
+    item.state,
+    selections,
+    block,
+    snap.globalExtensions,
+  );
   markConflicts(graph, snap, preview.rows);
   const state: State = {
     ...preview.baseline,
@@ -264,7 +282,7 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
         const invalid = invalidExclusions(snap, node.config);
         if (invalid.length)
           batch.errors.set(node.id, invalid.map(globalExclusionMessage).join(" "));
-        if (node.config.exclude.extensions.length && base.extensionIssue)
+        if (base.extensionIssue && requiresGlobalInventory(snap, node))
           batch.errors.set(node.id, "Cannot verify global extensions. " + base.extensionIssue);
       }
       graphs.push(graph);
@@ -333,8 +351,16 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
   }
   const own = defs.get(p.id)!;
   const graph = trace({ ...snap.catalog, profiles }, profiles.get(p.id)!, snap.bindings);
-  for (const profile of graph.order)
-    check(defs.has(profile.id), "Missing recovery point for " + profile.name);
+  checkSourceFiles(graph, snap);
+  const globalIssue = snap.items.get(builtIn)!.extensionIssue;
+  for (const profile of graph.order) {
+    const def = defs.get(profile.id);
+    check(def, "Missing recovery point for " + profile.name);
+    check(
+      !globalIssue || !requiresGlobalInventory(snap, profile),
+      "Cannot verify global extensions. " + globalIssue,
+    );
+  }
   const from = combine(graph, defs, undefined, snap.globalExtensions);
   const final: Units = new Map(from.values);
   for (const key of excluded(own.exclude)) remove(final, key);
@@ -353,7 +379,8 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
   if (issue || !item.state!.tracksExtensions) {
     check(
       !item.state!.tracksExtensions ||
-        (!own.sources.some((s) => s.extensions) &&
+        (p.sharedExtensions &&
+          !own.sources.some((s) => s.extensions) &&
           !differences(item.state!.result, digests(item.raw)).some((k) => !setting(k))),
       issue,
     );

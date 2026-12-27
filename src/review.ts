@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from "node:util";
 import { fingerprint, setting } from "./graph.js";
 import type { Batch, Plan } from "./plan.js";
 import { builtIn } from "./profiles.js";
@@ -16,7 +15,10 @@ function definitionChanges(item: Local, state: State, global: Set<string>) {
     if (global.has(key)) continue;
     const before = old?.own.get(key),
       after = next.own.get(key);
-    if (!isDeepStrictEqual(before, after))
+    if (
+      before !== after &&
+      (before === undefined || after === undefined || fingerprint(before) !== fingerprint(after))
+    )
       changes.push({ key, label: showKey(key), before, after });
   }
   return {
@@ -40,7 +42,13 @@ function recoveryProblem({ p, state }: Local) {
   return "";
 }
 
-export function display(snap: Snapshot, batch: Batch, restore: Set<string>, results: Result[]) {
+export function display(
+  snap: Snapshot,
+  batch: Batch,
+  restore: Set<string>,
+  results: Result[],
+  invalidated: boolean,
+) {
   const name = (id: string) => snap.items.get(id)?.p.name ?? id;
   const affected = new Set(batch.conflicts.flatMap((c) => c.path));
   return {
@@ -82,7 +90,8 @@ export function display(snap: Snapshot, batch: Batch, restore: Set<string>, resu
       ...definitionChanges(snap.items.get(id)!, state, snap.globalExtensions),
     })),
     pending: batch.pending,
-    canApply: !batch.pending && !batch.errors.size && batch.plans.length > 0,
+    invalidated,
+    canApply: !invalidated && !batch.pending && !batch.errors.size && batch.plans.length > 0,
     errors: [...batch.errors].map(([id, message]) => ({ id, name: name(id), message })),
     results,
     conflicts: batch.conflicts.map((c) => ({ path: c.path.map(name), key: showKey(c.key) })),

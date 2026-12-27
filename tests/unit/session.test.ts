@@ -156,9 +156,11 @@ test("Default rule changes do not cause conflicts and a missing Default file can
   await f.put("Work", { ...(await f.get("Work")), local: 42 });
   expect(preview(await snapshot(f.env)).conflicts).toHaveLength(0);
   await unlink(f.path("Default"));
-  const b = preview(await snapshot(f.env));
-  expect(b.plans).toEqual([]);
-  expect(b.errors.get("Work")).toContain("Missing settings file");
+  const missing = await snapshot(f.env);
+  for (const b of [preview(missing), preview(missing, { restore: new Set(["Work"]) })]) {
+    expect(b.plans).toEqual([]);
+    expect(b.errors.get("Work")).toContain("Missing settings file");
+  }
 });
 
 test("a shared extension list does not count as a direct edit or become a removal on restore", async () => {

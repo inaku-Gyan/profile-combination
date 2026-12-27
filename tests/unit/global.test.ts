@@ -109,3 +109,55 @@ test("legacy state keeps verified ownership and asks about an unknown ordinary I
   expect(b.pending).toBe(0);
   expect(b.plans.every((p) => !p.ops.actions.length)).toBe(true);
 });
+test("a former source keeps its own globally provided IDs when becoming a target", async () => {
+  const f = await group();
+  await f.putList("Default", [shared]);
+  await f.putList("Base", []);
+  const sharedOnly = await snapshot(f.env);
+  await apply(sharedOnly, preview(sharedOnly));
+  await f.put("Base", {
+    ...(await f.get("Base")),
+    "profileCombination.sources": [source("Empty")],
+  });
+  const target = await snapshot(f.env);
+  const sync = preview(target);
+  expect(sync.pending).toBe(0);
+  expect((await apply(target, sync)).every((r) => r.ok)).toBe(true);
+  expect(decode(await f.get("Base"))?.definition.own.get(id)).toBe("gallery");
+  await f.putList("Default", []);
+  const back = preview(await snapshot(f.env));
+  expect(back.plans.find((p) => p.item.p.id === "Base")?.rows[0]).toMatchObject({
+    key: id,
+    choice: undefined,
+    restoreOwn: true,
+  });
+  expect(f.run).not.toHaveBeenCalled();
+});
+
+test("removing an inherited ID from both inventories is a single compatible review", async () => {
+  const f = await group();
+  await f.putList("Base", []);
+  await f.putList("Child", []);
+  const batch = preview(await snapshot(f.env));
+  expect(batch.conflicts).toEqual([]);
+  const child = batch.plans.find((p) => p.item.p.id === "Child")!;
+  expect(child.rows).toMatchObject([
+    { key: id, localChange: true, sourceChange: true, choice: undefined },
+  ]);
+  expect(child.ops.actions).toEqual([]);
+});
+test("a missing global inventory cannot erase a recorded personal requirement", async () => {
+  const f = await group();
+  await f.putList("Default", [shared]);
+  const before = await snapshot(f.env);
+  await apply(before, preview(before));
+  await f.put("Own", { ...(await f.get("Own")), "profileCombination.sources": [source("Base")] });
+  await writeFile(join(f.extensions, "extensions.json"), "{");
+  const unreadable = await snapshot(f.env);
+  for (const batch of [preview(unreadable), preview(unreadable, { restore: new Set(["Own"]) })]) {
+    expect(batch.errors.get("Own")).toContain("global extensions");
+    await expect(apply(unreadable, batch)).rejects.toThrow();
+  }
+  expect(decode(await f.get("Own"))?.definition.own.has(id)).toBe(true);
+  expect(f.run).not.toHaveBeenCalled();
+});

@@ -116,6 +116,7 @@ test.each(["before", "during", "new target", "global scope"])(
       });
     await expect(panel.handle({ action: "apply" }, api)).rejects.toThrow(/changed/);
     expect(api.confirm).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
+    expect(panel.view().canApply).toBe(false);
     expect(run).not.toHaveBeenCalled();
     expect(await f.get("Work")).toEqual(extendsBase);
     expect(await f.get("Base")).toEqual({});
@@ -208,4 +209,72 @@ test("standalone restore is empty by default, cannot fall through, and only rest
   );
   expect(await f.get("Base")).toEqual(base);
   expect((await f.get("Empty"))[stateKey]).toBeUndefined();
+});
+test("an interrupted restore reports the first install and keeps the previous checkpoint", async () => {
+  const f = await fixture({ Base: { font: 14 }, Work: sources("Base"), Study: sources("Base") });
+  const list = path(f.profile("Work"));
+  await writeFile(list, JSON.stringify(tools));
+  const first = await snapshot(f.env);
+  await apply(first, preview(first));
+  await writeFile(list, "[]");
+  const work = { ...(await f.get("Work")), font: 18 };
+  const study = { ...(await f.get("Study")), font: 20 };
+  await f.put("Work", work);
+  await f.put("Study", study);
+  const run = vi.fn(async () => {
+    if (run.mock.calls.length === 2) throw new Error("Second install failed");
+    await writeFile(list, JSON.stringify(tools.slice(0, 1)));
+  });
+  const env = { ...f.env, run };
+  const now = await snapshot(env);
+  const request = { restore: new Set(["Work", "Study"]) };
+  const results = await apply(now, preview(now, request));
+  expect(results).toMatchObject([
+    { name: "Work", ok: true, message: "Completed · Install pub.first" },
+    { name: "Work", ok: false, message: expect.stringMatching(/Failed.*pub.second/) },
+    { name: "Work", ok: false, message: expect.stringMatching(/^Not run/) },
+    { name: "Study", ok: false, message: expect.stringMatching(/^Not run/) },
+    { name: "Local profiles", ok: false, message: expect.stringMatching(/^Not run/) },
+  ]);
+  expect(await f.get("Work")).toEqual(work);
+  expect(await f.get("Study")).toEqual(study);
+  const retry = preview(await snapshot(env), request);
+  expect(retry.plans[0]?.ops.actions).toEqual([{ id: "pub.second", install: true }]);
+});
+
+test("a changed source invalidates the entire restore, even if its original value returns", async () => {
+  const f = await fixture({ Base: { font: 14 }, Work: sources("Base"), Study: sources("Base") });
+  const s = await snapshot(f.env);
+  await apply(s, preview(s));
+  const base = await f.get("Base");
+  const work = { ...(await f.get("Work")), font: 18 };
+  await f.put("Work", work);
+  const panel = await Session.start(f.env, true);
+  const api = ui();
+  for (const id of ["Work", "Study"])
+    await panel.handle({ action: "restore", id, checked: true }, api);
+  api.confirm.mockImplementationOnce(async () => {
+    await f.put("Base", { ...base, font: 17 });
+    return true;
+  });
+  await expect(panel.handle({ action: "apply", mode: "restore" }, api)).rejects.toThrow(/changed/);
+  await f.put("Base", base);
+  await expect(panel.handle({ action: "apply", mode: "restore" }, api)).rejects.toThrow();
+  expect(api.confirm).toHaveBeenCalledTimes(1);
+  expect(await f.get("Work")).toEqual(work);
+  await panel.handle({ action: "refresh" }, api);
+  expect(panel.view().plans).toHaveLength(0);
+});
+test("a checkpoint exclusion requires a readable global inventory on restore", async () => {
+  const f = await fixture({
+    Base: {},
+    Work: { ...sources("Base"), [exclusion]: { extensions: ["pub.first"] } },
+  });
+  const s = await snapshot(f.env);
+  await apply(s, preview(s));
+  await f.put("Work", { ...(await f.get("Work")), [exclusion]: undefined });
+  await writeFile(path(f.extensions), "{");
+  const b = preview(await snapshot(f.env), { restore: new Set(["Work"]) });
+  expect(b.errors.get("Work")).toContain("global extensions");
+  expect(b.plans).toEqual([]);
 });

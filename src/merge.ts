@@ -124,11 +124,13 @@ export function compare(
   config: Config,
   raw: Units,
   from: Contribution,
-  previous: Baseline | undefined,
+  recorded: (Baseline & { sourceOnly?: boolean }) | undefined,
   selected: Map<string, Selection> = new Map(),
   blocked: Set<Resource> = new Set(),
   globalExtensions: ReadonlySet<string> = new Set(),
 ): Preview {
+  // A former source gets first-sync choices, but still owns its pre-sharing extensions.
+  const previous = recorded?.sourceOnly ? undefined : recorded;
   const local = new Map(raw);
   const source = new Map(from.values);
   // A path may exclude a property inside an otherwise indivisible replacement value.
@@ -148,7 +150,7 @@ export function compare(
   );
   // Never let a choice for one child change the preview or the defaults of its siblings.
   const mask = new Set(configured);
-  const previouslyGlobal = new Set(previous?.globalExtensions);
+  const previouslyGlobal = new Set(recorded?.globalExtensions);
   const final = new Map(local);
   const own = new Map<string, unknown>();
   const rows: Decision[] = [];
@@ -168,7 +170,7 @@ export function compare(
   for (const key of keys) {
     if (globalExtensions.has(key)) {
       mask.delete(key);
-      if (previous?.definition.own.has(key)) own.set(key, previous.definition.own.get(key));
+      if (recorded?.definition.own.has(key)) own.set(key, recorded.definition.own.get(key));
       continue;
     }
     if (!active.has(key) && [...active].some((other) => within(key, other) || within(other, key)))
@@ -194,7 +196,7 @@ export function compare(
     const sourceChange = !!previous && !resumed && sourceChanges.has(key);
     const ex = [...configured].find((x) => within(key, x));
     const wasExcluded = [...previousMask].some((x) => within(key, x));
-    const existingOwn = previous?.definition.own.has(key) ?? false;
+    const existingOwn = recorded?.definition.own.has(key) ?? false;
     const both = local.has(key) && source.has(key);
     const same = both && localHashes[key] === sourceHashes[key];
     const first = !previous;
@@ -292,7 +294,7 @@ export function compare(
         mask.delete(key);
       }
       if (choice === "override") {
-        const kept = restoreOwn ? previous!.definition.own.get(key) : value;
+        const kept = restoreOwn ? recorded!.definition.own.get(key) : value;
         own.set(key, kept);
         if (restoreOwn) final.set(key, kept);
       } else if (offered === undefined) final.delete(key);

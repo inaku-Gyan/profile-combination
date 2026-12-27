@@ -148,25 +148,25 @@ export function globalExclusionMessage(id: string) {
 export function sourceUpdate(snap: Snapshot, id: string) {
   const item = snap.items.get(id)!;
   const old = item.state;
-  if (item.extensionIssue && old && Object.keys(old.result).some((k) => !k.startsWith("["))) return;
+  if (item.extensionIssue && old?.tracksExtensions) return;
   const next = sourceState(item, snap.globalExtensions);
-  if (
-    old?.globalExtensions &&
-    fingerprint([
-      old.result,
-      [old.definition.sources, old.definition.exclude],
-      old.globalExtensions,
-    ]) ===
-      fingerprint([
-        next.result,
-        [next.definition.sources, next.definition.exclude],
-        next.globalExtensions,
-      ])
-  )
-    return;
+  if (old && sourceSignature(old) === sourceSignature(next)) return;
   return next;
 }
-export function sourceState(item: Local, globalExtensions: ReadonlySet<string>): State {
+
+function sourceSignature(state: State) {
+  const { own, sources, exclude } = state.definition;
+  return fingerprint({
+    own: Object.fromEntries(own),
+    sources,
+    exclude,
+    globalExtensions: state.globalExtensions,
+    tracksExtensions: state.tracksExtensions,
+    result: state.result,
+  });
+}
+
+function sourceState(item: Local, globalExtensions: ReadonlySet<string>): State {
   const { p, raw } = item;
   const own = new Map(raw);
   const previous = item.state?.definition.own;

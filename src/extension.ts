@@ -147,7 +147,10 @@ export function activate(context: vscode.ExtensionContext) {
             mode: initial ? mode : undefined,
           });
         } catch (error) {
-          await current.webview.postMessage({ error: reason(error) });
+          await current.webview.postMessage({
+            error: reason(error),
+            view: object(message) && message.action === "apply" ? session?.view() : undefined,
+          });
         } finally {
           busy = false;
         }

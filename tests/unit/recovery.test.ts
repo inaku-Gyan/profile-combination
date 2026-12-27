@@ -168,3 +168,15 @@ test("recovery re-evaluates local values and source definitions using today's me
   expect((await f.get("B")).options).toEqual({ remote: 1, personal: 2 });
   expect((await f.get("B")).other).toBeUndefined();
 });
+test("recovery cannot verify an unreadable independent inventory even when it used to be empty", async () => {
+  const f = await fixture({ A: { font: 14 }, B: sources("A") });
+  const initial = await snapshot(f.env);
+  await apply(initial, preview(initial));
+  await f.put("B", { ...(await f.get("B")), font: 18 });
+  await writeFile(join(f.profile("B"), "extensions.json"), "{");
+  const current = await snapshot(f.env);
+  const repair = preview(current, restore("B"));
+  expect(repair.errors.get("B")).toMatch(/extensions list/);
+  await expect(apply(current, repair)).rejects.toThrow();
+  expect((await f.get("B")).font).toBe(18);
+});
