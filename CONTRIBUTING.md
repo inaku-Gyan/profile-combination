@@ -1,0 +1,46 @@
+# Contributing to Profile Combination
+
+For installation and everyday use, see the [user guide](README.md). To report a problem, include the VS Code version, operating system, steps to reproduce and the expected and actual results. Use fictional profile names and settings. Omit `profileCombination.state`, which can contain earlier setting values.
+
+## Development
+
+Install [Vite+](https://viteplus.dev/guide/) and clone the repository. The project pins Node.js 26.15.1, pnpm 12.31.0 and Vite+ 1.12.0. Run these commands from the repository root.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check
+pnpm test
+```
+
+Open the folder in VS Code and press **F5**. The **Run Profile Combination** configuration builds the extension and launches an Extension Development Host. Its user data and installed extensions live under `.vscode-test/development/`. Create sample profiles there and run **Profile Combination: Validate Configuration** to activate the extension. You can set breakpoints in `src/extension.ts`.
+
+Run `pnpm watch` in another terminal for repeated builds. After a rebuild, run **Developer: Reload Window** in the development host. Use synthetic data and isolated directories for all tests, including CLI subprocesses.
+
+### Build and test
+
+| Command               | Purpose                                                                          |
+| --------------------- | -------------------------------------------------------------------------------- |
+| `pnpm fmt`            | Format files with Oxfmt.                                                         |
+| `pnpm check`          | Check formatting, lint rules and TypeScript types.                               |
+| `pnpm test`           | Run the unit tests with Vitest.                                                  |
+| `pnpm build`          | Bundle the extension host and webview with source maps.                          |
+| `pnpm test:extension` | Build and run the integration suite in an isolated VS Code 1.100.0 desktop host. |
+| `pnpm package`        | Build a versioned VSIX in the repository root without source maps.               |
+
+Run `pnpm check` and `pnpm test` for code changes. Run the host suite for changes to activation, the VS Code API integration or bundled assets. Its first run downloads the minimum supported VS Code version under `.vscode-test/`. On headless Linux, install Xvfb and use `xvfb-run -a pnpm test:extension`.
+
+The development version of Node.js is newer than the runtime in VS Code 1.100. Keep host code compatible with the minimum version, leave `vscode` external and bundle runtime dependencies. The VSIX contains the host entry point, webview script, stylesheet, manifest, user guide, license and third-party notices.
+
+[CI](.github/workflows/ci.yml) runs for pull requests and pushes to `main`. It installs locked dependencies, runs the checks and both test suites, packages the extension and compares the executable assets, stylesheet and notices in the archive with the build.
+
+## Publish a release
+
+**Pushing a new version tag starts a public release.** Use `pnpm package` for local testing. The following steps are for maintainers publishing an approved version.
+
+1. Set `version` in `package.json` to the intended release number. Commit the change, push it to `main` and check that CI passes on that commit.
+2. From that commit, run `pnpm check:tag v1.2.3`, substituting the intended tag. The part after `v` must match the manifest exactly. Use three numeric components without extra leading zeros, prerelease suffixes or build metadata.
+3. Verify the commit with `git log -1`. Create the matching tag with `git tag v1.2.3` and push only that tag with `git push origin v1.2.3`. Substitute the same version in both commands.
+4. Follow the [Release workflow](.github/workflows/release.yml). It checks the tag and runs CI again to produce a verified VSIX. The Marketplace job publishes it through Trusted Publishing (OIDC). After the Marketplace accepts it, the GitHub job creates a release with generated notes and attaches that same VSIX.
+5. Verify the version on the [Marketplace](https://marketplace.visualstudio.com/items?itemName=inaku-Gyan.profile-combination) and the downloadable VSIX on [GitHub Releases](https://github.com/inaku-Gyan/profile-combination/releases).
+
+If only the GitHub Release job fails, check for an incomplete draft or a partially uploaded asset. Resolve any conflict, then select **Re-run failed jobs** on the original run. This reuses the verified VSIX and skips the successful Marketplace upload.

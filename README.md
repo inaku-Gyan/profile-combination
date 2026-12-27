@@ -1,169 +1,146 @@
 # Profile Combination
 
-Combine settings and installed extensions from several local [VS Code profiles](https://code.visualstudio.com/docs/configure/profiles). For example, use the editor settings from **Base**, add the tools from **Python**, and keep a different font size in **Work**. Review the result before changing any profile.
+Combine settings and extensions from several [VS Code profiles](https://code.visualstudio.com/docs/configure/profiles). For example, give **Work** the editor settings from **Base** and the extensions from **Python**, while keeping Work's own color theme.
 
-Profile Combination runs on desktop VS Code 1.100 or later. Sync is manual. Opening a window, editing a source or saving a configuration never starts a sync.
+**Sync is manual.** Change a setting in Base once, then preview the effect on every profile that inherits it. You choose which profiles to update, even when they're closed.
 
-## Try it
+[Install from the VS Code Marketplace](https://marketplace.visualstudio.com/items?itemName=inaku-Gyan.profile-combination) · [Download a VSIX](https://github.com/inaku-Gyan/profile-combination/releases/latest) · [Build from source](CONTRIBUTING.md#development)
 
-1. For this development build, install a [locally built VSIX](#development) with **Extensions: Install from VSIX...**.
-2. In VS Code's Profiles editor, create an ordinary profile called **Base**. Set a user preference such as font size. Create another profile called **Work** with its own settings.
-3. Run **Profile Combination: Manage Profiles**. Select **Work**, add **Base** as a source, select **Settings** and clear **Extensions**. Choose **Save configuration**.
-4. Run **Profile Combination: Validate Configuration**. Address any reported errors, then open **Sync preview** or run **Profile Combination: Sync Profiles**. All configured targets start selected. You can include closed profiles or narrow the selection. Check the local profile names, source values and any skipped items.
-5. Resolve outstanding choices, then select **Apply changes** and confirm once. Cancel to leave profiles and comparison data untouched. A configuration you explicitly saved in step 3 remains saved.
-6. Change Base's font size, run **Sync Profiles** again and choose **Inherit** for Work. Choose **Override** instead to keep Work's current value.
+Requires desktop VS Code 1.100 or later. For a downloaded VSIX, run **Extensions: Install from VSIX...** from the Command Palette.
 
-Save open user settings editors before reviewing. If you edit JSON while the panel is open, choose **Refresh** to reload it and discard pending review choices.
+## Try it with one setting
 
-## Validate configuration
+**Base** is the source that provides a setting. **Work** is the target that inherits it.
 
-Run **Profile Combination: Validate Configuration** from the Command Palette to check Default and every ordinary local profile, including closed profiles and profiles without sources. The command uses unsaved user `settings.json` edits in this window and reads other files from disk. Save changes in the management page first if you want to include those changes.
+1. In the VS Code Profiles editor, create **Base** and **Work**, each with its own settings. In Base, set **Editor: Font Size** to `16` in user settings. Leave it unset in Work. Save any open settings files.
+2. In a window with the extension installed, run **Profile Combination: Manage Profiles** from the Command Palette. Select **Work** on the left. Under **Sources**, select **Base** and click **Add source**.
+3. Keep **Settings** checked and clear **Extensions**. Click **Save configuration**. This saves the relationship. Work's font size hasn't changed yet.
+4. Click **Preview sync**. All configured targets start selected. Leave only **Work** checked. Expand **New · inherit together** to see `editor.fontSize` from Base.
 
-| Result              | Example                                                                                                | What to do                                                                                        |
-| ------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
-| Configuration error | Malformed JSONC, a damaged recovery point, duplicate IDs, a missing source or an inheritance cycle     | Correct the file or update the reference in **Manage Profiles**.                                  |
-| Warning             | A misspelled `profileCombination.*` key or `mergeRules` in a regular profile                           | Check the spelling or move the setting to the appropriate profile.                                |
-| Sync blocker        | An unsaved file, direct edits along one inheritance path or an unavailable CLI required for an install | Save the file, review the conflict in **Sync Profiles** or check your local VS Code installation. |
+> **Before you confirm**, review the profiles under **Comparison state only**. They receive just the [recovery data](#recovery-and-privacy), which can include previous settings and sync across devices.
 
-The notification summarizes the results. Choose **Show Problems** to jump to a field or **Show Report** to see the full list in the **Profile Combination** Output channel, including issues that have no file location. Editing a checked file clears the previous diagnostics. Run the command again to recheck.
+Click **Apply changes** and **Confirm**. Open **Manage** → **Work** → **Open JSON** to see `"editor.fontSize": 16` in Work's user settings. Canceling instead skips the sync and keeps the source list you saved.
 
-Validation is read-only. It leaves your settings, local bindings, recovery points, installed extensions and pending sync choices untouched. Ordinary VS Code settings are checked for JSONC structure only. Unused exclusions and routine changes awaiting a sync decision are valid. Sync performs its own checks before applying changes.
+## Review the next change
 
-## What gets merged
+Change the font size in **Base** to `18`, save it and run **Profile Combination: Sync Profiles**. The preview shows Work's current value beside Base's new value.
 
-Each source contributes settings, extensions or both. Later explicit values take priority. Sources may inherit from other profiles. A common ancestor contributes once per resource. An exclusion in a later branch can remove an earlier contribution. A subsequent explicit value can bring it back.
+| Choose               | Result in Work                                                                                             |
+| -------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Inherit**          | Use `18` and follow Base in future reviews.                                                                |
+| **Override**         | Keep `16` as Work's own setting.                                                                           |
+| **Delete & exclude** | Remove Work's font size and block inheritance for that setting. Other VS Code settings scopes still apply. |
 
-On first sync, expand **New** to inspect source-only items, which default to inheritance. Target-only items and identical values stay local. Only settings with different values on both sides need a choice. Brand-new items from a newly added source also support batch inheritance.
+Choose an action for each change, then confirm the batch once. To follow Base again later, expand **Unchanged · manage overrides** and choose **Restore inheritance**.
 
-For subsequent edits, make a choice for each changed item. Review parents first. A parent decision updates dependent previews and clears only choices whose inputs changed.
+## Combine several profiles
 
-| Choice               | Effect on the selected target                                                                                   |
-| -------------------- | --------------------------------------------------------------------------------------------------------------- |
-| **Inherit**          | Use the merged source value or installation. If an inherited item has lost its last source, accept its removal. |
-| **Override**         | Keep the current setting or installed extension as a local item.                                                |
-| **Delete & exclude** | Remove the item and record an exclusion to keep it out of subsequent merges.                                    |
+In **Manage**, choose **Settings**, **Extensions** or both for each source. Use the arrows to reorder them. When two sources set the same key, the later explicit value wins. Work's local overrides take priority over both.
 
-Expand **Unchanged** to review existing decisions or restore inheritance. Removing the last source, including removing the sources key from a valid file, offers to clean up previously inherited items. A missing source, broken file, changed identity or circular reference pauses affected targets.
+- **First sync.** Source-only items default to **Inherit**. Items unique to Work stay local. Matching values and extensions installed in both profiles appear under **Already present · keep local**. You can change these defaults. Review differing values and exclusions that conflict with local items.
+- **Adding a source.** Accept entirely new items together. Existing overrides and exclusions still apply.
+- **Removing a source.** Review items that lost their last source. Choose **Inherit** to accept their removal or **Override** to keep them locally.
 
-### Extensions
+A source can also inherit from other profiles. Shared ancestors contribute once per resource. A later exclusion removes an earlier contribution until another profile explicitly adds it back. Review parents first. Changing a parent's decision reopens only the affected choices downstream.
 
-The preview compares installed IDs, including disabled extensions. Versions, release channels and enablement stay as they are. A newly installed extension may be enabled even when it was disabled in a source.
+### Configure in JSON
 
-Only confirmed Marketplace items are eligible for automatic installation after approval. The local VS Code CLI selects a compatible stable version. Review the full IDs before confirming. Install local VSIX files and extensions with an unknown origin yourself. The extension checks dependencies and nested extension packs before uninstalling anything. It protects shared items, built-ins, itself and any pack members you did not agree to remove.
-
-### Scope
-
-- The built-in Default profile can be a source. Targets need independent settings. If a target shares extensions with Default, only its independent settings can be merged.
-- Known application-wide settings and items applied to all profiles are skipped. Ordinary settings are processed as raw JSONC values, including settings from extensions missing in the current window.
-- Keyboard shortcuts, snippets, tasks, prompts, MCP servers, language models, UI state and private extension data are outside this version's scope.
-- In a remote window the local UI host operates on the desktop machine. Remote extensions and workspace settings do not control the operation. If the local registry, installation directory or CLI cannot be verified, affected operations are unavailable.
-- Profile discovery relies on VS Code's internal on-disk layout. The extension reads registration and extension manifests and never edits them directly. VS Code manages extension changes.
-
-## Configure in JSON
-
-Use **Open JSON** in the management page or edit the profile's user `settings.json`. The graphical editor and JSON use the same configuration. To give **Base** a stable, optional reference across renames, add this setting to Base.
-
-```json
-{
-  "profileCombination.id": "base"
-}
-```
-
-In Work, use the built-in settings, overlay Base's settings, and get installed extensions from Python.
+Choose **Open JSON** to edit the same user `settings.json` that **Manage** updates. If you have a profile named **Python**, add or update these keys in Work. Work takes settings from Base and extensions from Python. If both Base and Work specify a theme, choose **Override** in the preview to keep Work's theme.
 
 ```json
 {
   "profileCombination.sources": [
-    { "builtin": "default", "settings": true, "extensions": false },
-    { "id": "base", "settings": true, "extensions": false },
+    { "profile": "Base", "settings": true, "extensions": false },
     { "profile": "Python", "settings": false, "extensions": true }
   ],
   "profileCombination.exclude": {
     "settings": [
-      "editor.fontSize",
+      "editor.minimap.enabled",
       ["files.exclude", "**/*.js"],
       ["[python]", "editor.formatOnSave"]
     ],
-    "extensions": ["example.unwanted"]
+    "extensions": ["eamodio.gitlens"]
   }
 }
 ```
 
-Choose exactly one reference per source. `builtin` selects the built-in profile, `id` uses the custom setting, and `profile` matches an ordinary display name exactly. A missing reference never falls back to another form. Keep custom IDs unique when copying profiles. If you recreate a source under the same name, verify its identity using **Review binding**.
+Use `profileCombination.exclude` to skip a whole setting, a path inside a setting or an extension ID. Include both resource switches for each source and set at least one to `true`. List each source once, using exactly one reference.
 
-The extension CLI resolves names case-sensitively. The exact name `Default` is reserved even in a translated interface. Rename duplicate ordinary profiles in VS Code before using them. A lowercase `default` is a distinct name. A custom ID cannot bypass these checks.
+| Reference              | What it selects                                                                                              |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `"profile": "Base"`    | An ordinary profile by its exact, case-sensitive display name.                                               |
+| `"id": "base"`         | A profile with `"profileCombination.id": "base"` in its own user settings. This reference survives a rename. |
+| `"builtin": "default"` | The built-in Default profile, even if new windows open with a different profile.                             |
 
-### Merge rules
+Setting `profileCombination.sources` to `[]` or removing the key ends inheritance and offers a cleanup preview. A missing settings file or an unresolved source pauses the affected sync.
 
-Edit the application-wide `profileCombination.mergeRules` in Default's user settings. The following example uses a hypothetical extension setting called `example.options`.
+### Choose how settings merge
+
+If Base hides `**/dist` and Work hides `**/build`, you can keep both patterns. The built-in rule for `files.exclude` lets you review each pattern separately.
+
+| Strategy  | What you review together                                            | Built-in use                                                    |
+| --------- | ------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `replace` | The entire setting                                                  | Default for most settings                                       |
+| `shallow` | Each direct child, such as one named terminal and all its arguments | File patterns and associations, save actions, terminal profiles |
+| `deep`    | Each nested property                                                | Workbench colors                                                |
+
+Set `profileCombination.mergeRules` in the **Default** profile's user settings to change the rules for all profiles. This example groups file associations into one choice and treats all the colors for one theme as a unit.
 
 ```json
 {
   "profileCombination.mergeRules": {
-    "files.exclude": "shallow",
-    "example.options": {
+    "files.associations": "replace",
+    "workbench.colorCustomizations": {
       "strategy": "deep",
       "children": {
-        "runner": "replace",
-        "ui.palette": "shallow"
+        "[Default Dark Modern]": "replace"
       }
     }
   }
 }
 ```
 
-- `replace` keeps the whole value together. This is the fallback for unknown settings.
-- `shallow` merges direct properties. File patterns, save actions and terminal profiles use it by default. A named terminal's program and arguments stay together.
-- `deep` merges objects recursively. Workbench colors use it by default.
+Use literal keys in `children` and exclusion paths. Dots stay in the key. Language blocks such as `[javascript]` and `[typescript][javascript]` stay separate and use the same rules. Arrays, scalars, explicit `null` and changes of type replace the entire value.
 
-Arrays, scalar values, type changes and explicit `null` replace the whole value. Dots in a property such as `ui.palette` are literal. Language blocks such as `[javascript]` and `[typescript][javascript]` stay separate.
+## What sync can change
+
+- **Local profiles** — Default is a source only. Targets need independent settings. A target sharing Default's extensions can inherit settings only. In WSL, SSH and container windows, sync runs on the desktop computer. Workspace settings and remote installations stay untouched.
+- **User settings** — Sync skips known application-wide and shared items. It leaves shortcuts, snippets, tasks, prompts, MCP servers, language models, UI state and private extension data alone.
+- **Installed extensions** — Sync compares IDs, including disabled extensions. It preserves existing versions, channels and enablement. A new install uses a compatible stable Marketplace version and may be enabled even if the source copy is disabled.
+
+Review extension IDs before confirming. The local VS Code CLI handles changes. Local VSIX files and extensions of unknown origin require manual installation. Sync protects built-ins, shared extensions and Profile Combination itself. It skips removals that could break dependencies or affect unapproved extension pack members.
+
+## Validate configuration
+
+Run **Profile Combination: Validate Configuration** to check every local profile, including Default and profiles without sources. This read-only check uses unsaved user settings in the current window and reads other files from disk. It leaves management drafts and pending sync choices alone.
+
+| Result                  | What to check                                                                                                         |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| **Configuration error** | Malformed JSONC, duplicate keys or IDs, broken recovery data, missing sources or circular inheritance.                |
+| **Warning**             | Misspelled `profileCombination.*` keys or merge rules outside Default.                                                |
+| **Sync blocker**        | Unsaved settings, changes along the same inheritance path or an unavailable local CLI needed for an extension change. |
+
+Choose **Show Problems** when available and click a diagnostic to jump to its field. **Show Report** opens the full list in the **Profile Combination** Output channel, including issues without a file location. Editing a checked file clears stale results. Run the command again after making corrections.
+
+Ordinary settings receive a JSONC structure check. VS Code and the extension that owns a setting handle its name and value. An exclusion can be valid even if nothing currently matches it.
 
 ## Recovery and privacy
 
-If both an ancestor and a descendant have been edited directly, the entire sync stops, even when the edits affect different resources. **Restore definitions** lets you choose which conflicting profiles to restore. Review the recalculated values, sources, exclusions and extension changes before confirming.
+Direct edits to two profiles on the same inheritance path between syncs stop the entire batch. For example, changing Base's font size and uninstalling an extension in Work can trigger **Sync stopped**.
 
-A **profile definition** records local choices and values before inheritance. The **resolved profile** is the computed user settings and installation list. Recovery recomputes from each layer's latest confirmed definition, the current global rules and the current contents of Default. The result can differ from an earlier file. Recovery does not start another sync. If a recovery prerequisite fails, for example a local VSIX is unavailable, address the issue before retrying.
+1. In **Restore profiles**, check only the profiles whose edits you want to undo.
+2. Review the recalculated settings, extensions, sources and exclusions. Other profiles keep their edits.
+3. Click **Restore definitions** and **Confirm**. Run **Sync Profiles** again when ready.
 
-Each participating ordinary profile with independent settings may receive a `profileCombination.state` entry. The preview identifies sources that will only receive this metadata. It contains one recovery definition and comparison fingerprints. Only confirmed successes advance the comparison. After a partial failure, run sync again to review outstanding changes.
+The **profile definition** records sources, exclusions and local choices before inheritance. Recovery recomputes the **resolved profile** using each profile's last confirmed definition, current merge rules and current Default values. The result can differ from an earlier file. Default and profiles sharing its settings have no recovery point.
 
-**The state is compressed and Base64-encoded. Anyone who can read it can recover stored values.** It can contain previous local settings, including values you removed or excluded separately from [Settings Sync](https://code.visualstudio.com/docs/configure/settings-sync). Check for sensitive data before syncing or sharing a profile. To keep the state out of account sync, add `profileCombination.state` to `settingsSync.ignoredSettings`. Synced state is used on the next manual comparison. Native ID bindings stay local.
+**Anyone with your `settings.json` can read the recovery data.** Each participating profile with independent settings stores one definition and comparison fingerprints in `profileCombination.state`. It uses compression and Base64 encoding. It can include previous values, even for settings you deleted or individually excluded from [Settings Sync](https://code.visualstudio.com/docs/configure/settings-sync).
 
-## Development
+Review this data before sharing a profile. Add `profileCombination.state` to `settingsSync.ignoredSettings` to keep it out of account sync. Otherwise, another device can use the synced state in its next manual comparison. Profile identity bindings stay local.
 
-Install [Vite+](https://viteplus.dev/guide/) and run these commands from the repository root. The project pins Node.js 26.15.1, pnpm 12.31.0 and Vite+ 1.12.0.
+## Troubleshooting
 
-```sh
-pnpm install --frozen-lockfile
-pnpm check
-pnpm test
-```
-
-Open the repository in VS Code and press **F5**. The launch task builds the extension and opens an Extension Development Host with separate user data and extensions under `.vscode-test/development/`. Set a breakpoint in `src/extension.ts` and run **Profile Combination: Validate Configuration** in the new window.
-
-For repeated edits, run `pnpm watch` in a separate terminal. After each rebuild, run **Developer: Reload Window** in the development host to load the changes.
-
-| Command               | Purpose                                                                               |
-| --------------------- | ------------------------------------------------------------------------------------- |
-| `pnpm fmt`            | Format the project with Oxfmt.                                                        |
-| `pnpm check`          | Check formatting, lint rules and TypeScript types.                                    |
-| `pnpm build`          | Build the host, Webview and their source maps with `vp pack`.                         |
-| `pnpm watch`          | Rebuild when source files change.                                                     |
-| `pnpm test`           | Run the Vitest unit tests.                                                            |
-| `pnpm test:extension` | Test activation, diagnostics, sync, recovery and the CLI in isolated VS Code 1.100.0. |
-| `pnpm package`        | Build a versioned VSIX in the repository root without source maps.                    |
-
-The first extension test downloads VS Code. The test installation and its user data stay in `.vscode-test/`. On headless Linux, install Xvfb and run `xvfb-run -a pnpm test:extension`.
-
-### Continuous integration
-
-[CI](.github/workflows/ci.yml) runs on pull requests and pushes to `main`. It installs dependencies from the lockfile, runs the static checks and both test suites, packages the extension, and verifies the archive, both entry points, stylesheet and notices.
-
-### Publish a release
-
-1. Update `version` in `package.json`, commit the change and push the commit.
-2. Run `pnpm check:tag v1.2.3`, replacing the example with the intended tag. The part after `v` must match the committed version exactly. Use three numeric components without extra leading zeros, prerelease suffixes or build metadata.
-3. When ready to publish, create and push the tag on that commit with `git tag v1.2.3` and `git push origin v1.2.3`, using the same version as above.
-
-Pushing a new tag starts [Release](.github/workflows/release.yml). It validates the tag and calls CI. After the VS Code Marketplace accepts the verified VSIX, the workflow creates a GitHub Release with generated notes and attaches the same file.
-
-If only the GitHub Release job fails, check for an incomplete draft or partially uploaded asset first. Resolve any draft conflict, then choose **Re-run failed jobs** on the original run to reuse the package without uploading it to the Marketplace again.
+- **A profile is unavailable.** Check for duplicate names and custom IDs. The exact name `Default` is reserved. If you recreated a source, verify its identity in **Manage** before using **Review binding**.
+- **The preview is out of date.** Save open user settings, then click **Refresh** to reload and discard pending choices. Switch between **Manage** and **Sync preview** within the page to keep your review in progress.
+- **An extension was skipped.** Check the reason beside its ID. After a partial sync, fix the reported issue and sync again to review the remaining changes. A failed recovery check pauses writes to that profile.
+- **VS Code data could not be verified.** Profile discovery depends on the local VS Code directory layout. Use **Show Report** to identify the unavailable resource. [Report a problem](https://github.com/inaku-Gyan/profile-combination/issues) with your OS, VS Code version and a sanitized example. Omit private values and `profileCombination.state`.

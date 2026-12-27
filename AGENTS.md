@@ -13,7 +13,7 @@
 ## Development
 
 - Use the Vite+ shims and the project's pinned pnpm. On a fresh checkout, run
-  `pnpm install --frozen-lockfile`. See [Development](README.md#development) for debugging and packaging.
+  `pnpm install --frozen-lockfile`. See [Development](CONTRIBUTING.md#development) for debugging and packaging.
 - Target the desktop extension host specified by `engines.vscode`. The Node.js version used for
   development is newer than the runtime in the oldest supported host. Keep `vscode` external to
   the bundle and test host integrations against the minimum version.
@@ -25,4 +25,4 @@
 ## Releases
 
 Pushing a version tag starts a public Marketplace and GitHub release. For local verification use
-`pnpm package`. Follow [the release procedure](README.md#publish-a-release) when asked to publish.
+`pnpm package`. Follow [the release procedure](CONTRIBUTING.md#publish-a-release) when asked to publish.
