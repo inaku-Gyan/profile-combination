@@ -1,3 +1,5 @@
+> Archived
+
 # Profile 合并与继承讨论记录
 
 ## 资源调查
