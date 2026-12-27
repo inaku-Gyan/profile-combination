@@ -179,3 +179,35 @@ test("an unreadable extension inventory is reported on the affected source witho
   ]);
   expect(JSON.stringify(findings)).not.toContain("secret");
 });
+test("validation and the write guard both reject controls nested in declarations", async () => {
+  const f = await fixture({
+    BadOverride: {
+      ...sources(),
+      [prefix + "settings"]: { override: { "ProfileCombination.sources": [] } },
+    },
+    BadRemove: {
+      ...sources(),
+      [prefix + "settings"]: { remove: [["[python]", prefix + "sources"]] },
+    },
+    BadIgnore: { ...sources(), [prefix + "settings"]: { ignore: [prefix + "state"] } },
+  });
+  const { findings } = await validate(f.env);
+  const errors = findings.filter((x) => x.category === "error").map((x) => x.profile);
+  const batch = preview(await snapshot(f.env), { force: true });
+  for (const name of ["BadOverride", "BadIgnore", "BadRemove"]) {
+    expect(errors).toContain(name);
+    expect(batch.errors.has(name)).toBe(true);
+  }
+});
+test("ignored Default declarations and language block controls are warnings", async () => {
+  const f = await fixture({
+    Default: {
+      [prefix + "settings"]: { override: { x: 1 } },
+      [prefix + "extensions"]: { install: ["p.e"] },
+    },
+    Target: { ...sources(), "[python]": { [prefix + "sources"]: [], [prefix + "typo"]: 42 } },
+  });
+  const { findings } = await validate(f.env);
+  expect(findings.map((x) => x.category)).toEqual(Array(4).fill("warning"));
+  expect(preview(await snapshot(f.env)).errors.size).toBe(0);
+});

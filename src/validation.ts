@@ -13,6 +13,7 @@ import {
   resourceNames,
   controlNames,
   controlKey,
+  language,
   settingsTree,
   sharedKey,
   type Document,
@@ -41,7 +42,7 @@ import {
   type Snapshot,
 } from "./snapshot.js";
 import { stateKey } from "./state.js";
-import { language, showKey, pathOf, unit } from "./units.js";
+import { showKey, pathOf, unit } from "./units.js";
 
 export type Category = "error" | "warning" | "blocker";
 export interface Finding {
@@ -95,7 +96,8 @@ function checkPlacement(p: Profile, report: ReportIssue) {
   function inspect(name: string, path: string[]) {
     if (!controlKey(name)) return;
     const warn = (message: string) => report(p, "warning", message, path, true);
-    if (!controlNames.has(name))
+    if (path.length > 1) warn("Move " + name + " out of the language block. It is ignored here.");
+    else if (!controlNames.has(name))
       report(
         p,
         "error",
@@ -103,8 +105,6 @@ function checkPlacement(p: Profile, report: ReportIssue) {
         path,
         true,
       );
-    else if (path.length > 1)
-      warn("Move " + name + " out of the language block. It is ignored here.");
     else if (p.id === builtIn && [sourcesKey, idKey, stateKey, rootKey].includes(name))
       warn("Default is a source only. Move " + name + " to an ordinary profile.");
     else if (p.id !== builtIn && globalKeys.includes(name))
@@ -275,14 +275,17 @@ export async function validate(
       for (const resource of resourceNames) {
         const key = prefix + resource;
         const value = p.data[key];
-        if (object(value) && value.remove !== undefined)
+        if (!object(value)) continue;
+        for (const field of ["remove", resource === "settings" ? "override" : "install"]) {
+          if (value[field] === undefined) continue;
           report(
             p,
             "warning",
             "Default is read-only. Only ignore applies here.",
-            [key, "remove"],
+            [key, field],
             true,
           );
+        }
       }
     }
     p.config = fromSettings(

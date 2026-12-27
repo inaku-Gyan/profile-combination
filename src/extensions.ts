@@ -118,16 +118,23 @@ export function operations(
   global: Inventory,
   current: Units,
   desired: Units,
+  pending?: ReadonlySet<string>,
 ): Operations {
   const actions: Operation[] = [],
     skipped = new Map<string, string>();
   const remove = new Set(
     [...current.keys()].filter(
-      (k) => !setting(k) && !desired.has(k) && !global.get(k)?.applicationScoped,
+      (k) =>
+        !setting(k) && !pending?.has(k) && !desired.has(k) && !global.get(k)?.applicationScoped,
     ),
   );
   const missing = [...desired.keys()].filter(
-    (id) => !setting(id) && !installed.has(id) && !global.get(id)?.protected && id !== extensionId,
+    (id) =>
+      !setting(id) &&
+      !pending?.has(id) &&
+      !installed.has(id) &&
+      !global.get(id)?.protected &&
+      id !== extensionId,
   );
   // Both manifests may survive a scope change, with different dependencies.
   const all = new Map(installed);

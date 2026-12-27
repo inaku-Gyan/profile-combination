@@ -24,6 +24,8 @@ export type Strategy = "replace" | "shallow" | "deep";
 export type Rule = Strategy | { strategy: Strategy; children?: Record<string, Rule> };
 export type Rules = Record<string, Rule>;
 export const prefix = "profileCombination.";
+export const language = (s: string) => /^(\[[^\]]+\])+$/.test(s);
+export const settingName = (path: string[]) => path[language(path[0]!) ? 1 : 0];
 export const sharedKey = "workbench.settings.applyToAllProfiles";
 export const extensionId = "inaku-gyan.profile-combination";
 export const isExtension = (s: unknown): s is string =>
@@ -181,9 +183,16 @@ function resources(input: Document, global: boolean, report: Issue) {
             (Array.isArray(item) &&
               item.length > 0 &&
               item.every((s) => typeof s === "string" && s.length > 0))
-          )
-            result.settings[field].push(item);
-          else report([...path, index], "Use a setting name or a non-empty path of literal keys.");
+          ) {
+            const name = typeof item === "string" ? item : settingName(item);
+            if (name && controlKey(name))
+              report(
+                [...path, index],
+                "Profile Combination controls cannot be ignored or removed.",
+              );
+            else result.settings[field].push(item);
+          } else
+            report([...path, index], "Use a setting name or a non-empty path of literal keys.");
         });
     }
   }

@@ -133,3 +133,26 @@ test("re-binding is local to the direct sources and a stale native ID blocks bot
   await saveConfig(snap, "mid", { sources: [source("base")] }, true);
   await execute(f.env);
 });
+test("an unrelated apply or import preserves inactive removals and existing path notation", async () => {
+  const mask = ["shared", ["font"]];
+  const f = await fixture({
+    Default: { "workbench.settings.applyToAllProfiles": ["shared"] },
+    Base: { ...root, font: 14, tab: 2 },
+    Work: { ...sources("Base"), [settings]: { remove: mask }, shared: 1 },
+  });
+  await execute(f.env);
+  const before = await f.get("Work");
+  expect(before[settings]).toEqual({ remove: mask });
+  expect(before.shared).toBe(1);
+  delete before.tab;
+  await f.put("Work", before);
+  await execute(f.env, imp);
+  expect((await f.get("Work"))[settings]).toEqual({ remove: [...mask, "tab"] });
+});
+test("empty language groups in the definition survive unrelated changes", async () => {
+  const f = await fixture({
+    A: { ...sources(), [settings]: { override: { "[python]": {} } }, tab: 2 },
+  });
+  await execute(f.env, imp);
+  expect((await f.get("A"))[settings]).toEqual({ override: { "[python]": {}, tab: 2 } });
+});

@@ -16,7 +16,7 @@ import {
 } from "./config.js";
 import { filtered, ruleIssues } from "./ignore.js";
 import { operations, type Operation } from "./extensions.js";
-import { fingerprint, trace, type Graph } from "./graph.js";
+import { fingerprint, trace, type Bindings, type Graph } from "./graph.js";
 import { builtIn, checkDir, readOptional, writable, role } from "./profiles.js";
 import {
   bindingPath,
@@ -99,24 +99,23 @@ function ownedBy(key: string, id: string) {
   return key.startsWith("[" + JSON.stringify(id) + ",");
 }
 
-async function bind(old: Snapshot, approved: Graph[], directOnly = false) {
-  // Bind only the identities the user reviewed, even if a profile was recreated meanwhile.
-  const { env } = old;
-  const bindings = { ...old.bindings };
-  for (const graph of approved) {
-    const id = graph.root.id;
-    for (const key of Object.keys(bindings)) if (ownedBy(key, id)) delete bindings[key];
-    for (const [key, value] of Object.entries(graph.bindings))
-      if (!directOnly || ownedBy(key, id)) bindings[key] = value;
-  }
-  const path = bindingPath(env);
+// A completed profile keeps its own direct bindings even if a later step fails.
+function directBindings(previous: Bindings, graph: Graph): Bindings {
+  const id = graph.root.id;
+  return Object.fromEntries([
+    ...Object.entries(previous).filter(([key]) => !ownedBy(key, id)),
+    ...Object.entries(graph.bindings).filter(([key]) => ownedBy(key, id)),
+  ]);
+}
+
+async function bind(old: Snapshot, bindings: Bindings) {
+  const path = bindingPath(old.env);
   const before = await readOptional(path);
   check(
     fingerprint(JSON.parse(before ?? "{}")) === fingerprint(old.bindings),
     "Bindings changed in another window.",
   );
-  if (fingerprint(bindings) !== fingerprint(old.bindings))
-    await replace(path, before, JSON.stringify(bindings), env);
+  await replace(path, before, JSON.stringify(bindings), old.env);
 }
 
 function verify(expected: Snapshot, now: Snapshot, ids: string[]) {
@@ -167,7 +166,8 @@ export async function saveConfig(snap: Snapshot, id: string, value: unknown, reb
     )
       edits.push({ path: [prefix + "sources"], value: [] });
     await writeProfile(current, id, edits);
-    await bind(snap, [graph], true);
+    const direct = directBindings(snap.bindings, graph);
+    if (!isDeepStrictEqual(direct, snap.bindings)) await bind(snap, direct);
   });
 }
 
@@ -347,6 +347,7 @@ function steps(expected: Snapshot, batch: Batch, texts: Map<string, string>) {
       },
     });
   }
+  let bindings = expected.bindings;
   for (const plan of batch.plans) {
     const { id, name } = plan.item.p;
     for (const op of plan.ops.actions)
@@ -364,17 +365,19 @@ function steps(expected: Snapshot, batch: Batch, texts: Map<string, string>) {
             ? "Apply definitions"
             : "Import current settings",
       );
+    const next = directBindings(bindings, plan.graph);
+    if (!isDeepStrictEqual(next, bindings)) {
+      bindings = next;
+      result.push({
+        name,
+        label: "Save source bindings",
+        async run() {
+          await bind(expected, next);
+          expected.bindings = next;
+        },
+      });
+    }
   }
-  result.push({
-    name: "Local profiles",
-    label: "Save source bindings",
-    run: () =>
-      bind(
-        expected,
-        batch.plans.map((p) => p.graph),
-        true,
-      ),
-  });
   return result;
 }
 

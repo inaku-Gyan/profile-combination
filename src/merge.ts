@@ -1,4 +1,4 @@
-import { listOf, withList, type Config } from "./config.js";
+import { check, language, listOf, object, withList, type Config } from "./config.js";
 import { filtered, ignored, overlaps, protectedChild } from "./ignore.js";
 import {
   differences,
@@ -10,7 +10,7 @@ import {
   type Graph,
   type Units,
 } from "./graph.js";
-import { role } from "./profiles.js";
+import { builtIn, role } from "./profiles.js";
 import type { Local, Snapshot } from "./snapshot.js";
 import type { State } from "./state.js";
 import {
@@ -26,6 +26,7 @@ import {
   remove,
   settingContent,
   settings,
+  unit,
   valueAt,
   within,
 } from "./units.js";
@@ -105,7 +106,7 @@ function resolved(upstream: Units, def: Definition) {
   return result;
 }
 
-function reader(values: Units) {
+export function reader(values: Units) {
   const data = groupSettings(values);
   return (key: string) =>
     setting(key) ? valueAt(data, pathOf(key)) : values.has(key) ? true : undefined;
@@ -133,11 +134,23 @@ function decide(def: Definition, key: string, choice: Choice, value: unknown, ac
 function updateConfig(
   config: Config,
   def: Definition,
+  initialRemove: Set<string>,
   sharedExtensions: boolean,
   global: Set<string>,
 ) {
-  const result = withList(config, "remove", asList(def.remove));
+  // Keep the spelling and order of existing rules, including inactive shared keys.
+  const keep = (k: string) => !initialRemove.has(k) || def.remove.has(k);
+  const added = asList([...def.remove].filter((k) => !initialRemove.has(k)));
+  const result = withList(config, "remove", {
+    settings: [...config.settings.remove.filter((path) => keep(unit(path))), ...added.settings],
+    extensions: [...config.extensions.remove.filter(keep), ...added.extensions],
+  });
   result.settings.override = groupSettings(def.own);
+  // Empty language groups have no merge units. Preserve their JSONC containers.
+  for (const [key, value] of Object.entries(config.settings.override)) {
+    if (language(key) && object(value) && !Object.keys(value).length)
+      result.settings.override[key] ??= value;
+  }
   if (sharedExtensions) result.extensions = config.extensions;
   else {
     const wanted = new Set([...def.own.keys()].filter((k) => !setting(k)));
@@ -155,6 +168,7 @@ function baseline(
   def: Definition,
   accepted: Set<string>,
   full: boolean,
+  tracksDefaultSettings: boolean,
 ): State {
   const old = item.state;
   const { shared } = snap.catalog;
@@ -163,7 +177,8 @@ function baseline(
     (setting(k)
       ? managed(pathOf(k), shared)
       : !item.p.sharedExtensions && !snap.globalExtensions.has(k));
-  const keep = (k: string) => !full && !!old && !overlaps(accepted, k) && track(k);
+  const keep = (k: string) =>
+    !full && !!old && !overlaps(accepted, k) && !overlaps(item.ignore, k) && track(k);
   function advance(before: State["own"] = {}, after: State["own"]) {
     return Object.fromEntries([
       ...Object.entries(before).filter(([k]) => keep(k)),
@@ -183,6 +198,7 @@ function baseline(
     ignore: [...item.ignore].sort(),
     shared: [...shared].filter((k) => !snap.env.application?.includes(k)).sort(),
     tracksExtensions: !item.p.sharedExtensions,
+    tracksDefaultSettings,
     globalExtensions: [...snap.globalExtensions].sort(),
   };
 }
@@ -200,6 +216,15 @@ export function compare(
   const { state: old, ignore } = item;
   const { rules, shared } = snap.catalog;
   const { globalExtensions: global } = snap;
+  const usesDefaultSettings = layers(graph, "settings").some(
+    (n) => n.id === builtIn || n.sharedSettings,
+  );
+  const tracksDefaultSettings =
+    usesDefaultSettings && snap.items.get(builtIn)!.p.text !== undefined;
+  check(
+    !old?.tracksDefaultSettings || !usesDefaultSettings || tracksDefaultSettings,
+    "Missing settings file for Default.",
+  );
   const def = definition(snap, item);
   const from = combine(graph, defs, global);
   const upstream = filtered(from.values, ignore);
@@ -208,6 +233,7 @@ export function compare(
     setting(key) ? managed(pathOf(key), shared) : !p.sharedExtensions && !global.has(key);
   for (const set of [def.remove, def.own, current])
     for (const k of set.keys()) if (!track(k) || ignored(ignore, k)) set.delete(k);
+  const initialRemove = new Set(def.remove);
   const wanted = resolved(upstream, def);
   const localValue = reader(current),
     offer = reader(upstream),
@@ -279,7 +305,8 @@ export function compare(
     const child = protectedChild(ignore, p.data, key, up);
     const unsafe = protectedChild(ignore, p.data, key, defined);
     const preventRemove = overlaps(ignore, key);
-    const signature = fingerprint([
+    // JSON arrays turn missing values into null. Named fields keep the two choices distinct.
+    const signature = fingerprint({
       mode,
       key,
       local,
@@ -295,7 +322,7 @@ export function compare(
       localChange,
       definitionChange,
       sourceChange,
-    ]);
+    });
     const pick = selected?.get(key);
     let choice: Choice | undefined = own ? "override" : removed ? "delete" : "inherit";
     let edit: Choice | undefined;
@@ -340,11 +367,20 @@ export function compare(
     rows.push(row);
   }
   def.own = regroup(def.own, rules);
-  const config = updateConfig(p.config, def, p.sharedExtensions, global);
+  const config = updateConfig(p.config, def, initialRemove, p.sharedExtensions, global);
   const final = resolved(upstream, def);
   const actual =
     mode === "import" ? current : new Map([...final].filter(([k]) => setting(k) || current.has(k)));
-  const state = baseline(snap, item, actual, upstream, def, accepted, mode === "apply" || force);
+  const state = baseline(
+    snap,
+    item,
+    actual,
+    upstream,
+    def,
+    accepted,
+    mode === "apply" || force,
+    tracksDefaultSettings,
+  );
   // A profile sharing Default's extensions can still contribute those as a source.
   if (p.sharedExtensions) for (const [id, v] of item.raw) if (!setting(id)) def.own.set(id, v);
   return { rows, def, config, final, actual, state, current };

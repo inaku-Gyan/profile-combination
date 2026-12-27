@@ -1,10 +1,9 @@
-import { listOf, object, prefix, type Document, type ItemList } from "./config.js";
+import { language, listOf, object, prefix, type Document, type ItemList } from "./config.js";
 import { setting, type Units } from "./graph.js";
 import { builtIn, type Catalog, type Profile } from "./profiles.js";
 import {
   settings,
   managed,
-  language,
   ancestors,
   independent,
   listKeys,

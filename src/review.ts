@@ -1,5 +1,6 @@
 import { sharedIgnore } from "./ignore.js";
 import { setting, fingerprint } from "./graph.js";
+import { reader } from "./merge.js";
 import type { Batch } from "./plan.js";
 import { builtIn, role } from "./profiles.js";
 import { eligible, type Snapshot } from "./snapshot.js";
@@ -56,31 +57,34 @@ export function display(snap: Snapshot, batch: Batch, results: Result[], invalid
     errors: [...batch.errors].map(([id, message]) => ({ id, name: name(id), message })),
     results,
     conflicts: batch.conflicts.map((c) => ({ path: c.path.map(name), key: showKey(c.key) })),
-    plans: batch.plans.map((plan) => ({
-      id: plan.item.p.id,
-      name: plan.item.p.name,
-      notes: plan.notes,
-      newIgnores: plan.newIgnores.map((key) => ({ key, label: showKey(key) })),
-      clearing: !plan.state,
-      baseline:
-        plan.state &&
-        (!plan.item.state || fingerprint(plan.state) !== fingerprint(plan.item.state)),
-      missing: plan.ops.missing,
-      removed: plan.ops.actions.map((op) => op.id),
-      chain: plan.graph.order.map((p) => ({
-        name: p.name,
-        sources: plan.graph.parents.get(p.id)!.map((e) => e.profile.name),
-      })),
-      rows: plan.rows.map((r) => ({
-        ...r,
-        result: plan.final.get(r.key),
-        label: showKey(r.key),
-        conflict: r.conflict?.map(name),
-        waitingFor: r.waitingFor ? name(r.waitingFor) : undefined,
-        provider: r.provider ? name(r.provider) : undefined,
-        skip: plan.ops.skipped.get(r.key),
-      })),
-    })),
+    plans: batch.plans.map((plan) => {
+      const result = reader(plan.final);
+      return {
+        id: plan.item.p.id,
+        name: plan.item.p.name,
+        notes: plan.notes,
+        newIgnores: plan.newIgnores.map((key) => ({ key, label: showKey(key) })),
+        clearing: !plan.state,
+        baseline:
+          plan.state &&
+          (!plan.item.state || fingerprint(plan.state) !== fingerprint(plan.item.state)),
+        missing: plan.ops.missing,
+        removed: plan.ops.actions.map((op) => op.id),
+        chain: plan.graph.order.map((p) => ({
+          name: p.name,
+          sources: plan.graph.parents.get(p.id)!.map((e) => e.profile.name),
+        })),
+        rows: plan.rows.map((r) => ({
+          ...r,
+          result: result(r.key),
+          label: showKey(r.key),
+          conflict: r.conflict?.map(name),
+          waitingFor: r.waitingFor ? name(r.waitingFor) : undefined,
+          provider: r.provider ? name(r.provider) : undefined,
+          skip: plan.ops.skipped.get(r.key),
+        })),
+      };
+    }),
   };
 }
 export type View = ReturnType<typeof display>;

@@ -1,5 +1,13 @@
 import { deflateRawSync, inflateRawSync } from "node:zlib";
-import { check, isExtension, object, prefix, type Document } from "./config.js";
+import {
+  check,
+  controlKey,
+  isExtension,
+  object,
+  prefix,
+  settingName,
+  type Document,
+} from "./config.js";
 import { fingerprint, setting, type Digests, type Units } from "./graph.js";
 import { pathOf, unit } from "./units.js";
 
@@ -12,6 +20,7 @@ export interface State {
   ignore: string[];
   globalExtensions: string[];
   tracksExtensions: boolean;
+  tracksDefaultSettings: boolean;
   shared: string[];
   content: string;
 }
@@ -28,7 +37,7 @@ function validKey(key: unknown): key is string {
     path.length <= 64 &&
     path.every((x) => typeof x === "string") &&
     unit(path) === key &&
-    !path[0]!.startsWith(prefix)
+    !controlKey(settingName(path) ?? "")
   );
 }
 
@@ -63,6 +72,7 @@ export function encode(state: State, actual: Units = new Map()) {
         m: state.remove,
         g: state.globalExtensions,
         t: state.tracksExtensions,
+        d: state.tracksDefaultSettings,
         s: state.shared,
         c: state.content,
       }),
@@ -99,7 +109,8 @@ function unpack(text: unknown): State {
   check(
     object(v) &&
       v.v === 3 &&
-      Object.keys(v).length === 8 &&
+      Object.keys(v).length === 9 &&
+      typeof v.d === "boolean" &&
       Array.isArray(v.r) &&
       hash(v.c) &&
       typeof v.t === "boolean",
@@ -114,6 +125,7 @@ function unpack(text: unknown): State {
     shared: keys(v.s, (x) => typeof x === "string"),
     globalExtensions: keys(v.g, isExtension),
     tracksExtensions: v.t,
+    tracksDefaultSettings: v.d,
     content: v.c,
   };
   const seen = new Set<string>();

@@ -1,6 +1,6 @@
 import { check, reason, type Config } from "./config.js";
 import { operations, type Operations } from "./extensions.js";
-import { setting, trace, type Conflict, type Graph, type Units } from "./graph.js";
+import { trace, type Conflict, type Graph, type Units } from "./graph.js";
 import { filtered } from "./ignore.js";
 import {
   compare,
@@ -10,7 +10,7 @@ import {
   type Direction,
   type Selection,
 } from "./merge.js";
-import { builtIn, role, writable } from "./profiles.js";
+import { builtIn, writable } from "./profiles.js";
 import { eligible, type Local, type Snapshot } from "./snapshot.js";
 import type { State } from "./state.js";
 import { asList, showKey } from "./units.js";
@@ -100,14 +100,13 @@ function build(
   defs.set(p.id, def);
   const ops =
     batch.mode === "apply"
-      ? operations(item.installed, snap.items.get(builtIn)!.installed, current, final)
+      ? operations(item.installed, snap.items.get(builtIn)!.installed, current, final, def.pending)
       : emptyOps();
   for (const op of ops.actions) {
     const id = op.id;
     const inherited = item.state?.actual[id] && item.state.upstream[id] && !item.state.own[id];
     if (!inherited && !config.extensions.remove.includes(id)) {
-      if (!def.pending.has(id))
-        ops.skipped.set(id, "Removal requires explicit authorization in extensions.remove.");
+      ops.skipped.set(id, "Removal requires explicit authorization in extensions.remove.");
     } else if (!snap.env.run) ops.skipped.set(id, "Local desktop CLI unavailable.");
   }
   for (const id of ops.missing) notes.push("Install manually · " + id);
@@ -154,15 +153,7 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
     }
     if (batch.errors.has(id)) continue;
     try {
-      const graph = trace(snap.catalog, p, snap.bindings);
-      if (
-        graph.order.some((n) => role(n) === "shared" && (n.id === builtIn || n.sharedSettings)) &&
-        item.state &&
-        snap.items.get(builtIn)!.p.text === undefined &&
-        Object.keys(item.state.upstream).some(setting)
-      )
-        throw new Error("Missing settings file for Default.");
-      graphs.push(graph);
+      graphs.push(trace(snap.catalog, p, snap.bindings));
     } catch (error) {
       batch.errors.set(id, reason(error));
     }

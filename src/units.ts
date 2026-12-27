@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import {
   object,
-  prefix,
+  controlKey,
+  language,
+  settingName,
   type Document,
   type Edit,
   type ItemList,
@@ -24,16 +26,13 @@ function ruleFor(name: string, rules: Rules): Rule {
   if (name === "workbench.colorCustomizations") return "deep";
   return shallow.has(name) ? "shallow" : "replace";
 }
-export const language = (s: string) => /^(\[[^\]]+\])+$/.test(s);
 export const pathOf = (key: string) => JSON.parse(key) as string[];
 export const unit = (path: string | string[]) =>
   JSON.stringify(typeof path === "string" ? [path] : path);
 export const showKey = (key: string) => (setting(key) ? pathOf(key).join(" › ") : key);
 export function managed(path: string[], shared: Set<string>) {
-  const name = path[language(path[0]!) ? 1 : 0];
-  return (
-    name !== undefined && !name.startsWith(prefix) && !shared.has(name) && !shared.has(path[0]!)
-  );
+  const name = settingName(path);
+  return name !== undefined && !controlKey(name) && !shared.has(name) && !shared.has(path[0]!);
 }
 function strategyOf(rule: Rule) {
   return typeof rule === "string" ? rule : rule.strategy;
@@ -83,8 +82,7 @@ export function settings(
   }
   function add(path: string[], key: string, value: unknown) {
     if (managed(path, shared)) visit(path, value, ruleFor(key, rules));
-    else if (!key.startsWith(prefix))
-      skipped.push(showKey(unit(path)) + " is shared or out of scope.");
+    else if (!controlKey(key)) skipped.push(showKey(unit(path)) + " is shared or out of scope.");
   }
   for (const [key, value] of Object.entries(data)) {
     if (language(key) && object(value)) {

@@ -12,6 +12,7 @@ function baseline(a: Units, u: Units, o: Units): State {
     ignore: [],
     remove: [],
     tracksExtensions: true,
+    tracksDefaultSettings: false,
     shared: [],
     globalExtensions: [],
     content: settingContent(a),
@@ -67,7 +68,7 @@ test("missing state alone means initial enrollment. Reject v2, corrupt, oversize
   expect(decode({})).toBeUndefined();
   const zip = (v: unknown) => deflateRawSync(JSON.stringify(v)).toString("base64");
   const valid = encode(baseline(new Map(), new Map(), new Map()));
-  const header = { v: 3, c: fingerprint(1), t: true, i: [], m: [], s: [], g: [] };
+  const header = { v: 3, c: fingerprint(1), t: true, d: false, i: [], m: [], s: [], g: [] };
   for (const bad of [
     null,
     "",

@@ -1,5 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { apply } from "../../src/apply.js";
+import { display } from "../../src/review.js";
 import { preview } from "../../src/plan.js";
 import { snapshot } from "../../src/snapshot.js";
 import { unit } from "../../src/units.js";
@@ -81,4 +82,21 @@ test("resource switches exclude changes and parent replacement is one conflict",
     await f.put(id, { ...(await f.get(id)), "files.exclude": { a: false, b: false } });
   const batch = preview(await snapshot(f.env), { mode: "import" });
   expect(batch.conflicts).toEqual([{ key: unit("files.exclude"), path: ["Base", "W"] }]);
+});
+test("preview shows the resolved object when the local setting is a scalar", async () => {
+  const f = await fixture({
+    Base: { ...root, "files.exclude": { dist: true } },
+    W: { ...sources("Base"), "files.exclude": null },
+  });
+  const snap = await snapshot(f.env);
+  const view = display(snap, preview(snap, { force: true }), [], false);
+  expect(view.plans[0]?.rows[0]?.result).toEqual({ dist: true });
+});
+test("an unresolved local extension stays a content conflict without an uninstall plan", async () => {
+  const f = await fixture({ W: sources() });
+  await f.installed("W", ["test.local"]);
+  const batch = preview(await snapshot(f.env));
+  expect(batch.pending).toBe(1);
+  expect(batch.errors.size).toBe(0);
+  expect(batch.plans[0]?.ops.actions).toEqual([]);
 });

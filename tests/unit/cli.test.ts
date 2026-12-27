@@ -165,12 +165,7 @@ test("report invalid inputs, missing extensions, blockers, failures and partial 
   };
   const result = await operate(env, cmd);
   expect(result.status).toBe("partial");
-  expect(result.results?.map((r) => r.status)).toEqual([
-    "completed",
-    "failed",
-    "skipped",
-    "skipped",
-  ]);
+  expect(result.results?.map((r) => r.status)).toEqual(["completed", "failed", "skipped"]);
   expect((await operate(env, cmd)).status).toBe("failed");
 });
 test("the generated Linux script quotes the real path and reads the response rather than the launcher exit code", async () => {
@@ -215,3 +210,34 @@ test.skipIf(!existsSync("/usr/bin/pwsh"))(
     expect(stdout).toContain('{"status":"ok"}');
   },
 );
+test("the WSL guide uses the Windows request directory and forwards just the link to the desktop", async () => {
+  const f = await fixture({});
+  const storage = join(f.dir, "Windows user's data");
+  const doc = guide(storage, f.user, "vscode", true);
+  const script = doc.split("```sh\n")[2]!.split("```")[0]!;
+  const launcher = `#!/bin/sh
+set -eu
+test "$1" = "-NoProfile"
+test "$2" = "-NonInteractive"
+test "$3" = "-Command"
+id=$(basename "$4" | tr -d "'")
+test "$4" = "code --open-url 'vscode://inaku-gyan.profile-combination/request/$id'"
+dir="$ROOT/$id"
+test "$(cat "$dir/request.json")" = '{"op":"validate"}'
+echo '{"status":"ok"}' > "$dir/response.json"`;
+  await writeFile(join(f.dir, "powershell.exe"), launcher, { mode: 0o700 });
+  await writeFile(
+    join(f.dir, "wslpath"),
+    `#!/bin/sh
+set -eu
+test "$1" = "-u"
+test "$2" = "$ROOT"
+echo "$ROOT"`,
+    { mode: 0o700 },
+  );
+  const { stdout } = await invoke("sh", ["-c", script], {
+    env: { ...process.env, ROOT: requestRoot(storage), PATH: f.dir + ":" + process.env.PATH },
+    timeout: 3000,
+  });
+  expect(JSON.parse(stdout)).toEqual({ status: "ok" });
+});

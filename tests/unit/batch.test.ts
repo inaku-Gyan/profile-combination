@@ -6,7 +6,7 @@ import { preview } from "../../src/plan.js";
 import { bindingPath, snapshot } from "../../src/snapshot.js";
 import { stateKey } from "../../src/state.js";
 import { validate } from "../../src/validation.js";
-import { fixture, root, sources, execute } from "./fixtures.js";
+import { fixture, root, source, sources, execute } from "./fixtures.js";
 
 test.each(["apply", "import"] as const)(
   "errors and a changed managed scope stop all writes for %s under the lock",
@@ -97,4 +97,47 @@ test("a changed source or a changed installation list invalidates an existing pr
   await f.put("Base", { ...root, x: 1 });
   await writeFile(join(f.profile("W"), "extensions.json"), "invalid");
   await expect(preflight(snap, plan)).rejects.toThrow();
+});
+test.each([true, false])(
+  "only guard an observed Default settings file on an active settings edge (%s)",
+  async (settings) => {
+    const f = await fixture({
+      Base: { ...root, font: 14 },
+      W: {
+        "profileCombination.sources": [
+          source("Base"),
+          { builtin: "default", settings, extensions: true },
+        ],
+      },
+    });
+    await execute(f.env);
+    await execute(f.env);
+    await f.put("Default", { tab: 2 });
+    await execute(f.env);
+    const before = await f.get("W");
+    await unlink(f.path("Default"));
+    for (const mode of ["apply", "import"] as const) {
+      const batch = preview(await snapshot(f.env), { mode, force: true });
+      expect(batch.errors.has("W")).toBe(settings);
+    }
+    expect(await f.get("W")).toEqual(before);
+  },
+);
+
+test("finished targets keep their identity bindings even when another branch later fails", async () => {
+  const f = await fixture({
+    Base: root,
+    A: sources("Base"),
+    B: { ...sources("Base"), "profileCombination.extensions": { remove: ["test.local"] } },
+  });
+  await f.installed("B", ["test.local"]);
+  const snap = await snapshot({
+    ...f.env,
+    run: async () => {
+      throw new Error("disconnected");
+    },
+  });
+  const results = await apply(snap, preview(snap, { force: true }));
+  expect(results.find((r) => r.status === "failed")?.name).toBe("B");
+  expect((await snapshot(f.env)).bindings).toEqual({ '["A","profile:Base"]': "Base" });
 });

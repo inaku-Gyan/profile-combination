@@ -173,3 +173,19 @@ test("a merge rule change alone never imports inherited objects as local overrid
   expect((await f.get("W"))[settings]).toBeUndefined();
   await execute(f.env);
 });
+test("changing an upstream decision from explicit null to absent invalidates downstream consent", async () => {
+  const f = await fixture({ Base: { ...root, x: 1 }, Mid: sources("Base"), Work: sources("Mid") });
+  await execute(f.env);
+  await f.put("Mid", { ...(await f.get("Mid")), x: null });
+  await f.put("Work", { ...(await f.get("Work")), x: 3 });
+  const session = await Session.start(f.env);
+  const row = () => session.view().plans.find((p) => p.id === "Work")!.rows[0]!;
+  await session.handle(choice("Mid", "x", "override"), ui);
+  expect(row().upstream).toBeNull();
+  await session.handle(choice("Work", "x", "inherit"), ui);
+  expect(session.view().canApply).toBe(true);
+  await session.handle(choice("Mid", "x", "delete"), ui);
+  expect(row().upstream).toBeUndefined();
+  expect(row().choice).toBeUndefined();
+  expect(session.view().canApply).toBe(false);
+});

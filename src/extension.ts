@@ -220,7 +220,7 @@ export function activate(context: vscode.ExtensionContext) {
           ) ?? [];
         const messages = [...(outcome.warnings ?? []), ...missing];
         const summary =
-          label + " · " + (outcome.results?.length ? "Completed." : "No configured targets.");
+          label + " · " + (outcome.results?.length ? "Completed." : "No updates needed.");
         if (messages.length)
           void vscode.window
             .showWarningMessage([summary, ...messages].join("\n"), "Review")
