@@ -139,3 +139,28 @@ test("bad, unsupported and oversized recovery data are never interpreted as empt
     expect(() => decode({ [stateKey]: v })).toThrow(/Unreadable/);
   }
 });
+
+test("recovery re-evaluates local values and source definitions using today's merge rules", async () => {
+  const f = await fixture({
+    Default: {},
+    A: { options: { remote: 1 } },
+    B: { ...sources("A"), options: { personal: 2 } },
+  });
+  const original = await snapshot(f.env);
+  const row = preview(original).plans[0]!.rows[0]!;
+  const batch = preview(original, {
+    decisions: new Map([
+      ["B", new Map([[row.key, { choice: "override", signature: row.signature }]])],
+    ]),
+  });
+  await apply(original, batch);
+  await f.put("Default", { "profileCombination.mergeRules": { options: "deep" } });
+  await f.put("A", { ...(await f.get("A")), other: true });
+  await f.put("B", { ...(await f.get("B")), options: { personal: 3 } });
+  const conflict = await snapshot(f.env);
+  const recovery = preview(conflict, restore("B"));
+  expect(recovery.conflicts).toHaveLength(1);
+  expect((await apply(conflict, recovery)).every((r) => r.ok)).toBe(true);
+  expect((await f.get("B")).options).toEqual({ remote: 1, personal: 2 });
+  expect((await f.get("B")).other).toBeUndefined();
+});

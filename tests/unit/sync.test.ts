@@ -181,3 +181,33 @@ test("partial CLI failure keeps a complete recovery point. Retry never repeats s
   expect(calls).toEqual(["x.ok", "x.error", "x.error"]);
   expect(decode(await f.get("B"))!.pending).toEqual([]);
 });
+
+test("saving a new source binds it locally and a rebind cannot authorize a different layer", async () => {
+  const f = await fixture({ A: { font: 14 }, B: {}, C: sources("B") });
+  await saveConfig(await snapshot(f.env), "B", { sources: [source("A")] });
+  await f.put("replacement", { font: 16 });
+  await f.register([{ location: "replacement", name: "A" }, f.entries[1], f.entries[2]]);
+  const changed = await snapshot(f.env);
+  expect(preview(changed).errors.get("B")).toContain("Rebind");
+  await expect(saveConfig(changed, "C", changed.items.get("C")!.p.config, true)).rejects.toThrow(
+    /Rebind/,
+  );
+  await saveConfig(changed, "B", changed.items.get("B")!.p.config, true);
+  expect(preview(await snapshot(f.env)).errors.size).toBe(0);
+});
+
+test("new global merge rules do not turn inherited values of an unselected intermediate into overrides", async () => {
+  const f = await fixture({
+    Default: {},
+    A: { options: { font: 14 } },
+    B: sources("A"),
+    C: sources("B"),
+  });
+  const original = await snapshot(f.env);
+  await apply(original, preview(original));
+  await f.put("Default", { "profileCombination.mergeRules": { options: "deep" } });
+  await f.put("A", { ...(await f.get("A")), options: { font: 16 } });
+  const result = preview(await snapshot(f.env), only("C"));
+  expect(result.conflicts).toEqual([]);
+  expect(result.plans[0]?.rows.find((r) => r.key === unit(["options", "font"]))?.upstream).toBe(16);
+});

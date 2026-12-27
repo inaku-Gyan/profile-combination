@@ -23,7 +23,7 @@ import {
 import { builtIn, writable, type Profile } from "./profiles.js";
 import { eligible, type Local, type Snapshot } from "./snapshot.js";
 import { checkpoint, type State } from "./state.js";
-import { managed, pathOf, excluded, overlay, remove, settingContent } from "./units.js";
+import { managed, pathOf, excluded, overlay, regroup, remove, settingContent } from "./units.js";
 
 export interface Plan {
   item: Local;
@@ -84,7 +84,20 @@ function direct(graph: Graph, snap: Snapshot) {
   return conflicts(graph, changed);
 }
 function definitions(snap: Snapshot) {
-  return new Map([...snap.items].map(([id, i]) => [id, definition(i.p.config, i.raw, i.state)]));
+  const defs = new Map<string, Definition>();
+  for (const [id, item] of snap.items) {
+    const { p, raw, state } = item;
+    const current = definition(p.config, raw, state);
+    // Repartitioning unchanged inherited settings cannot make them local overrides.
+    if (state && state.content === settingContent(raw)) {
+      for (const key of current.own.keys()) if (setting(key)) current.own.delete(key);
+      for (const [key, value] of regroup(state.definition.own, snap.catalog.rules))
+        if (setting(key) && managed(pathOf(key), snap.catalog.shared)) current.own.set(key, value);
+      current.exclude.settings = p.config.exclude.settings;
+    }
+    defs.set(id, current);
+  }
+  return defs;
 }
 function extensionProblem(graph: Graph, snap: Snapshot) {
   const p = graph.root;
@@ -227,8 +240,7 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
 function restorePlan(snap: Snapshot, item: Local): Plan {
   const { p } = item;
   writable(p);
-  const own = checkpoint(item.state);
-  check(own, "No complete recovery point for " + p.name);
+  check(checkpoint(item.state), "No complete recovery point for " + p.name);
   const profiles = new Map<string, Profile>();
   const defs = new Map<string, Definition>();
   for (const [id, node] of snap.items) {
@@ -237,9 +249,10 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
       ? { id: node.p.config.id, sources: previous.sources, exclude: previous.exclude }
       : node.p.config;
     profiles.set(id, { ...node.p, config: conf });
-    if (previous) defs.set(id, previous);
+    if (previous) defs.set(id, { ...previous, own: regroup(previous.own, snap.catalog.rules) });
     else if (id === builtIn || node.p.sharedSettings) defs.set(id, definition(conf, node.raw));
   }
+  const own = defs.get(p.id)!;
   const graph = trace({ ...snap.catalog, profiles }, profiles.get(p.id)!, snap.bindings);
   for (const profile of graph.order)
     check(defs.has(profile.id), "Missing recovery point for " + profile.name);

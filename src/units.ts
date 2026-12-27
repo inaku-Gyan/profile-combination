@@ -156,11 +156,22 @@ export function groupTypes(a: Units, b: Units) {
   }
 }
 
-// An application-wide merge rule can change the units without any edits to a profile.
-export function settingContent(values: Units) {
+function groupSettings(values: Units) {
   const grouped: Document = {};
   for (const [key, value] of values) if (setting(key)) assign(grouped, pathOf(key), value);
-  return fingerprint(grouped);
+  return grouped;
+}
+
+// An application-wide merge rule can change the units without any edits to a profile.
+export function settingContent(values: Units) {
+  return fingerprint(groupSettings(values));
+}
+
+// Persisted definitions may use a different granularity than the current rules.
+export function regroup(values: Units, rules: Rules): Units {
+  const result = settings(groupSettings(values), rules, new Set());
+  for (const [key, value] of values) if (!setting(key)) result.set(key, value);
+  return result;
 }
 
 export function settingsEdits(data: Document, before: Units, after: Units) {

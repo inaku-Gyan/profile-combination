@@ -76,15 +76,19 @@ async function writeProfile(snap: Snapshot, id: string, edits: Edit[]) {
   await replace(fileOf(p), p.text, text, snap.env);
   return text;
 }
-async function bind(old: Snapshot, approved: Graph[]) {
+function ownedBy(key: string, id: string) {
+  return key.startsWith("[" + JSON.stringify(id) + ",");
+}
+
+async function bind(old: Snapshot, approved: Graph[], directOnly = false) {
   // Bind only the identities the user reviewed, even if a profile was recreated meanwhile.
   const { env } = old;
   const bindings = { ...old.bindings };
   for (const graph of approved) {
     const id = graph.root.id;
-    for (const key of Object.keys(bindings))
-      if (key.startsWith("[" + JSON.stringify(id) + ",")) delete bindings[key];
-    Object.assign(bindings, graph.bindings);
+    for (const key of Object.keys(bindings)) if (ownedBy(key, id)) delete bindings[key];
+    for (const [key, value] of Object.entries(graph.bindings))
+      if (!directOnly || ownedBy(key, id)) bindings[key] = value;
   }
   const path = bindingPath(env);
   const before = await readOptional(path);
@@ -125,14 +129,16 @@ export async function saveConfig(snap: Snapshot, id: string, value: unknown, reb
     );
     const before = p.config;
     p.config = next;
-    const graph = trace(current.catalog, p, rebind ? {} : snap.bindings);
+    const bindings = { ...snap.bindings };
+    if (rebind) for (const key of Object.keys(bindings)) if (ownedBy(key, id)) delete bindings[key];
+    const graph = trace(current.catalog, p, bindings);
     verify(
       snap,
       current,
       graph.order.map((parent) => parent.id),
     );
     await writeProfile(current, id, configEdits(before, next));
-    if (rebind) await bind(snap, [graph]);
+    await bind(snap, [graph], true);
   });
 }
 
