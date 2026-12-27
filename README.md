@@ -17,7 +17,7 @@ Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensi
 
 **Default is an optional, read-only source.** Add it to each profile that should follow it, or inherit through another profile that already does. Default needs no setup.
 
-> **Using the 0.2.0 release?** Start with [the JSON setup](docs/user-guide.md#start-with-json) to make Work appear in the manager. It opens the editor directly. The screenshots show the newer manager in this repository.
+> **Using 0.2.0?** Start with [the JSON setup](docs/user-guide.md#start-with-json) to make Work appear in the manager. That version opens the editor directly. The screenshots show the manager introduced in 1.0.0.
 
 Create an empty **Work** profile with independent settings in the [VS Code Profiles editor](https://code.visualstudio.com/docs/configure/profiles#_create-a-profile). If Work already has settings or extensions, [import them before applying](docs/user-guide.md#keep-existing-settings).
 

@@ -6,7 +6,7 @@ A **source** supplies settings, extension requirements or both. A **target** nam
 
 ## Start with JSON
 
-These steps also work with the [0.2.0 release](https://github.com/inaku-Gyan/profile-combination/releases/tag/v0.2.0). Its manager lists configured profiles and opens the editor directly. The newer manager adds enrollment, an **Edit definition** button and the inheritance tree.
+These steps also work with the [0.2.0 release](https://github.com/inaku-Gyan/profile-combination/releases/tag/v0.2.0). Its manager lists configured profiles and opens the editor directly. Starting in 1.0.0, you can add unmanaged profiles, select **Edit definition** and explore the inheritance tree in the manager.
 
 1. Create a profile named **Work** with independent settings in the [VS Code Profiles editor](https://code.visualstudio.com/docs/configure/profiles#_create-a-profile).
 2. With Work active, run **Preferences: Open User Settings (JSON)**. Merge the key below into the top-level object and save. Keep any existing settings and comments.
@@ -232,7 +232,7 @@ Run **Profile Combination: Validate Configuration**. Select an issue in **Proble
 
 ## Upgrade an older configuration
 
-The current format uses **version 3 comparison state**. If validation accepts your state, keep it. The manager changes after 0.2.0 do not require a reset.
+The current format uses **version 3 comparison state**. If validation accepts your state, keep it. Upgrading from 0.2.0 to 1.0.0 does not require a reset.
 
 If you are migrating from the 0.1.0 format, **back up each profile’s user settings and extension list first**. There is no automatic conversion. Force cannot bypass an unsupported or damaged state.
 
