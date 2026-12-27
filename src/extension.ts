@@ -7,11 +7,26 @@ import { desktopRunner } from "./extensions.js";
 import { Session, type Interaction } from "./session.js";
 import type { Environment } from "./snapshot.js";
 
+async function readSchema(uri: vscode.Uri) {
+  // A command can activate before VS Code registers its settings schemas.
+  // Some desktop builds only include the missing-entry code in the message.
+  for (const delay of [100, 200, 400, 800, 1600]) {
+    try {
+      return await vscode.workspace.fs.readFile(uri);
+    } catch (error) {
+      const missing =
+        (object(error) && error.code === "FileNotFound") ||
+        reason(error).includes("(EntryNotFound)");
+      if (!missing) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  return vscode.workspace.fs.readFile(uri);
+}
+
 async function schemaKeys(name: string) {
   const uri = vscode.Uri.parse("vscode://schemas/settings/" + name);
-  const value: unknown = JSON.parse(
-    Buffer.from(await vscode.workspace.fs.readFile(uri)).toString(),
-  );
+  const value: unknown = JSON.parse(Buffer.from(await readSchema(uri)).toString());
   check(
     object(value) && object(value.properties),
     "Unable to identify application-level settings.",
