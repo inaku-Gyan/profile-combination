@@ -44,6 +44,17 @@ export function bindingKey(id: string, source: Source) {
   return JSON.stringify([id, refKey(source)]);
 }
 
+export function resolveSource(catalog: Catalog, owner: Profile, source: Source, saved: Bindings) {
+  const profile = lookup(catalog, source);
+  check(role(profile) !== "inactive", "Declare " + profile.name + " as a root or a target first.");
+  const key = bindingKey(owner.id, source);
+  check(
+    !saved[key] || saved[key] === profile.id,
+    "Profile identity changed. Rebind " + refKey(source) + " in " + owner.name + ".",
+  );
+  return profile;
+}
+
 export function trace(catalog: Catalog, root: Profile, saved: Bindings = {}): Graph {
   const parents = new Map<string, Edge[]>();
   const path: Profile[] = [];
@@ -60,21 +71,12 @@ export function trace(catalog: Catalog, root: Profile, saved: Bindings = {}): Gr
     const list: Edge[] = [];
     parents.set(p.id, list);
     for (const source of p.config.sources) {
-      const profile = lookup(catalog, source);
-      check(
-        role(profile) !== "inactive",
-        "Declare " + profile.name + " as a root or a target first.",
-      );
-      const key = bindingKey(p.id, source);
-      check(
-        !saved[key] || saved[key] === profile.id,
-        "Profile identity changed. Rebind " + refKey(source) + " in " + p.name + ".",
-      );
+      const profile = resolveSource(catalog, p, source, saved);
       check(
         !list.some((e) => e.profile === profile),
         "Duplicate source in " + p.name + ": " + profile.name,
       );
-      bindings[key] = profile.id;
+      bindings[bindingKey(p.id, source)] = profile.id;
       list.push({ source, profile });
       visit(profile);
     }

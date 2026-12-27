@@ -1,4 +1,5 @@
 import { sharedIgnore } from "./ignore.js";
+import { inheritance } from "./inheritance.js";
 import { setting, fingerprint } from "./graph.js";
 import { reader } from "./merge.js";
 import type { Batch } from "./plan.js";
@@ -18,6 +19,7 @@ export function display(
   const affected = new Set(batch.conflicts.flatMap((c) => c.path));
   return {
     mode: batch.mode,
+    tree: inheritance(snap.catalog, snap.bindings),
     globalIgnore: snap.catalog.globalIgnore,
     mergeRules: snap.catalog.rules,
     globalExtensions: [...snap.globalExtensions].sort(),

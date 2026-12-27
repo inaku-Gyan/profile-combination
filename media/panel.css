@@ -713,3 +713,208 @@ button.picked {
     color: ButtonText;
   }
 }
+
+.tree-entry {
+  background: var(--panel);
+  border-color: var(--line);
+  margin-bottom: 6px;
+}
+.tree-entry > .glyph:first-child,
+.tree-node > .glyph:first-child,
+.tree-empty .glyph {
+  color: var(--highlight);
+}
+.source-link {
+  padding: 0;
+  font-weight: 600;
+  min-height: 0;
+  border: 0;
+}
+.source-link:hover:not(:disabled) {
+  background: transparent;
+  color: var(--highlight);
+  text-decoration: underline;
+}
+.segments {
+  display: inline-flex;
+  flex-wrap: wrap;
+  padding: 3px;
+  background: var(--nav);
+  border-radius: 6px;
+  border: 1px solid var(--line);
+}
+.segments button {
+  color: var(--subtle);
+  border: 0;
+  min-height: 28px;
+}
+.segments [aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--vscode-list-activeSelectionForeground, inherit);
+  font-weight: 600;
+}
+.tree-frame,
+.tree-empty {
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background-color: var(--nav);
+  background-image: radial-gradient(var(--line) 1px, transparent 1px);
+  background-size: 18px 18px;
+  margin-block: 20px 12px;
+}
+.tree-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 40px 12px;
+}
+.tree-canvas {
+  width: max-content;
+  min-width: 100%;
+  position: relative;
+  padding: 36px 8px;
+}
+.tree-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  justify-content: space-around;
+  gap: 16px;
+}
+.tree-node {
+  width: 192px;
+  min-height: 66px;
+  text-align: left;
+  gap: 12px;
+  border-radius: 8px;
+  border-color: color-mix(in srgb, var(--subtle) 38%, transparent);
+  background: var(--panel);
+  padding: 12px 14px;
+}
+.name .grow,
+.tree-node strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.tree-node strong {
+  font-size: 1.1em;
+}
+.tree-node small {
+  display: block;
+  margin-top: 2px;
+  color: var(--subtle);
+}
+.tree-node > .glyph:first-child {
+  background: var(--tint);
+  border-radius: 7px;
+  padding: 8px;
+  width: 34px;
+  height: 34px;
+}
+.tree-node > .glyph:last-child {
+  color: var(--subtle);
+  width: 12px;
+}
+.tree-node:hover:not(:disabled),
+.tree-node.current {
+  border-color: var(--highlight);
+  background: color-mix(in srgb, var(--highlight) 13%, var(--nav));
+}
+.tree-node.current {
+  box-shadow: 0 0 0 3px var(--tint);
+}
+.links {
+  align-items: center;
+  min-height: 112px;
+}
+.edge-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 6px;
+  font-size: 0.87em;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  padding: 4px 9px 4px 5px;
+}
+.edge-label .count {
+  color: var(--highlight);
+  background: var(--tint);
+}
+.wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  color: var(--highlight);
+}
+.wires .dim {
+  opacity: 0.24;
+}
+.pass-through {
+  width: 8px;
+  height: 0;
+  align-self: center;
+}
+@media (max-width: 820px) {
+  .tree-node {
+    width: 150px;
+    padding: 8px;
+    gap: 8px;
+  }
+  .tree-node > .glyph:last-child {
+    display: none;
+  }
+  .tree-row {
+    gap: 8px;
+  }
+  .tree-canvas {
+    padding: 22px 6px;
+  }
+  .links {
+    min-height: 90px;
+  }
+  .edge-label {
+    gap: 4px;
+    padding: 4px;
+    font-size: 0.82em;
+  }
+}
+@media (max-width: 650px) {
+  .tree-entry {
+    width: 100%;
+    margin-right: 0;
+  }
+}
+@media (max-width: 380px) {
+  .tree-node {
+    width: 128px;
+    min-height: 58px;
+  }
+  .tree-node > .glyph:first-child {
+    width: 22px;
+    height: 22px;
+    padding: 3px;
+  }
+  .edge-label {
+    max-width: 127px;
+    white-space: normal;
+    text-align: center;
+  }
+  .segments button {
+    padding-inline: 7px;
+  }
+}
+@media (forced-colors: active) {
+  .wires {
+    color: CanvasText;
+  }
+  .tree-node.current {
+    outline: 2px solid Highlight;
+  }
+}

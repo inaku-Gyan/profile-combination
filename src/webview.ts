@@ -2,6 +2,8 @@
 import type { Config, Reference, Source } from "./config.js";
 import type { Listings } from "./listings.js";
 import { extensionBrowser } from "./ui/extensions.js";
+import { treePage } from "./ui/tree.js";
+import type { Filter } from "./ui/layers.js";
 import type { View } from "./session.js";
 import {
   el,
@@ -38,6 +40,9 @@ let dirty = false;
 let draft: Config;
 let overrideText: string | undefined;
 let editing = false;
+let treeOpen = false;
+let filter: Filter = "all";
+let disconnectTree: (() => void) | undefined;
 let enrollment: "root" | "target" | undefined;
 const openExtension = (id: string) => inspect("extension", id);
 let extensions = extensionBrowser({}, openExtension);
@@ -89,6 +94,7 @@ function select(p: Candidate) {
     return;
   }
   selected = p.id;
+  treeOpen = false;
   mode = "manage";
   editing = false;
   error = "";
@@ -108,7 +114,7 @@ function sidebar() {
   );
   function entry(p: Profile | Candidate) {
     const managed = "config" in p;
-    const active = mode === "manage" && selected === p.id;
+    const active = mode === "manage" && !treeOpen && selected === p.id;
     const label = roleLabel(p);
     const role = label === "Root" ? "root" : label === "Built-in" || p.shared ? "lock" : "profile";
     const status =
@@ -138,6 +144,22 @@ function sidebar() {
     if (list.children.length === 1) list.append(note("No configured targets."));
     return list;
   }
+  const tree = button(
+    "",
+    () => {
+      if (dirty)
+        return warn("Save or discard your definition before opening the inheritance tree.");
+      editing = false;
+      treeOpen = true;
+      error = "";
+      render(true);
+    },
+    "name tree-entry" + (treeOpen ? " active" : ""),
+    "Inheritance tree",
+  );
+  tree.append(icon("tree"), el("span", "grow", "Inheritance tree"), icon("chevron"));
+  if (treeOpen) tree.setAttribute("aria-current", "page");
+  list.append(tree);
   entry(state.profiles.find((p) => p.builtin)!);
   const managed = state.profiles.filter((p) => !p.builtin);
   for (const [label, items] of [
@@ -483,8 +505,18 @@ function manage(p: Profile) {
     const strip = div("track");
     p.config.sources.forEach((s, i) => {
       if (i) strip.append(icon("arrow"));
-      const label = "profile" in s ? s.profile : "builtin" in s ? "Default" : s.id;
-      strip.append(div("line", count(i + 1), el("strong", "", label), tag(resources(s))));
+      const link = state.tree.edges.find((e) => e.target === p.id && e.order === i + 1);
+      const source = state.profiles.find((x) => x.id === link?.source);
+      const label =
+        source?.name ?? ("profile" in s ? s.profile : "builtin" in s ? "Default" : s.id);
+      strip.append(
+        div(
+          "line",
+          count(i + 1),
+          source ? button(label, () => select(source), "source-link") : el("strong", "", label),
+          tag(resources(link ?? s)),
+        ),
+      );
     });
     panel.append(
       div("line section-title", el("h3", "grow", "Sources"), note("Later sources take priority.")),
@@ -884,6 +916,8 @@ function header() {
 }
 
 function render(reset = false) {
+  disconnectTree?.();
+  disconnectTree = undefined;
   const candidate = state.unmanaged.find((p) => p.id === selected);
   const p =
     state.profiles.find((x) => x.id === selected) ??
@@ -912,7 +946,16 @@ function render(reset = false) {
     app.append(results);
   }
   const side = sidebar();
-  const page = mode === "manage" ? (candidate ? onboard(candidate) : manage(p)) : review();
+  let page: HTMLElement;
+  if (mode !== "manage") page = review();
+  else if (treeOpen) {
+    const tree = treePage(state, selected, select, filter, (next) => {
+      filter = next;
+      render();
+    });
+    disconnectTree = tree.disconnect;
+    page = tree.page;
+  } else page = candidate ? onboard(candidate) : manage(p);
   app.append(div("layout", side, page));
   side.scrollTop = sidePosition;
   if (!reset) page.scrollTop = lastPosition;
