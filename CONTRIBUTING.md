@@ -37,6 +37,16 @@ The development version of Node.js is newer than the runtime in VS Code 1.100. K
 
 Edit [media/icon.svg](media/icon.svg) and export a transparent 256 × 256 PNG. With Inkscape, run `inkscape media/icon.svg --export-filename=media/icon.png`. Commit both files. The Marketplace, Extensions view, manager header and editor tab share the PNG. Refresh the [README screenshots](docs/images) when the header changes.
 
+### Testing Marketplace changes
+
+The default unit suite uses synthetic extension manifests and a simulated desktop CLI. On Linux x64, after `pnpm test:extension` has downloaded VS Code 1.100.0, run the optional live check with network access.
+
+```sh
+PROFILE_COMBINATION_LIVE_TEST=1 pnpm test tests/unit/marketplace.test.ts
+```
+
+It previews a Remote SSH installation, submits the returned plan ID, checks the installed package and members, applies again and clears the requirement. The test uses temporary user data and extension directories. The Marketplace can change the compatible version between requests. Inspect the returned plan or failure before rerunning.
+
 ### Testing the CLI integration
 
 The extension bundles the read-only guide and registers an `onUri` handler. The unit suite tests the file protocol with temporary directories, duplicate notifications, rejected inputs, interrupted calls and mock launchers. The host suite opens the guide and submits synthetic requests directly to the registered handler. These tests never send URLs to your personal VS Code installation.

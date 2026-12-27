@@ -5,32 +5,32 @@
 [![CI on main](https://github.com/inaku-Gyan/profile-combination/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/inaku-Gyan/profile-combination/actions/workflows/ci.yml)
 [![MIT license](https://img.shields.io/github/license/inaku-Gyan/profile-combination)](LICENSE)
 
-Combine settings and extension requirements from multiple VS Code profiles. Let **Work** follow **Default** for editor settings, use **Python** for language tools, and keep its own two-space tabs. You decide when changes take effect.
+Combine settings and Marketplace extensions from multiple VS Code profiles. Let **Work** follow **Default** for editor settings, use **Python** for language tools, and keep its own two-space tabs. You decide when changes take effect.
 
 [Install from the Marketplace](https://marketplace.visualstudio.com/items?itemName=inaku-Gyan.profile-combination) · [Download a VSIX](https://github.com/inaku-Gyan/profile-combination/releases/latest) · [User guide](docs/user-guide.md) · [Build from source](CONTRIBUTING.md#development)
 
 ![The inheritance tree shows Work receiving settings from Default and extensions from Python.](docs/images/inheritance-tree.png)
 
-Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensions: Install from VSIX...** in the Command Palette. [Upgrading from 0.1.0?](docs/user-guide.md#upgrade-an-older-configuration)
+Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensions: Install from VSIX...** in the Command Palette. [Using an older comparison state?](docs/user-guide.md#upgrade-an-older-configuration)
 
 ## Inherit settings from Default
 
 **Default is an optional, read-only source.** Add it to each profile that should follow it, or inherit through another profile that already does. Default needs no setup.
 
-> **Using 0.2.0?** Start with [the JSON setup](docs/user-guide.md#start-with-json) to make Work appear in the manager. That version opens the editor directly. The screenshots show the manager introduced in 1.0.0.
+> **Preview before applying.** This build installs missing Marketplace extensions, uninstalls extras and overwrites local changes in managed settings. To keep changes you made in VS Code, import them first. The commands affect every managed target, including closed profiles.
 
 Create an empty **Work** profile with independent settings in the [VS Code Profiles editor](https://code.visualstudio.com/docs/configure/profiles#_create-a-profile). If Work already has settings or extensions, [import them before applying](docs/user-guide.md#keep-existing-settings).
 
 Suppose Default has `"editor.fontSize": 16`. Work will inherit all eligible settings from Default and keep its own tab size.
 
 1. In a window with the extension enabled, run **Profile Combination: Manage Profiles**.
-2. Select **Work** under **Unmanaged**, choose **Use as a target**, then **Save definition**.
+2. Select **Work** under **Unmanaged**, choose **Use as a target**, leave both initialization options unchecked for this empty profile, then select **Save definition**.
 3. Select **Edit definition**. Under **Sources**, choose **Default (built-in)** and click **Add source**. Keep **Settings** checked and clear **Extensions**.
 4. In the local overrides box, enter `{ "editor.tabSize": 2 }`. Scroll down and select **Save configuration**. This saves the relationship. Work’s current settings stay unchanged.
 
 ![Work’s definition editor with Default selected for settings only, the Add source button and a local tab size of 2.](docs/images/edit-definition.png)
 
-**Apply and Import cover every managed target**, including closed profiles. Open the **Apply definitions** tab in the manager. Review the changes, then select **Apply definitions** at the bottom and confirm.
+Open **Apply definitions** in the manager. Check the current and proposed values, then select **Apply definitions** at the bottom and confirm. Work’s extensions stay untouched because you only enabled settings.
 
 Under **Manage → Work → Open JSON**, look for `"editor.fontSize": 16` and `"editor.tabSize": 2`. Change Default’s font size to `18`, refresh the manager and apply again. Work follows it to `18` and keeps its tab size of `2`.
 
@@ -46,7 +46,7 @@ The **Manage Profiles** tabs let you preview first. **Apply Definitions** and **
 
 ## Combine two sources
 
-To build the tree above, select an unmanaged **Python** profile, choose **Use as a root** and save. In Work, add Python as a second source with only **Extensions** checked. Save and open **Inheritance tree** to verify both connections.
+To build the tree above, select an unmanaged **Python** profile, choose **Use as a root** and save. In Work, add Python as a second source with only **Extensions** checked. Save and open **Inheritance tree** to verify both connections. If Work already has extra tools you want to keep, import them before you apply.
 
 You can also edit Work’s user `settings.json` directly. This example adds a local exception for the minimap.
 
@@ -65,7 +65,8 @@ You can also edit Work’s user `settings.json` directly. This example adds a lo
 
 The `ignore` rule lets you toggle the minimap in Work without tracking the change. Each source switch controls only what that source contributes. Later explicit values take priority, and Work’s overrides win.
 
-- **Extensions** — Install missing extensions manually. Apply can [uninstall extensions](docs/user-guide.md#extension-requirements) that lose their last source or have a removal rule.
+- **Extensions** — Preview [installs, dependency changes and removals](docs/user-guide.md#extension-requirements) in the manager. Missing packages may download during preview. VSIX installations and globally shared extensions stay under your control.
+- **Scope** — A source or local declaration enables [strict management of that resource](docs/user-guide.md#choose-what-to-manage). With no extension source or install list, even a single `remove` rule requests removal of **every managed extension**.
 - **Remote windows** — Only desktop profiles change. When VS Code on Windows connects to WSL, you manage Windows profiles.
 - **Privacy** — Leave `profileCombination.state` untouched. It can contain readable settings and [sync across devices](docs/user-guide.md#privacy-and-settings-sync). There is no undo.
 
@@ -73,4 +74,4 @@ The `ignore` rule lets you toggle the minimap in Work without tracking the chang
 
 [Configuration reference](docs/user-guide.md#configuration-reference) · [Resolve conflicts](docs/user-guide.md#resolve-conflicts) · [Troubleshooting](docs/user-guide.md#troubleshooting)
 
-For scripts and agents, run **Profile Combination: Show CLI Guide** to get [terminal examples](docs/user-guide.md#use-a-terminal-or-an-agent) with paths for this desktop.
+For scripts and agents, run **Profile Combination: Show CLI Guide** to get [terminal examples](docs/user-guide.md#use-a-terminal-or-an-agent) with paths for this desktop. Send `{"op":"apply","preview":true}` for a read-only plan.

@@ -3,7 +3,7 @@
   "displayName": "Profile Combination",
   "version": "1.0.0",
   "private": true,
-  "description": "Inherit settings and extension requirements from multiple VS Code profiles. Preview changes and keep local overrides.",
+  "description": "Combine VS Code profiles, preview setting changes and sync Marketplace extensions on demand.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -111,7 +111,7 @@
               },
               "extensions": {
                 "type": "boolean",
-                "description": "Inherit extension requirements from this source. Install missing extensions manually."
+                "description": "Include this source’s extension requirements. Apply installs missing Marketplace extensions and removes managed extras."
               }
             },
             "required": [
@@ -158,7 +158,7 @@
           "scope": "window",
           "type": "object",
           "default": {},
-          "description": "Choose which settings to override, leave alone or remove in this profile. Edit in user settings.",
+          "description": "Set local overrides, ignores and removals. An override or removal enables management of the entire settings category.",
           "properties": {
             "ignore": {
               "type": "array",
@@ -198,11 +198,11 @@
                   }
                 ]
               },
-              "description": "Delete these settings on apply and block inheritance until you remove the rule. Use a full setting name or an array of literal keys."
+              "description": "Block these paths. With no settings source or overrides, this field makes Apply clear all managed settings. Use a full name or an array of literal keys."
             },
             "override": {
               "type": "object",
-              "description": "Set local values that take priority over all sources. Delete an entry and apply to follow the source again."
+              "description": "Set values that take priority over sources. With no settings source, an empty object clears all managed settings on Apply."
             }
           },
           "additionalProperties": false
@@ -211,7 +211,7 @@
           "scope": "window",
           "type": "object",
           "default": {},
-          "description": "Choose which extensions to require, leave alone or remove in this profile. Edit in user settings.",
+          "description": "Declare Marketplace requirements, ignores and removals. An install or removal list enables management of all eligible extensions.",
           "properties": {
             "ignore": {
               "type": "array",
@@ -229,7 +229,7 @@
                 "minLength": 1,
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
               },
-              "description": "Request uninstallation on apply and block inheritance. Extensions applied to all profiles cannot be removed here."
+              "description": "Block these IDs. With no extension source or install list, this field makes Apply uninstall every managed extension. Global extensions cannot be removed here."
             },
             "install": {
               "type": "array",
@@ -238,7 +238,7 @@
                 "minLength": 1,
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
               },
-              "description": "Keep these extension requirements even if a source drops them. Install missing extensions manually."
+              "description": "Require these Marketplace IDs. Apply installs missing requirements and removes extras. With no extension source, an empty list clears all managed extensions."
             }
           },
           "additionalProperties": false
@@ -338,7 +338,7 @@
           "type": "boolean",
           "default": false,
           "scope": "window",
-          "description": "Use this profile's current settings and installed extensions as a read-only source. A root can have an ID and ignore rules. Clear sources, overrides, install and remove lists first. Default is already a read-only source."
+          "description": "Use this profile's current settings and Marketplace extensions as a read-only source. A root can have an ID and ignore rules. Clear sources, overrides, install and remove lists first. Default is already a read-only source."
         }
       }
     }
