@@ -1,4 +1,5 @@
-import { check, listOf, reason, refKey, type Config } from "./config.js";
+import { check, withList, listOf, reason, refKey, type Config } from "./config.js";
+import { filtered, overlaps, recordedIgnore } from "./ignore.js";
 import { operations, type Operations } from "./extensions.js";
 import {
   pathFrom,
@@ -23,16 +24,10 @@ import {
   type Selection,
 } from "./merge.js";
 import { builtIn, writable, type Profile } from "./profiles.js";
-import {
-  sourceUpdate,
-  eligible,
-  invalidExclusions,
-  globalExclusionMessage,
-  type Local,
-  type Snapshot,
-} from "./snapshot.js";
+import { sourceUpdate, eligible, type Local, type Snapshot } from "./snapshot.js";
 import type { State } from "./state.js";
 import {
+  asList,
   within,
   managed,
   pathOf,
@@ -69,14 +64,16 @@ export interface Request {
 function observedKey(p: Profile) {
   return p.id === builtIn ? "builtin" : refKey({ profile: p.name });
 }
-function observed(graph: Graph, snap: Snapshot) {
+function observed(graph: Graph, snap: Snapshot, scope: ReadonlySet<string>) {
   const seen: State["observed"] = {};
   for (const p of graph.order)
     if (p.id === builtIn || p.sharedSettings) {
       const item = snap.items.get(p.id)!;
+      const values = filtered(item.raw, scope);
       seen[observedKey(p)] = {
-        result: digests(item.raw),
-        content: settingContent(item.raw),
+        ignore: [...item.ignore],
+        result: digests(values),
+        content: settingContent(values),
         tracksExtensions: !item.extensionIssue && !p.sharedExtensions,
       };
     }
@@ -100,17 +97,25 @@ function direct(graph: Graph, snap: Snapshot) {
   const root = snap.items.get(graph.root.id)!;
   for (const p of graph.order) {
     const local = snap.items.get(p.id)!;
-    const previous = local.state ?? root.state?.observed[observedKey(p)];
+    const observation = root.state?.observed[observedKey(p)];
+    const previous = local.state ?? observation;
     if (!previous) continue;
-    const edited = previous.content !== settingContent(local.raw);
-    const delta = differences(previous.result, digests(local.raw)).filter((k) =>
-      setting(k)
-        ? edited
-        : previous.tracksExtensions &&
-          !p.sharedExtensions &&
-          !local.extensionIssue &&
-          !snap.globalExtensions.has(k) &&
-          !local.state?.globalExtensions?.includes(k),
+    const before = local.state
+      ? recordedIgnore(local.state.definition)
+      : new Set(observation?.ignore);
+    const values = local.state ? local.raw : filtered(local.raw, root.ignore);
+    const edited = previous.content !== settingContent(values);
+    const delta = differences(previous.result, digests(values)).filter(
+      (k) =>
+        !overlaps(before, k) &&
+        !overlaps(local.ignore, k) &&
+        (setting(k)
+          ? edited
+          : previous.tracksExtensions &&
+            !p.sharedExtensions &&
+            !local.extensionIssue &&
+            !snap.globalExtensions.has(k) &&
+            !local.state?.globalExtensions?.includes(k)),
     );
     if (delta.length) changed.set(p.id, delta);
   }
@@ -195,7 +200,7 @@ function buildPlan(
   }
   const from = combine(graph, defs, old, snap.globalExtensions, waiting);
   const preview = compare(
-    p.config,
+    withList(p.config, "ignore", asList(item.ignore)),
     item.raw,
     from,
     item.state,
@@ -209,7 +214,7 @@ function buildPlan(
     content: settingContent(preview.final),
     tracksExtensions: !block.has("extensions"),
     sourceOnly: false,
-    observed: observed(graph, snap),
+    observed: observed(graph, snap, item.ignore),
   };
   const ops = operations(
     item.installed,
@@ -257,6 +262,11 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
   }
   const graphs: Graph[] = [];
   const base = snap.items.get(builtIn)!;
+  const globalProblems = base.issues.filter((issue) =>
+    issue.name.startsWith("profileCombination.global."),
+  );
+  if (globalProblems.length)
+    batch.errors.set(builtIn, globalProblems.map((i) => i.message).join(" "));
   if (base.p.problems.length) batch.errors.set(builtIn, base.p.problems.join(" "));
   for (const item of snap.items.values()) {
     const p = item.p;
@@ -265,9 +275,9 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
     try {
       const graph = trace(snap.catalog, p, snap.bindings);
       for (const node of graph.order) {
-        const invalid = invalidExclusions(snap, node.config);
+        const invalid = snap.items.get(node.id)!.issues;
         if (invalid.length)
-          batch.errors.set(node.id, invalid.map(globalExclusionMessage).join(" "));
+          batch.errors.set(node.id, invalid.map((issue) => issue.message).join(" "));
         if (base.extensionIssue && requiresGlobalInventory(snap, node))
           batch.errors.set(node.id, "Cannot verify global extensions. " + base.extensionIssue);
       }
@@ -279,7 +289,8 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
   // Targets contribute their reviewed definitions below, in dependency order.
   const defs = new Map<string, Definition>();
   for (const [id, item] of snap.items)
-    if (!eligible(item)) defs.set(id, definition(item.p.config, item.raw));
+    if (!eligible(item))
+      defs.set(id, definition(withList(item.p.config, "ignore", asList(item.ignore)), item.raw));
   const waiting = new Map<string, string[]>();
   for (const graph of graphs.sort((a, b) => a.order.length - b.order.length)) {
     const id = graph.root.id;
@@ -318,6 +329,10 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
 function restorePlan(snap: Snapshot, item: Local): Plan {
   const { p } = item;
   writable(p);
+  const globalProblems = snap.items
+    .get(builtIn)!
+    .issues.filter((issue) => issue.name.startsWith("profileCombination.global."));
+  check(!globalProblems.length, globalProblems.map((i) => i.message).join(" "));
   check(item.state?.definition, "No complete recovery point for " + p.name);
   const profiles = new Map<string, Profile>();
   const defs = new Map<string, Definition>();
@@ -348,6 +363,8 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
   checkSourceFiles(graph, snap);
   const globalIssue = snap.items.get(builtIn)!.extensionIssue;
   for (const profile of graph.order) {
+    const issues = snap.items.get(profile.id)!.issues;
+    check(!issues.length, issues.map((i) => i.message).join(" "));
     const def = defs.get(profile.id);
     check(def, "Missing recovery point for " + profile.name);
     check(
@@ -418,7 +435,7 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
       installed: item.state!.installed,
       upstream: digests(from.values),
       result,
-      observed: observed(graph, snap),
+      observed: observed(graph, snap, item.ignore),
       sourceOnly: false,
     },
     ops,

@@ -11,7 +11,7 @@ export interface Comparison {
   tracksExtensions: boolean;
 }
 export interface State extends Baseline, Comparison {
-  observed: Record<string, Comparison>;
+  observed: Record<string, Comparison & { ignore: string[] }>;
   sourceOnly: boolean;
 }
 const maxBytes = 8 * 1024 * 1024;
@@ -105,7 +105,9 @@ export function decode(data: Document): State | undefined {
         comparison(v) &&
         digestMap(v.upstream) &&
         object(v.observed) &&
-        Object.values(v.observed).every(comparison) &&
+        Object.values(v.observed).every(
+          (o) => object(o) && comparison(o) && Array.isArray(o.ignore) && o.ignore.every(keyValid),
+        ) &&
         Array.isArray(v.installed) &&
         v.installed.every(isExtension) &&
         typeof v.sourceOnly === "boolean",

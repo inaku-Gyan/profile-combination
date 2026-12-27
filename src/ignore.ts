@@ -1,0 +1,96 @@
+import { listOf, object, prefix, type Controls, type ItemList } from "./config.js";
+import { setting, type Units } from "./graph.js";
+import { builtIn, type Catalog, type Profile } from "./profiles.js";
+import { ancestors, independent, listKeys, pathOf, showKey, unit, within } from "./units.js";
+
+export function sharedIgnore(catalog: Catalog, p: Profile): ItemList {
+  const base = catalog.profiles.get(builtIn)!.config;
+  return {
+    settings: p.sharedSettings ? base.settings.ignore : [],
+    extensions: p.sharedExtensions ? base.extensions.ignore : [],
+  };
+}
+export function effectiveIgnore(catalog: Catalog, p: Profile) {
+  return new Set([
+    ...listKeys(catalog.globalIgnore),
+    ...listKeys(sharedIgnore(catalog, p)),
+    ...listKeys(listOf(p.config, "ignore")),
+  ]);
+}
+export function ignored(keys: ReadonlySet<string>, key: string) {
+  return keys.has(key) || (keys.size > 0 && ancestors(key).some((parent) => keys.has(parent)));
+}
+export function overlaps(keys: ReadonlySet<string>, key: string) {
+  return ignored(keys, key) || (setting(key) && [...keys].some((child) => within(child, key)));
+}
+
+export function recordedIgnore(controls: Controls) {
+  return new Set(listKeys(listOf(controls, "ignore")));
+}
+
+// Empty containers left after an ignored edit should not appear as new values.
+export function filtered(values: Units, keys: ReadonlySet<string>): Units {
+  const result: Units = new Map();
+  for (const [key, value] of values) {
+    if (ignored(keys, key)) continue;
+    if (object(value) && !Object.keys(value).length && overlaps(keys, key)) continue;
+    result.set(key, value);
+  }
+  return result;
+}
+
+export interface RuleIssue {
+  name: string;
+  field: "ignore" | "remove";
+  key: string;
+  message: string;
+}
+export function ruleIssues(
+  catalog: Catalog,
+  p: Profile,
+  globalExtensions: ReadonlySet<string>,
+): RuleIssue[] {
+  const issues: RuleIssue[] = [];
+  const scope = effectiveIgnore(catalog, p);
+  const global = new Set(catalog.globalIgnore.settings.map(unit));
+  const shared = new Set(sharedIgnore(catalog, p).settings.map(unit));
+  for (const key of scope) {
+    if (!setting(key) || independent(pathOf(key), catalog.rules, p.data)) continue;
+    // A common rule can be valid in Default but point inside an array in another profile.
+    if (
+      p.id !== builtIn &&
+      (shared.has(key) || (global.has(key) && !independent(pathOf(key), catalog.rules, {})))
+    )
+      continue;
+    issues.push({
+      name: prefix + (global.has(key) ? "global.settings" : "settings"),
+      field: "ignore",
+      key,
+      message:
+        showKey(key) +
+        " cannot be ignored separately in " +
+        p.name +
+        ". Check mergeRules or ignore the whole parent. Arrays are indivisible.",
+    });
+  }
+  for (const key of listKeys(listOf(p.config, "remove"))) {
+    const name = prefix + (setting(key) ? "settings" : "extensions");
+    if (globalExtensions.has(key))
+      issues.push({
+        name,
+        field: "remove",
+        key,
+        message:
+          key +
+          " applies to all profiles. Remove the ID from the remove list or turn off global sharing in VS Code.",
+      });
+    if (overlaps(scope, key))
+      issues.push({
+        name,
+        field: "remove",
+        key,
+        message: showKey(key) + " overlaps an ignore rule. Remove one of the overlapping rules.",
+      });
+  }
+  return issues;
+}

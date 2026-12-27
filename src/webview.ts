@@ -115,7 +115,7 @@ function sidebar() {
     const row = div("side-entry", node);
     if (p.builtin) row.append(tag("Built-in"));
     if (mode === "restore" && p.restoreProblem) row.append(note(p.restoreProblem));
-    else if (p.problems.length || p.blocked || p.invalidExclusions.length) row.append(tag("Check"));
+    else if (p.problems.length || p.blocked || p.ruleIssues.length) row.append(tag("Check"));
     else if (mode === "sync" && p.affected) row.append(tag("Conflict"));
     list.append(row);
   }
@@ -303,14 +303,8 @@ function manage(p: Profile) {
     );
     return panel;
   }
-  if (p.invalidExclusions.length)
-    panel.append(
-      alertBox(
-        "Remove these globally managed IDs from exclusions or turn off sharing in VS Code · " +
-          p.invalidExclusions.join(", "),
-      ),
-    );
-  if (p.blocked && !p.invalidExclusions.length) {
+  for (const problem of p.ruleIssues) panel.append(alertBox(problem));
+  if (p.blocked && !p.ruleIssues.length) {
     panel.append(alertBox(p.blocked));
     if (p.blocked.includes("Rebind"))
       panel.append(button("Review binding", () => send("rebind", { id: p.id, config: draft })));

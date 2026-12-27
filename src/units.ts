@@ -35,6 +35,37 @@ export function managed(path: string[], shared: Set<string>) {
     name !== undefined && !name.startsWith(prefix) && !shared.has(name) && !shared.has(path[0]!)
   );
 }
+function strategyOf(rule: Rule) {
+  return typeof rule === "string" ? rule : rule.strategy;
+}
+function childRule(rule: Rule, key: string): Rule {
+  const children = typeof rule === "object" ? rule.children : undefined;
+  if (children && Object.hasOwn(children, key)) return children[key]!;
+  return strategyOf(rule) === "deep" ? "deep" : "replace";
+}
+
+export function valueAt(data: Document, path: string[]) {
+  return path.reduce<unknown>(
+    (value, k) => (object(value) && Object.hasOwn(value, k) ? value[k] : undefined),
+    data,
+  );
+}
+
+// Use the very same rule traversal as the value splitter, even for missing keys.
+export function independent(path: string[], rules: Rules, data: Document) {
+  const start = language(path[0]!) ? 1 : 0;
+  const name = path[start];
+  if (name === undefined) return false;
+  let rule = ruleFor(name, rules);
+  let value = valueAt(data, path.slice(0, start + 1));
+  for (const k of path.slice(start + 1)) {
+    if (strategyOf(rule) === "replace" || Array.isArray(value)) return false;
+    rule = childRule(rule, k);
+    value = object(value) && Object.hasOwn(value, k) ? value[k] : undefined;
+  }
+  return true;
+}
+
 export function settings(
   data: Document,
   rules: Rules,
@@ -43,21 +74,12 @@ export function settings(
 ): Units {
   const result: Units = new Map();
   function visit(path: string[], value: unknown, rule: Rule) {
-    const strategy = typeof rule === "string" ? rule : rule.strategy;
+    const strategy = strategyOf(rule);
     if (!object(value) || strategy === "replace" || !Object.keys(value).length) {
       result.set(unit(path), value);
       return;
     }
-    for (const [k, v] of Object.entries(value)) {
-      const children = typeof rule === "object" ? rule.children : undefined;
-      const child =
-        children && Object.hasOwn(children, k)
-          ? children[k]!
-          : strategy === "deep"
-            ? "deep"
-            : "replace";
-      visit([...path, k], v, child);
-    }
+    for (const [k, v] of Object.entries(value)) visit([...path, k], v, childRule(rule, k));
   }
   function add(path: string[], key: string, value: unknown) {
     if (managed(path, shared)) visit(path, value, ruleFor(key, rules));

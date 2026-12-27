@@ -14,14 +14,13 @@ import {
   listOf,
   withList,
 } from "./config.js";
+import { filtered, recordedIgnore, ruleIssues } from "./ignore.js";
 import { operations, type Operation } from "./extensions.js";
 import { fingerprint, trace, type Graph } from "./graph.js";
 import { builtIn, checkDir, readOptional, writable } from "./profiles.js";
 import {
   bindingPath,
   eligible,
-  invalidExclusions,
-  globalExclusionMessage,
   fileOf,
   snapshot,
   stamp,
@@ -136,8 +135,8 @@ export async function saveConfig(snap: Snapshot, id: string, value: unknown, reb
       !next.id || ![...current.items.values()].some((i) => i.p !== p && i.p.config.id === next.id),
       "Custom ID is already in use.",
     );
-    const invalid = invalidExclusions(current, next);
-    check(!invalid.length, invalid.map(globalExclusionMessage).join(" "));
+    const invalid = ruleIssues(current.catalog, { ...p, config: next }, current.globalExtensions);
+    check(!invalid.length, invalid.map((issue) => issue.message).join(" "));
     const before = p.config;
     p.config = next;
     const bindings = { ...snap.bindings };
@@ -199,7 +198,10 @@ function checkedText(snap: Snapshot, id: string, edits: Edit[], state: State) {
   const candidate = parseSettings(text);
   const { rules, shared } = snap.catalog;
   check(
-    decode(candidate) && settingContent(settings(candidate, rules, shared)) === state.content,
+    decode(candidate) &&
+      settingContent(
+        filtered(settings(candidate, rules, shared), recordedIgnore(state.definition)),
+      ) === state.content,
     "The settings edit does not match the reviewed result for " + p.name + ".",
   );
   return text;
@@ -238,7 +240,7 @@ async function changeExtension(expected: Snapshot, plan: Plan, op: Operation) {
   const safety = operations(
     item.installed,
     expected.items.get(builtIn)!.installed,
-    item.raw,
+    filtered(item.raw, recordedIgnore(plan.state.definition)),
     plan.final,
   );
   check(

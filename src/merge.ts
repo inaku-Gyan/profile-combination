@@ -1,4 +1,5 @@
 import { refKey, listOf, withList, type Config } from "./config.js";
+import { filtered, ignored, overlaps, recordedIgnore } from "./ignore.js";
 import { builtIn } from "./profiles.js";
 import {
   differences,
@@ -70,20 +71,22 @@ export function combine(
     for (const p of layers(graph, resource)) {
       const shared = p.sharedExtensions && resource === "extensions";
       const def = definitions.get(shared ? builtIn : p.id)!;
+      const sharedIgnore = shared ? new Set(definitions.get(p.id)!.extensions.ignore) : undefined;
       for (const key of listKeys(listOf(def, "remove")))
-        if (kind(key) === resource && !globalExtensions.has(key)) {
+        if (kind(key) === resource && !globalExtensions.has(key) && !sharedIgnore?.has(key)) {
           remove(values, key);
           supplied(key, p.id);
         }
       for (const [key, value] of def.own)
-        if (kind(key) === resource && !globalExtensions.has(key)) {
+        if (kind(key) === resource && !globalExtensions.has(key) && !sharedIgnore?.has(key)) {
           overlay(values, key, value);
           supplied(key, p.id);
           if (!oldNodes.has(p.id)) fresh.add(key);
           else fresh.delete(key);
         }
       for (const key of pending.get(p.id) ?? [])
-        if (kind(key) === resource && !globalExtensions.has(key)) waiting.set(key, p.id);
+        if (kind(key) === resource && !globalExtensions.has(key) && !sharedIgnore?.has(key))
+          waiting.set(key, p.id);
     }
   }
   return { values, by, fresh, waiting };
@@ -124,8 +127,11 @@ export function compare(
 ): Preview {
   // A former source gets first-sync choices, but still owns its pre-sharing extensions.
   const previous = recorded?.sourceOnly ? undefined : recorded;
-  const local = new Map(raw);
-  const source = new Map(from.values);
+  const scope = recordedIgnore(config);
+  const untracked = previous ? recordedIgnore(previous.definition) : new Set<string>();
+  const local = filtered(raw, scope);
+  const source = filtered(from.values, scope);
+  const waiting = new Map([...(from.waiting ?? [])].filter(([k]) => !ignored(scope, k)));
   // A path may exclude a property inside an otherwise indivisible replacement value.
   const configured = new Set(listKeys(listOf(config, "remove")));
   for (const key of configured) {
@@ -138,7 +144,11 @@ export function compare(
   const upstream = previous?.upstream ?? {};
   const localChanges = new Set(differences(before, localHashes));
   const sourceChanges = new Set(differences(upstream, sourceHashes));
-  const previousMask = new Set(previous ? listKeys(listOf(previous.definition, "remove")) : []);
+  const previousMask = new Set(
+    previous
+      ? listKeys(listOf(previous.definition, "remove")).filter((k) => !overlaps(scope, k))
+      : [],
+  );
   // Never let a choice for one child change the preview or the defaults of its siblings.
   const mask = new Set(configured);
   const previouslyGlobal = new Set(recorded?.globalExtensions);
@@ -152,13 +162,14 @@ export function compare(
     ...Object.keys(upstream),
     ...mask,
     ...previousMask,
-    ...(from.waiting?.keys() ?? []),
+    ...waiting.keys(),
     ...previouslyGlobal,
     ...globalExtensions,
   ]);
   // Replacing a parent supersedes its old child rows.
   const active = new Set([...local.keys(), ...source.keys()]);
   for (const key of keys) {
+    if (ignored(scope, key)) continue;
     if (globalExtensions.has(key)) {
       mask.delete(key);
       if (recorded?.definition.own.has(key)) own.set(key, recorded.definition.own.get(key));
@@ -178,19 +189,19 @@ export function compare(
         .map((a) => from.by.get(a))
         .find(Boolean);
     const waitingFor =
-      from.waiting?.get(key) ??
-      (from.waiting?.size
-        ? [...from.waiting].find(([k]) => within(k, key) || within(key, k))?.[1]
+      waiting.get(key) ??
+      (waiting.size
+        ? [...waiting].find(([k]) => within(k, key) || within(key, k))?.[1]
         : undefined);
-    const resumed = previouslyGlobal.has(key);
-    const localChange = !!previous && !resumed && localChanges.has(key);
-    const sourceChange = !!previous && !resumed && sourceChanges.has(key);
+    const first = !previous || overlaps(untracked, key);
+    const resumed = !first && previouslyGlobal.has(key);
+    const localChange = !first && !resumed && localChanges.has(key);
+    const sourceChange = !first && !resumed && sourceChanges.has(key);
     const ex = [...configured].find((x) => within(key, x));
     const wasExcluded = [...previousMask].some((x) => within(key, x));
     const existingOwn = recorded?.definition.own.has(key) ?? false;
     const both = local.has(key) && source.has(key);
     const same = both && localHashes[key] === sourceHashes[key];
-    const first = !previous;
     let group: Decision["group"] = "unchanged";
     let choice: Choice | undefined;
     const restoreOwn = resumed && existingOwn && !local.has(key);
@@ -286,7 +297,7 @@ export function compare(
   const result = digests(final);
   for (const resource of blocked) {
     for (const key of keys)
-      if (kind(key) === resource && !globalExtensions.has(key)) {
+      if (kind(key) === resource && !globalExtensions.has(key) && !ignored(scope, key)) {
         if (before[key]) result[key] = before[key]!;
         else delete result[key];
         if (upstream[key]) sourceHashes[key] = upstream[key]!;
@@ -298,8 +309,8 @@ export function compare(
     final,
     baseline: {
       definition: withList(definition(config, own), "remove", asList(mask)),
-      globalExtensions: [...globalExtensions].sort(),
-      installed: previous?.installed ?? [],
+      globalExtensions: [...globalExtensions].filter((id) => !scope.has(id)).sort(),
+      installed: previous?.installed.filter((id) => !scope.has(id)) ?? [],
       result,
       upstream: sourceHashes,
     },

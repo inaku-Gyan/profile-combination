@@ -1,8 +1,9 @@
 import { listOf } from "./config.js";
+import { overlaps, recordedIgnore } from "./ignore.js";
 import { fingerprint, setting } from "./graph.js";
 import type { Batch, Plan } from "./plan.js";
 import { builtIn } from "./profiles.js";
-import { eligible, invalidExclusions, type Local, type Snapshot } from "./snapshot.js";
+import { eligible, type Local, type Snapshot } from "./snapshot.js";
 import type { State } from "./state.js";
 import { showKey } from "./units.js";
 import type { Result } from "./apply.js";
@@ -10,10 +11,11 @@ import type { Result } from "./apply.js";
 function definitionChanges(item: Local, state: State, global: Set<string>) {
   const old = item.state?.definition;
   const next = state.definition;
+  const scope = recordedIgnore(next);
   const keys = new Set([...(old?.own.keys() ?? []), ...next.own.keys()]);
   const changes = [];
   for (const key of keys) {
-    if (global.has(key)) continue;
+    if (global.has(key) || overlaps(scope, key)) continue;
     const before = old?.own.get(key),
       after = next.own.get(key);
     if (
@@ -81,7 +83,7 @@ export function display(
         restore: restore.has(p.id),
         blocked: batch.errors.get(p.id),
         extensionIssue: item.extensionIssue,
-        invalidExclusions: invalidExclusions(snap, p.config),
+        ruleIssues: item.issues.map((i) => i.message),
         owned,
         inherited,
       };

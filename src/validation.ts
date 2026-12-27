@@ -28,7 +28,6 @@ import {
 } from "./profiles.js";
 import {
   bindingPath,
-  globalExclusionMessage,
   fileOf,
   readBindings,
   readSnapshot,
@@ -36,7 +35,7 @@ import {
   type Snapshot,
 } from "./snapshot.js";
 import { stateKey } from "./state.js";
-import { language, showKey, pathOf } from "./units.js";
+import { language, showKey, pathOf, unit } from "./units.js";
 
 export type Category = "error" | "warning" | "blocker";
 export interface Finding {
@@ -284,16 +283,23 @@ export async function validate(
   for (const p of profiles.values()) {
     for (const message of p.problems.slice(initial.get(p)))
       report(p, "error", message, [stateKey], true);
-    const options = p.data[prefix + "extensions"];
-    if (p !== base && !p.sharedSettings && object(options) && Array.isArray(options.remove))
-      options.remove.forEach((entry: unknown, index: number) => {
-        if (isExtension(entry) && snap.globalExtensions.has(entry.toLowerCase()))
-          report(p, "error", globalExclusionMessage(entry), [
-            prefix + "extensions",
-            "remove",
-            index,
-          ]);
-      });
+    for (const issue of snap.items.get(p.id)!.issues) {
+      const owner = globalKeys.includes(issue.name) ? base : p;
+      const options = owner.data[issue.name];
+      const list = object(options) ? options[issue.field] : undefined;
+      if (Array.isArray(list))
+        list.forEach((entry: unknown, index) => {
+          const key = issue.name.endsWith(".extensions")
+            ? isExtension(entry)
+              ? entry.toLowerCase()
+              : undefined
+            : typeof entry === "string" || Array.isArray(entry)
+              ? unit(entry)
+              : undefined;
+          if (key === issue.key)
+            report(owner, "error", issue.message, [issue.name, issue.field, index]);
+        });
+    }
     if (invalid.has(p) && !p.problems.length) p.problems.push("Invalid configuration.");
   }
   if (!invalid.has(base)) readiness(snap, report);

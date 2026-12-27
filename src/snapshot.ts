@@ -1,11 +1,12 @@
 import { join } from "node:path";
-import { check, object, reason, type Config } from "./config.js";
+import { check, object, reason, withList } from "./config.js";
 import { extensionValues, inventory, type Inventory, type Runner } from "./extensions.js";
+import { effectiveIgnore, filtered, ruleIssues, type RuleIssue } from "./ignore.js";
 import { definition } from "./merge.js";
 import { digests, fingerprint, type Bindings, type Units } from "./graph.js";
 import { builtIn, discover, readOptional, type Catalog, type Profile } from "./profiles.js";
 import { decode, type State } from "./state.js";
-import { settings, settingContent } from "./units.js";
+import { asList, settings, settingContent } from "./units.js";
 
 export interface Environment {
   user: string;
@@ -18,6 +19,8 @@ export interface Environment {
 export interface Local {
   p: Profile;
   raw: Units;
+  ignore: Set<string>;
+  issues: RuleIssue[];
   state: State | undefined;
   installed: Inventory;
   extensionIssue: string;
@@ -101,7 +104,16 @@ export async function readSnapshot(
       p.uncertainScope = true;
       p.problems.push("Previously bound settings.json is missing. Restore the file first.");
     }
-    const item: Local = { p, state, skipped, raw, installed: new Map(), extensionIssue: "" };
+    const item: Local = {
+      p,
+      ignore: effectiveIgnore(catalog, p),
+      issues: [],
+      state,
+      skipped,
+      raw,
+      installed: new Map(),
+      extensionIssue: "",
+    };
     items.set(p.id, item);
     if (env.dirty?.(fileOf(p)))
       p.problems.push("Save or discard pending user settings edits first.");
@@ -132,16 +144,11 @@ export async function readSnapshot(
   const globalExtensions = new Set(
     [...global.values()].filter((e) => e.applicationScoped).map((e) => e.id),
   );
+  for (const item of items.values()) {
+    item.issues = ruleIssues(catalog, item.p, globalExtensions);
+    item.raw = filtered(item.raw, item.ignore);
+  }
   return { env, catalog, items, bindings, globalExtensions };
-}
-
-export function invalidExclusions(snap: Snapshot, config: Config) {
-  return config.extensions.remove.filter((id) => snap.globalExtensions.has(id));
-}
-export function globalExclusionMessage(id: string) {
-  return (
-    id + " applies to all profiles. Remove the exclusion or turn off global sharing in VS Code."
-  );
 }
 
 export function sourceUpdate(snap: Snapshot, id: string) {
@@ -170,10 +177,11 @@ function sourceState(item: Local, globalExtensions: ReadonlySet<string>): State 
   const { p, raw } = item;
   const own = new Map(raw);
   const previous = item.state?.definition.own;
-  for (const id of globalExtensions) if (previous?.has(id)) own.set(id, previous.get(id));
+  for (const id of globalExtensions)
+    if (!item.ignore.has(id) && previous?.has(id)) own.set(id, previous.get(id));
   return {
-    globalExtensions: [...globalExtensions].sort(),
-    definition: definition(p.config, own),
+    globalExtensions: [...globalExtensions].filter((id) => !item.ignore.has(id)).sort(),
+    definition: definition(withList(p.config, "ignore", asList(item.ignore)), own),
     content: settingContent(raw),
     tracksExtensions: !item.extensionIssue && !p.sharedExtensions,
     result: digests(raw),
