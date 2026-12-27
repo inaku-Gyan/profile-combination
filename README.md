@@ -6,14 +6,28 @@ Profile Combination runs on desktop VS Code 1.100 or later. Sync is manual. Open
 
 ## Try it
 
-1. For this development build, install a [locally built VSIX](#development) with **Extensions: Install from VSIX...**. Run **Profile Combination: Self Check** to verify activation.
+1. For this development build, install a [locally built VSIX](#development) with **Extensions: Install from VSIX...**.
 2. In VS Code's Profiles editor, create an ordinary profile called **Base**. Set a user preference such as font size. Create another profile called **Work** with its own settings.
 3. Run **Profile Combination: Manage Profiles**. Select **Work**, add **Base** as a source, select **Settings** and clear **Extensions**. Choose **Save configuration**.
-4. Open **Sync preview** or run **Profile Combination: Sync Profiles**. All configured targets start selected. You can include closed profiles or narrow the selection. Check the local profile names, source values and any skipped items.
+4. Run **Profile Combination: Validate Configuration**. Address any reported errors, then open **Sync preview** or run **Profile Combination: Sync Profiles**. All configured targets start selected. You can include closed profiles or narrow the selection. Check the local profile names, source values and any skipped items.
 5. Resolve outstanding choices, then select **Apply changes** and confirm once. Cancel to leave profiles and comparison data untouched. A configuration you explicitly saved in step 3 remains saved.
 6. Change Base's font size, run **Sync Profiles** again and choose **Inherit** for Work. Choose **Override** instead to keep Work's current value.
 
 Save open user settings editors before reviewing. If you edit JSON while the panel is open, choose **Refresh** to reload it and discard pending review choices.
+
+## Validate configuration
+
+Run **Profile Combination: Validate Configuration** from the Command Palette to check Default and every ordinary local profile, including closed profiles and profiles without sources. The command uses unsaved user `settings.json` edits in this window and reads other files from disk. Save changes in the management page first if you want to include those changes.
+
+| Result              | Example                                                                                                | What to do                                                                                        |
+| ------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| Configuration error | Malformed JSONC, a damaged recovery point, duplicate IDs, a missing source or an inheritance cycle     | Correct the file or update the reference in **Manage Profiles**.                                  |
+| Warning             | A misspelled `profileCombination.*` key or `mergeRules` in a regular profile                           | Check the spelling or move the setting to the appropriate profile.                                |
+| Sync blocker        | An unsaved file, direct edits along one inheritance path or an unavailable CLI required for an install | Save the file, review the conflict in **Sync Profiles** or check your local VS Code installation. |
+
+The notification summarizes the results. Choose **Show Problems** to jump to a field or **Show Report** to see the full list in the **Profile Combination** Output channel, including issues that have no file location. Editing a checked file clears the previous diagnostics. Run the command again to recheck.
+
+Validation is read-only. It leaves your settings, local bindings, recovery points, installed extensions and pending sync choices untouched. Ordinary VS Code settings are checked for JSONC structure only. Unused exclusions and routine changes awaiting a sync decision are valid. Sync performs its own checks before applying changes.
 
 ## What gets merged
 
@@ -124,19 +138,19 @@ pnpm check
 pnpm test
 ```
 
-Open the repository in VS Code and press **F5**. The launch task builds the extension and opens an Extension Development Host with separate user data and extensions under `.vscode-test/development/`. Set a breakpoint in `src/extension.ts` and run the self-check in the new window.
+Open the repository in VS Code and press **F5**. The launch task builds the extension and opens an Extension Development Host with separate user data and extensions under `.vscode-test/development/`. Set a breakpoint in `src/extension.ts` and run **Profile Combination: Validate Configuration** in the new window.
 
 For repeated edits, run `pnpm watch` in a separate terminal. After each rebuild, run **Developer: Reload Window** in the development host to load the changes.
 
-| Command               | Purpose                                                                  |
-| --------------------- | ------------------------------------------------------------------------ |
-| `pnpm fmt`            | Format the project with Oxfmt.                                           |
-| `pnpm check`          | Check formatting, lint rules and TypeScript types.                       |
-| `pnpm build`          | Build the host, Webview and their source maps with `vp pack`.            |
-| `pnpm watch`          | Rebuild when source files change.                                        |
-| `pnpm test`           | Run the Vitest unit tests.                                               |
-| `pnpm test:extension` | Test activation, sync, recovery and the CLI in isolated VS Code 1.100.0. |
-| `pnpm package`        | Build a versioned VSIX in the repository root without source maps.       |
+| Command               | Purpose                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------- |
+| `pnpm fmt`            | Format the project with Oxfmt.                                                        |
+| `pnpm check`          | Check formatting, lint rules and TypeScript types.                                    |
+| `pnpm build`          | Build the host, Webview and their source maps with `vp pack`.                         |
+| `pnpm watch`          | Rebuild when source files change.                                                     |
+| `pnpm test`           | Run the Vitest unit tests.                                                            |
+| `pnpm test:extension` | Test activation, diagnostics, sync, recovery and the CLI in isolated VS Code 1.100.0. |
+| `pnpm package`        | Build a versioned VSIX in the repository root without source maps.                    |
 
 The first extension test downloads VS Code. The test installation and its user data stay in `.vscode-test/`. On headless Linux, install Xvfb and run `xvfb-run -a pnpm test:extension`.
 
