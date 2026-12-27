@@ -195,3 +195,20 @@ test("a global path made indivisible by a rule change blocks even an independent
   expect(preview(snap).errors.size).toBe(1);
   await expect(apply(snap, preview(snap))).rejects.toThrow();
 });
+
+test("a shared settings source cannot bypass an invalid path in Default", async () => {
+  const f = await fixture({
+    Default: { "profileCombination.settings": { ignore: [["whole", "child"]] } },
+    Shared: {},
+    Work: sources("Shared"),
+  });
+  await f.register(
+    f.entries.map((p) => ({ ...p, useDefaultFlags: { settings: p.name === "Shared" } })),
+  );
+  const snap = await snapshot(f.env);
+  expect((await validate(f.env)).findings).toMatchObject([
+    { category: "error", profile: "Default" },
+  ]);
+  expect(preview(snap).errors.size).toBeGreaterThan(0);
+  await expect(apply(snap, preview(snap))).rejects.toThrow();
+});

@@ -283,6 +283,7 @@ export async function validate(
   for (const p of profiles.values()) {
     for (const message of p.problems.slice(initial.get(p)))
       report(p, "error", message, [stateKey], true);
+    if (p.sharedSettings) continue; // The same settings file was checked on Default.
     for (const issue of snap.items.get(p.id)!.issues) {
       const owner = globalKeys.includes(issue.name) ? base : p;
       const options = owner.data[issue.name];

@@ -149,11 +149,7 @@ export function compare(
   const upstream = previous?.upstream ?? {};
   const localChanges = new Set(differences(before, localHashes));
   const sourceChanges = new Set(differences(upstream, sourceHashes));
-  const previousMask = new Set(
-    previous
-      ? listKeys(listOf(previous.definition, "remove")).filter((k) => !overlaps(scope, k))
-      : [],
-  );
+  const previousMask = new Set(previous ? listKeys(listOf(previous.definition, "remove")) : []);
   // Never let a choice for one child change the preview or the defaults of its siblings.
   const mask = new Set(configured);
   const previouslyGlobal = new Set(recorded?.globalExtensions);
@@ -166,7 +162,7 @@ export function compare(
     ...Object.keys(before),
     ...Object.keys(upstream),
     ...mask,
-    ...previousMask,
+    ...[...previousMask].filter((key) => !overlaps(scope, key)),
     ...waiting.keys(),
     ...previouslyGlobal,
     ...globalExtensions,
@@ -325,7 +321,7 @@ export function compare(
     final,
     baseline: {
       definition: withList(definition(config, own), "remove", asList(mask)),
-      globalExtensions: [...globalExtensions].filter((id) => !scope.has(id)).sort(),
+      globalExtensions: [...globalExtensions].sort(),
       installed: previous?.installed.filter((id) => !scope.has(id)) ?? [],
       result,
       upstream: sourceHashes,

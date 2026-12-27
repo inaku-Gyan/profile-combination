@@ -67,6 +67,44 @@ export function protectedChild(
   }
 }
 
+// Recovery cannot split a previously ignored child out of a now atomic
+// setting. Preserve the current merge unit until the next successful sync.
+export function recoveryScope(
+  catalog: Catalog,
+  p: Profile,
+  current: ReadonlySet<string>,
+  previous: Controls,
+) {
+  const scope = new Set(current);
+  for (const key of recordedIgnore(previous)) {
+    if (!setting(key)) {
+      scope.add(key);
+      continue;
+    }
+    const path = pathOf(key);
+    while (path.length > 1 && !independent(path, catalog.rules, p.data)) path.pop();
+    scope.add(unit(path));
+  }
+  return scope;
+}
+
+// Narrow a saved parent removal to the siblings that are still managed.
+export function recoveryRemovals(
+  previous: Controls,
+  scope: ReadonlySet<string>,
+  known: Iterable<string>,
+) {
+  const result = new Set<string>();
+  for (const key of listKeys(listOf(previous, "remove"))) {
+    if (!overlaps(scope, key)) result.add(key);
+    else if (!ignored(scope, key)) {
+      for (const sibling of known)
+        if (within(sibling, key) && !overlaps(scope, sibling)) result.add(sibling);
+    }
+  }
+  return result;
+}
+
 export interface RuleIssue {
   name: string;
   field: "ignore" | "remove";
@@ -81,14 +119,10 @@ export function ruleIssues(
   const issues: RuleIssue[] = [];
   const scope = effectiveIgnore(catalog, p);
   const global = new Set(catalog.globalIgnore.settings.map(unit));
-  const shared = new Set(sharedIgnore(catalog, p).settings.map(unit));
   for (const key of scope) {
     if (!setting(key) || independent(pathOf(key), catalog.rules, p.data)) continue;
     // A common rule can be valid in Default but point inside an array in another profile.
-    if (
-      p.id !== builtIn &&
-      (shared.has(key) || (global.has(key) && !independent(pathOf(key), catalog.rules, {})))
-    )
+    if (p.id !== builtIn && global.has(key) && !independent(pathOf(key), catalog.rules, {}))
       continue;
     issues.push({
       name: prefix + (global.has(key) ? "global.settings" : "settings"),

@@ -6,6 +6,7 @@ import {
   check,
   config,
   parseSettings,
+  fromSettings,
   patch,
   prefix,
   reason,
@@ -212,6 +213,12 @@ function checkedText(snap: Snapshot, id: string, edits: Edit[], state: State) {
   const text = patch(p.text ?? "{}\n", edits);
   const candidate = parseSettings(text);
   const { rules, shared } = snap.catalog;
+  const issues = ruleIssues(
+    snap.catalog,
+    { ...p, data: candidate, config: fromSettings(candidate) },
+    snap.globalExtensions,
+  );
+  check(!issues.length, issues.map((i) => i.message).join(" "));
   for (const entry of state.definition.settings.ignore) {
     const key = unit(entry),
       path = pathOf(key);

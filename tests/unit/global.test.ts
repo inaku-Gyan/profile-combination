@@ -172,3 +172,26 @@ test("a remaining source keeps an inherited extension when a later source uninst
   expect(run).toHaveBeenCalledTimes(1);
   expect(preview(await snapshot(env)).pending).toBe(0);
 });
+test("global management preserves ownership until the personal ignore rule becomes active", async () => {
+  const f = await group();
+  await f.putList("Default", [shared]);
+  await f.put("Own", {
+    ...(await f.get("Own")),
+    "profileCombination.extensions": { ignore: [id] },
+  });
+  const global = await snapshot(f.env);
+  await apply(global, preview(global));
+  const checkpoint = decode(await f.get("Own"))!;
+  expect(checkpoint.globalExtensions).toEqual([id]);
+  expect(checkpoint.definition.own.has(id)).toBe(true);
+  await f.putList("Default", []);
+  await f.putList("Own", []);
+  const local = await snapshot(f.env);
+  const batch = preview(local);
+  expect(batch.pending).toBe(0);
+  expect((await apply(local, batch)).every((r) => r.ok)).toBe(true);
+  const next = decode(await f.get("Own"))!;
+  expect(next.definition.extensions.ignore).toEqual([id]);
+  expect(next.definition.own.has(id)).toBe(false);
+  expect(f.run).not.toHaveBeenCalled();
+});

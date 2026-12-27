@@ -2,10 +2,10 @@
 
 ## Iteration State
 
-- Phase: Implementation
+- Phase: Review
 - Status: Active
-- Current: 步骤 6，文档、集成验证和复核
-- Next: 验证隔离桌面宿主及 VSIX，更新英文指南并复核设计
+- Current: 复核 D6–D19、验证结果及归档独立性
+- Next: 核实配置示例、链接和设计覆盖，修复遗漏后归档
 - Constraint: 不迁移旧配置和状态。本轮不推送或发布。
 
 ## 实施与验收
@@ -42,4 +42,8 @@
 
 ### 6. 文档、集成验证与复核（D2、D4、D6–D19）
 
-更新英文 README、清单说明和相关链接。用合成数据运行 `pnpm check`、`pnpm test`、`pnpm test:extension` 和 `pnpm package`，检查真实隔离宿主的配置、诊断、预览、同步与恢复，核对 VSIX 内容。分阶段本地提交。复核设计、验收证据、遗留差距和链接，全部通过后归档本轮记录。尚未实施。
+更新英文 README、清单说明和相关链接。用合成数据运行 `pnpm check`、`pnpm test`、`pnpm test:extension` 和 `pnpm package`，检查真实隔离宿主的配置、诊断、预览、同步与恢复，核对 VSIX 内容。分阶段本地提交。复核设计、验收证据、遗留差距和链接，全部通过后归档本轮记录。
+
+已完成。英文 README 已补充 Minimap、资源规则、恢复保护及旧格式处理说明。隔离 VS Code 1.100.0 首轮 6 项通过。复核新增测试暴露共享设置未拦截无效路径、取消忽略时更改合并粒度、旧父项移除影响相邻子项三处问题，均已修正。保留 VS Code 全局管理的扩展归属，退出共享后启用普通忽略。修正宿主测试的位置断言排序警告后，`pnpm check` 及 16 个文件的 142 项单元测试通过。
+
+修正后复跑 VS Code 1.100.0 隔离宿主 6 项全部通过。执行 `pnpm package --out profile-combination-0.1.0-ignore.vsix`，`unzip -t` 验证 9 个条目，与构建文件逐字节比对宿主、面板、CSS 和第三方声明，检查清单 7 个配置键和英文 README。通过同版本 CLI 在新建隔离目录安装并列出 `inaku-gyan.profile-combination@0.1.0`。

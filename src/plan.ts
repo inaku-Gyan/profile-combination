@@ -1,5 +1,12 @@
-import { check, withList, listOf, reason, refKey, type Config } from "./config.js";
-import { filtered, overlaps, protectedChild, recordedIgnore } from "./ignore.js";
+import { check, withList, listOf, reason, refKey, globalKeys, type Config } from "./config.js";
+import {
+  filtered,
+  overlaps,
+  protectedChild,
+  recordedIgnore,
+  recoveryScope,
+  recoveryRemovals,
+} from "./ignore.js";
 import { operations, type Operations } from "./extensions.js";
 import {
   pathFrom,
@@ -287,9 +294,7 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
   }
   const graphs: Graph[] = [];
   const base = snap.items.get(builtIn)!;
-  const globalProblems = base.issues.filter((issue) =>
-    issue.name.startsWith("profileCombination.global."),
-  );
+  const globalProblems = base.issues.filter((issue) => globalKeys.includes(issue.name));
   if (globalProblems.length)
     batch.errors.set(builtIn, globalProblems.map((i) => i.message).join(" "));
   if (base.p.problems.length) batch.errors.set(builtIn, base.p.problems.join(" "));
@@ -364,7 +369,7 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
   writable(p);
   const globalProblems = snap.items
     .get(builtIn)!
-    .issues.filter((issue) => issue.name.startsWith("profileCombination.global."));
+    .issues.filter((issue) => globalKeys.includes(issue.name));
   check(!globalProblems.length, globalProblems.map((i) => i.message).join(" "));
   check(item.state?.definition, "No complete recovery point for " + p.name);
   const profiles = new Map<string, Profile>();
@@ -378,10 +383,13 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
       continue;
     }
     // A missing backup for a formerly ignored item is not a deletion.
-    const scope = new Set([...node.ignore, ...recordedIgnore(previous)]);
-    const removals = listKeys(listOf(previous, "remove")).filter(
-      (k) => !snap.globalExtensions.has(k) && !overlaps(scope, k),
-    );
+    const scope = recoveryScope(snap.catalog, node.p, node.ignore, previous);
+    for (const key of snap.globalExtensions) scope.delete(key);
+    const removals = recoveryRemovals(previous, scope, [
+      ...Object.keys(node.state!.upstream),
+      ...node.raw.keys(),
+    ]);
+    for (const key of snap.globalExtensions) removals.delete(key);
     const conf: Config = withList(
       withList({ ...node.p.config, sources: previous.sources }, "ignore", asList(scope)),
       "remove",
@@ -390,7 +398,7 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
     profiles.set(id, { ...node.p, config: conf });
     defs.set(id, definition(conf, filtered(regroup(previous.own, snap.catalog.rules), scope)));
   }
-  const own = defs.get(p.id)!;
+  let own = defs.get(p.id)!;
   const scope = recordedIgnore(own);
   item = { ...item, raw: filtered(item.raw, scope), ignore: scope };
   const graph = trace({ ...snap.catalog, profiles }, profiles.get(p.id)!, snap.bindings);
@@ -408,6 +416,12 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
   }
   const from = combine(graph, defs, undefined, snap.globalExtensions);
   const upstream = filtered(from.values, scope);
+  const restoredRemovals = recoveryRemovals(item.state!.definition, scope, [
+    ...listKeys(listOf(own, "remove")),
+    ...upstream.keys(),
+  ]);
+  for (const key of snap.globalExtensions) restoredRemovals.delete(key);
+  own = withList(own, "remove", asList(restoredRemovals));
   const final: Units = new Map(upstream);
   for (const key of listKeys(listOf(own, "remove"))) remove(final, key);
   for (const [key, value] of own.own)
@@ -470,7 +484,7 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
     final,
     state: {
       definition: own,
-      globalExtensions: [...snap.globalExtensions].filter((id) => !scope.has(id)).sort(),
+      globalExtensions: [...snap.globalExtensions].sort(),
       content: settingContent(final),
       tracksExtensions: item.state!.tracksExtensions && !issue,
       installed: item.state!.installed.filter((id) => !scope.has(id)),

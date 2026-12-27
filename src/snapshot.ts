@@ -145,6 +145,8 @@ export async function readSnapshot(
     [...global.values()].filter((e) => e.applicationScoped).map((e) => e.id),
   );
   for (const item of items.values()) {
+    // Rules for ordinary extensions resume once VS Code stops managing this ID globally.
+    for (const id of globalExtensions) item.ignore.delete(id);
     item.issues = ruleIssues(catalog, item.p, globalExtensions);
     item.raw = filtered(item.raw, item.ignore);
   }
@@ -177,10 +179,9 @@ function sourceState(item: Local, globalExtensions: ReadonlySet<string>): State 
   const { p, raw } = item;
   const own = new Map(raw);
   const previous = item.state?.definition.own;
-  for (const id of globalExtensions)
-    if (!item.ignore.has(id) && previous?.has(id)) own.set(id, previous.get(id));
+  for (const id of globalExtensions) if (previous?.has(id)) own.set(id, previous.get(id));
   return {
-    globalExtensions: [...globalExtensions].filter((id) => !item.ignore.has(id)).sort(),
+    globalExtensions: [...globalExtensions].sort(),
     definition: definition(withList(p.config, "ignore", asList(item.ignore)), own),
     content: settingContent(raw),
     tracksExtensions: !item.extensionIssue && !p.sharedExtensions,

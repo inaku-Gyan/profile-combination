@@ -237,3 +237,50 @@ test.each(["pack", "dependency"])(
     expect(run).not.toHaveBeenCalled();
   },
 );
+
+test("clearing a child ignore while switching to replace preserves the newly atomic value until sync", async () => {
+  const global = "profileCombination.global.settings";
+  const f = await fixture({
+    Default: { [global]: { mergeRules: { options: "deep" } } },
+    Base: {},
+    Work: {
+      ...sources("Base"),
+      options: { keep: "secret", other: 1 },
+      [settings]: { ignore: [["options", "keep"]] },
+    },
+  });
+  await commit(f.env);
+  await f.put("Default", { [global]: { mergeRules: { options: "replace" } } });
+  await f.put("Work", {
+    ...(await f.get("Work")),
+    options: { keep: "current", other: 2 },
+    [settings]: undefined,
+  });
+  const batch = await commit(f.env, true);
+  expect(batch.plans[0]!.rows).toEqual([]);
+  expect((await f.get("Work")).options).toEqual({ keep: "current", other: 2 });
+  const saved = decode(await f.get("Work"))!;
+  expect(saved.definition.own.size).toBe(0);
+  expect(saved.result).toEqual({});
+  expect(preview(await snapshot(f.env)).plans[0]!.rows[0]).toMatchObject({
+    group: "unchanged",
+    choice: "override",
+  });
+});
+
+test("replacing a whole remove with one child ignore still reviews the other children", async () => {
+  const key = "files.exclude";
+  const f = await fixture({
+    Base: { [key]: { keep: true, other: true } },
+    Work: { ...sources("Base"), [settings]: { remove: [key] } },
+  });
+  await commit(f.env);
+  await f.put("Work", { ...(await f.get("Work")), [settings]: { ignore: [[key, "keep"]] } });
+  const snap = await snapshot(f.env);
+  expect(preview(snap).plans[0]!.rows).toMatchObject([
+    { key: unit([key, "other"]), choice: undefined },
+  ]);
+  const recovery = preview(snap, restore);
+  expect(recovery.plans[0]!.final.size).toBe(0);
+  expect(recovery.plans[0]!.state.definition.settings.remove).toEqual([[key, "other"]]);
+});
