@@ -42,7 +42,7 @@ test("ignore immediately forgets tracked membership. Re-entering a unit uses fir
   expect(decode(w)?.actual[unit("font")]).toBeUndefined();
   await f.put("R", { ...root, font: 3, x: 2 });
   await f.put("W", { ...w, [settings]: {} });
-  expect(preview(await snapshot(f.env)).pending).toBe(1);
+  expect(preview(await snapshot(f.env)).pending).toBe(0);
   await execute(f.env, { mode: "import" });
   expect((await f.get("W"))[settings]).toEqual({ override: { font: 2 } });
   await execute(f.env);
@@ -78,7 +78,7 @@ test("preserve ignored children, comments, shared keys, language scopes and out 
   await f.put("Base", { ...root, "files.exclude": null });
   const snap = await snapshot(f.env),
     batch = preview(snap, { force: true });
-  expect(batch.pending).toBeGreaterThan(0);
+  expect(batch.errors.get("W")).toMatch(/ignored/);
   await expect(apply(snap, batch)).rejects.toThrow();
 });
 test("ordinary ignored extensions stay local when installed or missing and never block ancestors", async () => {

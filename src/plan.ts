@@ -10,7 +10,7 @@ import {
   type Direction,
   type Selection,
 } from "./merge.js";
-import { builtIn, writable } from "./profiles.js";
+import { builtIn, writable, scope } from "./profiles.js";
 import { eligible, type Local, type Snapshot } from "./snapshot.js";
 import type { State } from "./state.js";
 import { asList, showKey } from "./units.js";
@@ -74,7 +74,10 @@ function build(
     };
   }
   if (p.sharedExtensions) notes.push("Extensions are shared with Default and remain unchanged.");
-  const newIgnores = [...(request.ignores?.get(p.id) ?? [])];
+  const enabled = scope(p);
+  if (!enabled.settings && !enabled.extensions)
+    notes.push("No resources selected. Current settings and extensions are unchanged.");
+  const newIgnores = batch.mode === "import" ? [...(request.ignores?.get(p.id) ?? [])] : [];
   let item = original;
   if (newIgnores.length) {
     const ignore = new Set([...item.ignore, ...newIgnores]);
@@ -104,10 +107,7 @@ function build(
       : emptyOps();
   for (const op of ops.actions) {
     const id = op.id;
-    const inherited = item.state?.actual[id] && item.state.upstream[id] && !item.state.own[id];
-    if (!inherited && !config.extensions.remove.includes(id)) {
-      ops.skipped.set(id, "Removal requires explicit authorization in extensions.remove.");
-    } else if (!snap.env.run) ops.skipped.set(id, "Local desktop CLI unavailable.");
+    if (!snap.env.run) ops.skipped.set(id, "Local desktop CLI unavailable.");
   }
   for (const [id, msg] of ops.skipped) notes.push(id + " · " + msg);
   for (const row of rows) {
@@ -122,7 +122,7 @@ function build(
 export function preview(snap: Snapshot, request: Request = {}): Batch {
   const batch: Batch = {
     mode: request.mode ?? "apply",
-    force: request.force ?? false,
+    force: request.mode === "import" && !!request.force,
     plans: [],
     errors: new Map(),
     conflicts: [],
@@ -132,9 +132,7 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
   check(batch.mode === "apply" || batch.mode === "import", "Unknown operation.");
   if (batch.force)
     batch.warnings.push(
-      batch.mode === "import"
-        ? "Forced import uses current values across all managed targets. Older inherited values may become local overrides."
-        : "Forced apply replaces unimported changes across all managed targets.",
+      "Forced import uses current values across all managed targets. Older inherited values may become local overrides.",
     );
   const defs = new Map<string, Definition>();
   const graphs: Graph[] = [];

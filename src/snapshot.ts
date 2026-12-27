@@ -2,8 +2,16 @@ import { join } from "node:path";
 import { check, object, reason } from "./config.js";
 import { extensionValues, inventory, type Inventory, type Runner } from "./extensions.js";
 import { effectiveIgnore, filtered, ruleIssues, type RuleIssue } from "./ignore.js";
-import { fingerprint, type Bindings, type Units } from "./graph.js";
-import { builtIn, discover, readOptional, role, type Catalog, type Profile } from "./profiles.js";
+import { fingerprint, setting, type Bindings, type Units } from "./graph.js";
+import {
+  builtIn,
+  discover,
+  readOptional,
+  role,
+  scope,
+  type Catalog,
+  type Profile,
+} from "./profiles.js";
 import { decode, type State } from "./state.js";
 import { settings } from "./units.js";
 
@@ -147,6 +155,12 @@ export async function readSnapshot(
     for (const id of globalExtensions) item.ignore.delete(id);
     item.issues = ruleIssues(catalog, item.p, globalExtensions);
     item.raw = filtered(item.raw, item.ignore);
+    if (eligible(item)) {
+      const enabled = scope(item.p);
+      for (const key of item.raw.keys())
+        if (setting(key) ? !enabled.settings : !enabled.extensions && !item.p.sharedExtensions)
+          item.raw.delete(key);
+    }
   }
   return { env, catalog, items, bindings, globalExtensions };
 }

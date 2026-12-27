@@ -189,17 +189,32 @@ export function sharedSettings(data: Document, application: Iterable<string> = [
   return shared;
 }
 
+// Normalized configuration contains empty defaults. Only a field present in
+// the user file (including an empty declaration) can opt a resource in.
+export function scope(p: Profile) {
+  function manages(name: "settings" | "extensions", field: string) {
+    const options = p.data[prefix + name];
+    return (
+      p.config.sources.some((source) => source[name]) ||
+      (object(options) && (Object.hasOwn(options, field) || Object.hasOwn(options, "remove")))
+    );
+  }
+  return {
+    settings: !p.sharedSettings && manages("settings", "override"),
+    extensions: !p.sharedExtensions && manages("extensions", "install"),
+  };
+}
+
 export function role(p: Profile) {
   if (p.id === builtIn || p.sharedSettings) return "shared";
-  const { root, settings, extensions } = p.config;
+  const { root } = p.config;
+  const resources = scope(p);
   if (root) return "root";
   if (
     Object.hasOwn(p.data, prefix + "sources") ||
     Object.hasOwn(p.data, prefix + "state") ||
-    Object.keys(settings.override).length ||
-    settings.remove.length ||
-    extensions.install.length ||
-    extensions.remove.length
+    resources.settings ||
+    resources.extensions
   )
     return "target";
   return "inactive";

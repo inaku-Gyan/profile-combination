@@ -249,8 +249,11 @@ function checkedText(snap: Snapshot, plan: Plan, mode: Batch["mode"]) {
     state
       ? saved &&
           fingerprint(saved) === fingerprint(state) &&
-          settingContent(filtered(settings(candidate, rules, shared), item.ignore)) ===
-            state.content
+          settingContent(
+            state.tracksSettings
+              ? filtered(settings(candidate, rules, shared), item.ignore)
+              : new Map(),
+          ) === state.content
       : !saved,
     "The settings edit does not match the reviewed result for " + p.name + ".",
   );

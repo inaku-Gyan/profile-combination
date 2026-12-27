@@ -10,7 +10,7 @@ import {
   type Graph,
   type Units,
 } from "./graph.js";
-import { builtIn, role } from "./profiles.js";
+import { builtIn, role, scope } from "./profiles.js";
 import type { Local, Snapshot } from "./snapshot.js";
 import type { State } from "./state.js";
 import {
@@ -25,6 +25,7 @@ import {
   regroup,
   remove,
   settingContent,
+  showKey,
   settings,
   unit,
   valueAt,
@@ -171,12 +172,13 @@ function baseline(
   tracksDefaultSettings: boolean,
 ): State {
   const old = item.state;
+  const enabled = scope(item.p);
   const { shared } = snap.catalog;
   const track = (k: string) =>
     !ignored(item.ignore, k) &&
     (setting(k)
-      ? managed(pathOf(k), shared)
-      : !item.p.sharedExtensions && !snap.globalExtensions.has(k));
+      ? enabled.settings && managed(pathOf(k), shared)
+      : enabled.extensions && !snap.globalExtensions.has(k));
   const keep = (k: string) =>
     !full && !!old && !overlaps(accepted, k) && !overlaps(item.ignore, k) && track(k);
   function advance(before: State["own"] = {}, after: State["own"]) {
@@ -197,7 +199,8 @@ function baseline(
     remove: removals.sort(),
     ignore: [...item.ignore].sort(),
     shared: [...shared].filter((k) => !snap.env.application?.includes(k)).sort(),
-    tracksExtensions: !item.p.sharedExtensions,
+    tracksSettings: enabled.settings,
+    tracksExtensions: enabled.extensions,
     tracksDefaultSettings,
     globalExtensions: [...snap.globalExtensions].sort(),
   };
@@ -214,6 +217,7 @@ export function compare(
   const p = graph.root,
     item = snap.items.get(p.id)!;
   const { state: old, ignore } = item;
+  const enabled = scope(p);
   const { rules, shared } = snap.catalog;
   const { globalExtensions: global } = snap;
   const usesDefaultSettings = layers(graph, "settings").some(
@@ -230,7 +234,9 @@ export function compare(
   const upstream = filtered(from.values, ignore);
   const current = new Map(item.raw);
   const track = (key: string) =>
-    setting(key) ? managed(pathOf(key), shared) : !p.sharedExtensions && !global.has(key);
+    setting(key)
+      ? enabled.settings && managed(pathOf(key), shared)
+      : enabled.extensions && !global.has(key);
   for (const set of [def.remove, def.own, current])
     for (const k of set.keys()) if (!track(k) || ignored(ignore, k)) set.delete(k);
   const initialRemove = new Set(def.remove);
@@ -273,7 +279,9 @@ export function compare(
     const first =
       !old ||
       overlaps(oldIgnore, key) ||
-      (isSetting ? !managed(pathOf(key), oldShared) : !old.tracksExtensions) ||
+      (isSetting
+        ? !old.tracksSettings || !managed(pathOf(key), oldShared)
+        : !old.tracksExtensions) ||
       !!resumed;
     const own = overlaps(explicit, key),
       removed = overlaps(def.remove, key);
@@ -297,10 +305,10 @@ export function compare(
     const uninstalled = !isSetting && !present && !old?.actual[key];
     const direct = localChange || (first && present);
     const conflict =
+      mode === "import" &&
       direct &&
       different &&
-      (mode === "apply" ||
-        !!resumed ||
+      (!!resumed ||
         (first ? own || removed : definitionChange || (sourceChange && !own && !removed)));
     const child = protectedChild(ignore, p.data, key, up);
     const unsafe = protectedChild(ignore, p.data, key, defined);
@@ -323,12 +331,13 @@ export function compare(
       definitionChange,
       sourceChange,
     });
-    const pick = selected?.get(key);
+    check(mode !== "apply" || !unsafe, showKey(key) + " would replace ignored " + unsafe + ".");
+    const pick = mode === "import" ? selected?.get(key) : undefined;
     let choice: Choice | undefined = own ? "override" : removed ? "delete" : "inherit";
     let edit: Choice | undefined;
     if (waitingFor) choice = undefined;
     else if (pick?.signature === signature) choice = edit = pick.choice;
-    else if ((conflict && !force) || (mode === "apply" && unsafe)) choice = undefined;
+    else if (conflict && !force) choice = undefined;
     else if (mode === "import" && !uninstalled && (force || direct)) {
       if (!present) {
         if (up !== undefined || removed) choice = edit = "delete";
@@ -367,7 +376,10 @@ export function compare(
     rows.push(row);
   }
   def.own = regroup(def.own, rules);
-  const config = updateConfig(p.config, def, initialRemove, p.sharedExtensions, global);
+  const config =
+    mode === "import"
+      ? updateConfig(p.config, def, initialRemove, p.sharedExtensions, global)
+      : p.config;
   const final = resolved(upstream, def);
   const actual =
     mode === "import" ? current : new Map([...final].filter(([k]) => setting(k) || current.has(k)));

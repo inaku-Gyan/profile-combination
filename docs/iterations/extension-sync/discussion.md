@@ -82,6 +82,10 @@
 
 已确认。目标现有的非商店版本可以在本机满足同 ID 需求，标为「由本机提供，未纳管」，不覆盖、卸载或把它当作商店来源。其他项继续处理。相比整份跳过，这样既保护本机版本也不妨碍无关设置。
 
+## Q21 是否确认完整实施计划
+
+已确认完整计划并授权开始实施。按六步计划完成资源边界与单向应用、严格对齐和保护、隔离核验与依赖推导、分目标执行、管理页与 Agent 预览、英文说明和回归验证。只在 Apply 装卸，明确提示只写 `remove` 时的整类清空风险。无旧版兼容或迁移。验收包括最低版桌面宿主和 VSIX，分阶段本地提交，不发布。
+
 ## 研究依据
 
 - [VS Code CLI](https://code.visualstudio.com/docs/configure/command-line#_working-with-extensions) 支持指定 Profile 装卸。隔离的 1.100.0 桌面 CLI 按 ID 在 Vue 安装和移除了 Oxc 1.64.2，Default 和另一个普通 Profile 的清单保持原状。
@@ -125,7 +129,7 @@ flowchart TD
 
 ### 实现可行性与待验证点
 
-以下是进入规划时要验证的技术方案，尚未变更产品实现。
+规划阶段已复核以下路线，实际接入和测试留到实施阶段。
 
 1. **本地扫描**。区分“读不到整个安装清单”和“知道已装 ID 但读不到单个包的依赖”。优先使用有效的 `relativeLocation`，缺失时仅考虑能核实属于扩展根目录的本地 `location`。拒绝越界、链接、身份或版本不一致的路径。保留可定位的问题类型，不用商店最新版本的依赖替代本机版本。参见 [VS Code 原生清单读取逻辑](https://github.com/microsoft/vscode/blob/main/src/vs/platform/extensionManagement/common/extensionsProfileScannerService.ts#L232-L258)。
 2. **按目标推导**。先合并直接声明并保留来源顺序和生效的移除规则。按目标已有版本或计划补装的兼容版本读取成员和依赖，按 ID 去重并记录引入原因。只从仍有需求的主项展开，防止无需求的循环依赖相互保活。受保护项既不在清理集合内，也要用于检查连带影响。导入可用同一张关系图，能由主项重算出相同集合时才折叠。闭环中没有可确定的主项时保留全部不能推导的声明。
@@ -134,3 +138,7 @@ flowchart TD
 5. **共同预览**。从同一份结构化计划分别产生管理页、Agent 和执行器的输入，标记只覆盖稳定的业务数据。对命令直接执行和预览后提交都复用写锁、身份校验、逐步核对和最终清单检查。预检阶段跳过某目标与开始写入后中断必须分别报告。VS Code CLI 和多个文件没有共同的原子提交机制。
 
 隔离试验覆盖 Linux 版 VS Code 1.100.0。未在用户的 Windows 数据目录复现截图，未验证真实 Windows、macOS 与便携安装的全部行为。商店自动迁移弃用 ID 的可能性只核对了[源码](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/extensionManagement/common/abstractExtensionManagementService.ts#L644-L658)，试验中获取控制清单超时，不能据此宣称已实测迁移。
+
+规划时已单独取得同版产品声明的[控制清单](https://main.vscode-cdn.net/extensions/marketplace.json)。CLI [获取失败会使用空表](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/extensionManagement/common/abstractExtensionManagementService.ts#L924-L931)，不能单靠退出码排除替换。预检在临时用户与扩展目录中使用独立普通 Profile，以本机同版 CLI 验证缺失 ID，并检查临时 Default、实际商店来源、版本和额外增删。需要限制成员时核验内部参数的实际效果。对同一安装目录中已有的手动副本也要防止误用或覆盖。
+
+选择裸 ID 补装，不传 `--force` 或指定版本，避免[将新装项标为固定版本](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/extensionManagement/node/extensionManagementService.ts#L1004-L1018)。预检可能下载扩展，执行也可能重新下载。两次解析之间没有商店事务保证，执行前复核，实际版本或作用域偏离时停止并报告。按[官方 CLI 说明](https://code.visualstudio.com/docs/configure/command-line#_advanced-cli-options)，便携模式可能覆盖目录参数，不能证明隔离时不做试装。

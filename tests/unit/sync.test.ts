@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test } from "vite-plus/test";
-import { apply, saveConfig } from "../../src/apply.js";
+import { saveConfig } from "../../src/apply.js";
 import { preview } from "../../src/plan.js";
 import { bindingPath, snapshot } from "../../src/snapshot.js";
 import { decode, stateKey } from "../../src/state.js";
@@ -56,8 +56,8 @@ test("initial import adopts equal values, owns local values, and preserves absen
   });
   const snap = await snapshot(f.env);
   const batch = preview(snap);
-  expect(batch.pending).toBe(2);
-  await expect(apply(snap, batch)).rejects.toThrow(/conflict/);
+  expect(batch.pending).toBe(0);
+  expect(batch.plans[0]?.final.get(unit("diff"))).toBe(2);
   await expect(readFile(bindingPath(f.env))).rejects.toMatchObject({ code: "ENOENT" });
   await execute(f.env, imp);
   const data = await f.get("A");
@@ -102,9 +102,9 @@ test("an applied target can become a stateless root without changing the current
     '["Child","profile:Work"]': "Work",
   });
   await f.put("Work", { font: 18, ...sources("Base") });
-  expect(preview(await snapshot(f.env)).pending).toBe(1);
+  expect(preview(await snapshot(f.env)).pending).toBe(0);
 });
-test("active empty sources allow cleanup, ID and ignore by themselves never take over", async () => {
+test("dropping the last source releases the resource, ID and ignore by themselves never take over", async () => {
   const f = await fixture({
     A: { ...root, font: 14 },
     B: sources("A"),
@@ -116,7 +116,7 @@ test("active empty sources allow cleanup, ID and ignore by themselves never take
   delete data["profileCombination.sources"];
   await f.put("B", data);
   await execute(f.env);
-  expect((await f.get("B")).font).toBeUndefined();
+  expect((await f.get("B")).font).toBe(14);
   expect((await f.get("C"))[stateKey]).toBeUndefined();
   expect((await f.get("D"))[stateKey]).toBeUndefined();
 });

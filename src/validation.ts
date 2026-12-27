@@ -176,7 +176,7 @@ function references(catalog: Catalog, bindings: Bindings, report: ReportIssue) {
 
 function readiness(snap: Snapshot, report: ReportIssue) {
   const batch = preview(snap);
-  for (const conflict of batch.conflicts) {
+  for (const conflict of preview(snap, { mode: "import" }).conflicts) {
     const p = snap.items.get(conflict.path.at(-1)!)!.p;
     const names = conflict.path.map((id) => snap.items.get(id)!.p.name);
     const key = conflict.key;
@@ -186,7 +186,7 @@ function readiness(snap: Snapshot, report: ReportIssue) {
       "blocker",
       "Choose how to resolve " +
         showKey(key) +
-        " before applying definitions. " +
+        " before importing current settings. " +
         names.join(" → "),
       Object.hasOwn(p.data, path[0]!) ? path : [sourcesKey],
       true,

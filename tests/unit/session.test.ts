@@ -43,7 +43,7 @@ test("changing an upstream choice recalculates downstream conflicts and keeps in
   await f.put("Root", { ...root, font: 16, tab: 4 });
   await f.put("Python", { ...(await f.get("Python")), font: 18 });
   await f.put("Work", { ...(await f.get("Work")), font: 20, tab: 6 });
-  const s = await Session.start(f.env);
+  const s = await Session.start(f.env, "import");
   const row = (name: string) =>
     s
       .view()
@@ -61,6 +61,8 @@ test("changing an upstream choice recalculates downstream conflicts and keeps in
   expect(row("tab").choice).toBe("override");
   await s.handle(choice("Work", "font", "inherit"), ui);
   await s.handle({ action: "apply" }, ui);
+  expect((await f.get("Work")).font).toBe(20);
+  await execute(f.env);
   expect(await f.get("Work")).toMatchObject({
     font: 18,
     tab: 6,
@@ -74,7 +76,7 @@ test("ignoring an override immediately recomputes the child and persists only on
     Child: sources("W"),
   });
   await execute(f.env);
-  const s = await Session.start(f.env);
+  const s = await Session.start(f.env, "import");
   const offer = () => s.view().plans.find((p) => p.id === "Child")!.rows[0]?.upstream;
   await s.handle(choice("W", "x", "ignore"), ui);
   expect(offer()).toBe(14);
@@ -83,6 +85,7 @@ test("ignoring an override immediately recomputes the child and persists only on
   expect(offer()).toBe(16);
   await s.handle(choice("W", "x", "ignore"), ui);
   await s.handle({ action: "apply" }, ui);
+  await execute(f.env);
   const data = await f.get("W");
   expect(data[settings]).toMatchObject({ ignore: ["x"], override: {} });
   expect(data.x).toBe(16);
@@ -96,10 +99,11 @@ test("a single override or removed child can follow again without freeing siblin
     W: { ...sources("R"), [settings]: { override: { font: 18 }, remove: [key] } },
   });
   await execute(f.env);
-  const s = await Session.start(f.env);
+  const s = await Session.start(f.env, "import");
   await s.handle(choice("W", "font", "inherit"), ui);
   await s.handle({ action: "choose", id: "W", key: unit([key, "a"]), choice: "inherit" }, ui);
   await s.handle({ action: "apply" }, ui);
+  await execute(f.env);
   expect(await f.get("W")).toMatchObject({
     font: 14,
     [key]: { a: true },
@@ -178,7 +182,7 @@ test("changing an upstream decision from explicit null to absent invalidates dow
   await execute(f.env);
   await f.put("Mid", { ...(await f.get("Mid")), x: null });
   await f.put("Work", { ...(await f.get("Work")), x: 3 });
-  const session = await Session.start(f.env);
+  const session = await Session.start(f.env, "import");
   const row = () => session.view().plans.find((p) => p.id === "Work")!.rows[0]!;
   await session.handle(choice("Mid", "x", "override"), ui);
   expect(row().upstream).toBeNull();

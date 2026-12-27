@@ -8,7 +8,7 @@ import { fixture, root, sources, source, execute } from "./fixtures.js";
 
 const settings = "profileCombination.settings";
 test.each(["apply", "import"] as const)(
-  "%s stops the whole batch before a force operation across branches",
+  "%s handles simultaneous edits according to direction",
   async (mode) => {
     const f = await fixture({
       Root: { ...root, font: 14 },
@@ -22,14 +22,16 @@ test.each(["apply", "import"] as const)(
     const before = await Promise.all(["Root", "A", "Other", "B"].map(f.get));
     const snap = await snapshot(f.env),
       batch = preview(snap, { mode });
-    expect(batch.conflicts).toEqual([{ key: unit("font"), path: ["Root", "A"] }]);
-    await expect(apply(snap, batch)).rejects.toThrow(/conflict/);
-    expect(await Promise.all(["Root", "A", "Other", "B"].map(f.get))).toEqual(before);
-    const forced = await execute(f.env, { mode, force: true });
-    expect(forced.warnings[0]).toContain("all managed");
     if (mode === "apply") {
+      expect(batch.pending).toBe(0);
+      await execute(f.env);
       for (const id of ["A", "Other", "B"]) expect((await f.get(id)).font).toBe(16);
     } else {
+      expect(batch.conflicts).toEqual([{ key: unit("font"), path: ["Root", "A"] }]);
+      await expect(apply(snap, batch)).rejects.toThrow(/conflict/);
+      expect(await Promise.all(["Root", "A", "Other", "B"].map(f.get))).toEqual(before);
+      const forced = await execute(f.env, { mode, force: true });
+      expect(forced.warnings[0]).toContain("all managed");
       expect(await f.get("A")).toMatchObject({ [settings]: { override: { font: 18 } }, font: 18 });
       expect(await f.get("Other")).toMatchObject({
         [settings]: { override: { font: 14 } },
@@ -50,7 +52,7 @@ test("an import cannot swallow pending A edits, even after an unrelated import",
   await execute(f.env, { mode: "import" });
   await f.put("A", { ...(await f.get("A")), font: 18 });
   for (const mode of ["apply", "import"] as const)
-    expect(preview(await snapshot(f.env), { mode }).pending).toBe(1);
+    expect(preview(await snapshot(f.env), { mode }).pending).toBe(mode === "import" ? 1 : 0);
   await f.put("A", { ...(await f.get("A")), font: 16 });
   await execute(f.env, { mode: "import" });
   expect((await f.get("A"))[settings]).toEqual({ override: { font: 16, tab: 3 } });
@@ -92,11 +94,11 @@ test("preview shows the resolved object when the local setting is a scalar", asy
   const view = display(snap, preview(snap, { force: true }), [], false);
   expect(view.plans[0]?.rows[0]?.result).toEqual({ dist: true });
 });
-test("an unresolved local extension stays a content conflict without an uninstall plan", async () => {
+test("unmanaged extensions never enter content conflicts or uninstall plans", async () => {
   const f = await fixture({ W: sources() });
   await f.installed("W", ["test.local"]);
   const batch = preview(await snapshot(f.env));
-  expect(batch.pending).toBe(1);
+  expect(batch.pending).toBe(0);
   expect(batch.errors.size).toBe(0);
   expect(batch.plans[0]?.ops.actions).toEqual([]);
 });

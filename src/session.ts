@@ -84,7 +84,10 @@ export class Session {
       return;
     }
     if (action === "force") {
-      check(typeof message.enabled === "boolean", "Expected a force switch.");
+      check(
+        this.mode === "import" && typeof message.enabled === "boolean",
+        "Expected a force switch.",
+      );
       this.force = message.enabled;
       this.decisions.clear();
       this.ignores.clear();
@@ -164,6 +167,7 @@ export class Session {
       ];
       return;
     }
+    check(this.mode === "import", "Only import accepts decisions.");
     if (action === "undoIgnore") {
       check(
         typeof message.key === "string" && this.ignores.get(id)?.delete(message.key),

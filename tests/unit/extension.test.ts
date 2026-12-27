@@ -107,8 +107,8 @@ test("a WSL workspace host cannot access desktop profiles", async () => {
 });
 
 test("manager shortcuts call fixed native commands without discarding the review", async () => {
-  const f = await fixture({ A: { "profileCombination.sources": [], font: 14 } });
-  const s = await Session.start(f.env);
+  const f = await fixture({ A: { "profileCombination.settings": { override: {} }, font: 14 } });
+  const s = await Session.start(f.env, "import");
   await s.handle(
     { action: "choose", id: "A", key: '["font"]', choice: "override" },
     { confirm: async () => true, open: async () => {} },

@@ -64,7 +64,7 @@ export async function fixture(data: Record<string, unknown>, names: Record<strin
           identifier: { id: name },
           version: "1",
           relativeLocation,
-          metadata: { isApplicationScoped: global },
+          metadata: { isApplicationScoped: global, source: "gallery" },
         };
       }),
     );

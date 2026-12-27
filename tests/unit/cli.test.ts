@@ -124,8 +124,8 @@ test("responses locate conflicts without exposing settings and allow a deliberat
   await call({ op: "apply" });
   await f.put("W", { ...(await f.get("W")), font: "personal" });
   await f.put("R", { ...root, font: "private" });
-  for (const op of ["apply", "import"] as const) {
-    const result = await call({ op });
+  {
+    const result = await call({ op: "import" });
     expect(result).toMatchObject({
       status: "conflict",
       conflicts: [{ profiles: ["R", "W"], item: ["font"] }],

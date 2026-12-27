@@ -60,14 +60,14 @@ test("a known inherited copy can be removed only after the last source stops pro
   expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "T" }), { id });
   expect(decode(await f.get("T"))!.actual[id]).toBeUndefined();
 });
-test("unverified personal items survive force until explicitly removed", async () => {
+test("undeclared categories stay unchanged until explicitly managed", async () => {
   const f = await fixture({ T: sources() });
   await f.installed("T", [id]);
   const env = { ...f.env, run: vi.fn(async () => f.installed("T", [])) };
   const snap = await snapshot(env),
     batch = preview(snap, { force: true });
-  expect(batch.errors.get("T")).toContain("extensions.remove");
-  await expect(apply(snap, batch)).rejects.toThrow();
+  expect(batch.errors.size).toBe(0);
+  await apply(snap, batch);
   expect(env.run).not.toHaveBeenCalled();
   await f.put("T", { ...sources(), [ext]: { remove: [id] } });
   await execute(env, { force: true });
@@ -86,7 +86,7 @@ test("global membership never becomes personal demand, but an existing personal 
   expect((await f.get("Mine"))[ext]).toEqual({ install: [id] });
   await f.installed("Default", []);
   await f.installed("Mine", []);
-  expect(preview(await snapshot(f.env)).pending).toBe(1);
+  expect(preview(await snapshot(f.env)).pending).toBe(0);
   await f.installed("Other", []);
   const after = await execute(f.env);
   expect(after.plans.map((p) => p.ops.missing)).toEqual([[id], []]);

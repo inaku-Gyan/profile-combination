@@ -19,6 +19,7 @@ export interface State {
   remove: string[];
   ignore: string[];
   globalExtensions: string[];
+  tracksSettings: boolean;
   tracksExtensions: boolean;
   tracksDefaultSettings: boolean;
   shared: string[];
@@ -66,7 +67,8 @@ export function encode(state: State, actual: Units = new Map()) {
   for (const maxRaw of actual.size ? [0, 40, Infinity] : [0]) {
     const raw = Buffer.from(
       JSON.stringify({
-        v: 3,
+        v: 4,
+        a: state.tracksSettings,
         r: rows(state, actual, maxRaw),
         i: state.ignore,
         m: state.remove,
@@ -108,8 +110,9 @@ function unpack(text: unknown): State {
   const v: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw.buffer));
   check(
     object(v) &&
-      v.v === 3 &&
-      Object.keys(v).length === 9 &&
+      v.v === 4 &&
+      typeof v.a === "boolean" &&
+      Object.keys(v).length === 10 &&
       typeof v.d === "boolean" &&
       Array.isArray(v.r) &&
       hash(v.c) &&
@@ -124,6 +127,7 @@ function unpack(text: unknown): State {
     remove: keys(v.m),
     shared: keys(v.s, (x) => typeof x === "string"),
     globalExtensions: keys(v.g, isExtension),
+    tracksSettings: v.a,
     tracksExtensions: v.t,
     tracksDefaultSettings: v.d,
     content: v.c,
@@ -177,7 +181,7 @@ export function decode(data: Document): State | undefined {
     return unpack(data[stateKey]);
   } catch {
     throw new Error(
-      "Unreadable or unsupported profileCombination.state. Expected a valid v3 baseline (at most 8 MiB).",
+      "Unreadable or unsupported profileCombination.state. Expected a valid v4 baseline (at most 8 MiB).",
     );
   }
 }
