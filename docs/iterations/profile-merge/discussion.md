@@ -362,3 +362,21 @@ VS Code 以内置 ID `__default__profile__`、`isDefault` 和独立资源位置�
 ## Q58 重名普通项的处理范围
 
 原提案允许独立设置继续合并，只暂停不安全的扩展增删。用户提出统一禁止重名并确认采用。重名普通项不作为来源和目标，也不允许写状态或恢复。这样避免只完成一半的同步。管理页指出改名位置，无关目标和显式引用的内置项仍然可用。原生 Profile 的新建和改名由 VS Code 自己管理。
+
+## Q59 显示名冲突的比较规则
+
+用户确认按 CLI 的完整名称精确匹配，固定保留英文 `Default`。不忽略大小写，也不根据当前语言追加保留名。这样切换界面语言不会令引用忽然失效。普通 `default`、`DEFAULT`、中文「默认」均能使用。即使可以通过其他 ID 唯一识别目标，也要核对 CLI 候选是否重名。
+
+## Q60 手动指定当前 Profile 的 ID
+
+用户提出在自己的 `settings.json` 指定 ID。VS Code 的[原生 ID](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/platform/userDataProfile/common/userDataProfile.ts#L298-L359)在改名后保留，[账号同步到空白设备](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/platform/userDataSync/common/userDataProfilesManifestSync.ts#L192-L219)也会沿用。两台设备独立创建、[新建副本或导入](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/workbench/services/userDataProfile/browser/userDataProfileImportExportService.ts#L461-L479)可以产生不同 ID。手填 ID 便于引用这些独立创建的普通项，但[复制设置](https://github.com/microsoft/vscode/blob/1.151.1/src/vs/workbench/services/userDataProfile/browser/settingsResource.ts#L58-L85)也会复制这个字段。
+
+用户选择可选的 `profileCombination.id`。备选包括要求全部普通项手填、仅保留名称、直接引用原生 ID。新增 `id` 引用与 `profile`、`builtin` 互斥且不相互兜底。自定义 ID 重复时先处理冲突。名称和本机原生 ID 校验继续执行。
+
+## Q61 修订后整体计划确认
+
+按手动命令同步本机设置和扩展清单，支持多层有序来源、自定义设置粒度、共享保护、JSON 与图形管理。补充 `builtin`、显示名及可选自定义 ID 三种来源引用和精确重名检查。首次及新增来源全新项可批量继承，日常变动逐项选择，统一确认后执行。各 Profile 保存自身定义和逐项指纹，允许账号同步。同链多处直接变动先整批停止，另可恢复所选完整定义并重算。
+
+协作指南已完成。后续实施步骤 2–9，交付英文公开文档，使用合成数据完成静态检查、单元测试、VS Code 1.100.0 宿主测试、图形界面与 VSIX 验证，复核后归档。只做本地提交，不推送或发布。
+
+用户确认修订后的完整计划并要求开始实施，按阶段提交。授权范围为步骤 2–9 的实现、验证、复核和归档。
