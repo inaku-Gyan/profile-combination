@@ -33,6 +33,12 @@ The development version of Node.js is newer than the runtime in VS Code 1.100. K
 
 [CI](.github/workflows/ci.yml) runs for pull requests and pushes to `main`. It installs locked dependencies, runs the checks and both test suites, packages the extension and compares the executable assets, stylesheet and notices in the archive with the build.
 
+### Testing the CLI integration
+
+The extension bundles the read-only guide and registers an `onUri` handler. The unit suite tests the file protocol with temporary directories, duplicate notifications, rejected inputs, interrupted calls and mock launchers. The host suite opens the guide and submits synthetic requests directly to the registered handler. These tests never send URLs to your personal VS Code installation.
+
+For an end-to-end check, install the VSIX in a separate desktop instance with isolated `--user-data-dir` and `--extensions-dir` paths. Use the same paths for the launcher. Enable the extension and trust its links only in that test instance. Check `response.json` for each new request. Use synthetic settings, and keep real profile data and credentials out of logs and fixtures.
+
 ## Publish a release
 
 **Pushing a new version tag starts a public release.** Use `pnpm package` for local testing. The following steps are for maintainers publishing an approved version.
