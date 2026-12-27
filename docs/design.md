@@ -95,7 +95,11 @@ Profile 的名称、图标、文件夹和工作区关联描述其身份和使用
 
 ## D11 配置入口
 
-各目标在自己的 `settings.json` 中通过 `profileCombination.sources` 和 `profileCombination.exclude` 声明来源与排除项。所有目标共用的 `profileCombination.mergeRules` 是应用级设置，位于 Default 的 `settings.json`。同步只读应用级规则，本扩展的控制项不参与继承。
+各目标在自己的 `settings.json` 中通过 `profileCombination.sources` 和 `profileCombination.remove` 声明来源与移除项。所有目标共用的 `profileCombination.mergeRules` 是应用级设置，位于 Default 的 `settings.json`。同步只读应用级规则，本扩展的控制项不参与继承。
+
+`remove` 表达 D10 的持续排除意图，移除该项并阻止重新继承。D19 的忽略则保留本地内容。配置与恢复点中的 Profile 定义统一用 `remove`。不提供旧名称别名、兼容读取或自动迁移。未知控制项按 D17 诊断，无法识别的恢复点按 D16 暂停处理。
+
+**当前差距**　现有构建仍使用 `profileCombination.exclude`，保存的定义仍要求 `exclude` 字段。
 
 继承配置、指纹和恢复点都允许参与 VS Code 的 Settings Sync。实际跨设备传输取决于用户启用的同步类别和忽略项。只从本机用户设置文件读取控制项，忽略工作区、文件夹和远端提供的值。本机的 Profile ID 核验记录独立保留。首版不提供操作历史和历史版本列表。
 
@@ -122,7 +126,7 @@ Profile 的名称、图标、文件夹和工作区关联描述其身份和使用
     { "id": "base", "settings": true, "extensions": false },
     { "profile": "Python", "settings": false, "extensions": true }
   ],
-  "profileCombination.exclude": {
+  "profileCombination.remove": {
     "settings": [
       "editor.fontSize",
       ["files.exclude", "**/*.js"],
@@ -256,7 +260,7 @@ Profile 的名称、图标、文件夹和工作区关联描述其身份和使用
 
 ### 重算与预览
 
-恢复采用最近一次成功确认的 Profile 定义。将各层最近确认的定义按当前全局合并规则重算。逐个 Profile 列出设置的当前值与恢复值、来源及排除项的变化、将安装或卸载的扩展 ID。显示所有会撤销的修改，包括冲突以外的内容。恢复范围包括 `sources`、`exclude` 和自己的覆盖，保留当前身份。继续保护 Default、共享项和范围外资源，按 D18 忽略与当前全局扩展范围冲突的历史排除。
+恢复采用最近一次成功确认的 Profile 定义。将各层最近确认的定义按当前全局合并规则重算。逐个 Profile 列出设置的当前值与恢复值、来源及移除项的变化、将安装或卸载的扩展 ID。显示所有会撤销的修改，包括冲突以外的内容。恢复范围包括 `sources`、`remove` 和自己的覆盖，保留当前身份。继续保护 Default、共享项和范围外资源，按 D18 忽略与当前全局扩展范围冲突的历史排除。
 
 例如「工作」继承字号，上次「通用」确认为 14。现在用户将「工作」直接改为 18，「通用」改为 16。若 16 尚未确认，只恢复「工作」时得到 14，「通用」的手动改动保留。若「通用」已在另一次同步中确认为 16，恢复「工作」的跟随关系将得到 16。Default 没有恢复点，只能读取当前值。重算结果有别于上次指纹时，预览明确提示差异，不承诺重现旧文件。
 
@@ -302,7 +306,7 @@ VS Code 将某个扩展应用于所有配置文件时，每份 Profile 定义都
 
 同步预览按整批集中展示由 VS Code 全局管理的扩展。列表默认折叠，展开后按 ID 查看，每项只出现一次且没有操作按钮。各 Profile 的排除错误单独显示。
 
-如果本机已确认某扩展全局共享，当前配置在 `profileCombination.exclude.extensions` 中列出其 ID 属于配置错误。无论该排除原先是否合法、是否来自账号同步，校验都应在「问题」面板定位到对应数组元素，提示移除排除项或在 VS Code 中取消共享。普通未匹配的排除仍然合法。校验只读，不自动移除排除项。
+如果本机已确认某扩展全局共享，当前配置在 `profileCombination.remove.extensions` 中列出其 ID 属于配置错误。无论该排除原先是否合法、是否来自账号同步，校验都应在「问题」面板定位到对应数组元素，提示从移除列表中删去该 ID 或在 VS Code 中取消共享。普通未匹配的排除仍然合法。校验只读，不自动移除排除项。
 
 只有当前显式排除与全局范围相矛盾时才报此错误。原生清单中保留的独立安装记录和有效恢复点中的旧归属均不触发该错误。共享期间比较时跳过该 ID，保留原有个人需求，恢复其他内容时不得重新写入与当前全局范围冲突的旧排除。损坏的恢复点仍按 D16 处理。
 
