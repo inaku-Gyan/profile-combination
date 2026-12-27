@@ -217,9 +217,18 @@ function editSources(p: Profile) {
   list.append(div("tools", options, add));
   return list;
 }
-function editExclusions(kind: "settings" | "extensions") {
-  const panel = div("grow", el("h3", "", kind === "settings" ? "Settings" : "Extensions"));
-  const items = draft[kind].remove;
+function editRules(kind: "settings" | "extensions", field: "ignore" | "remove") {
+  const label = field === "ignore" ? "Ignore" : "Remove & block inheritance";
+  const panel = div(
+    "grow",
+    el("h3", "", label),
+    note(
+      field === "ignore"
+        ? "Keep local, even when missing. Sync and restore leave these items alone."
+        : "Remove on sync and block inheritance until this rule is cleared.",
+    ),
+  );
+  const items = draft[kind][field];
   for (const [i, entry] of items.entries()) {
     const name = Array.isArray(entry) ? entry.join(" › ") : entry;
     panel.append(
@@ -234,14 +243,14 @@ function editExclusions(kind: "settings" | "extensions") {
             render();
           },
           "icon",
-          "Remove exclusion " + name,
+          "Clear " + field + " rule for " + name,
         ),
       ),
     );
   }
   const input = el("input");
   input.placeholder = kind === "settings" ? "Setting or JSON path array" : "publisher.extension";
-  input.setAttribute("aria-label", "Exclude " + kind);
+  input.setAttribute("aria-label", label + " · " + kind);
   const add = () => {
     const value = input.value.trim();
     if (!value) return;
@@ -254,7 +263,7 @@ function editExclusions(kind: "settings" | "extensions") {
           !path.every((s) => typeof s === "string" && s.length > 0)
         )
           throw new Error();
-        draft.settings.remove.push(path);
+        draft.settings[field].push(path);
       } catch {
         input.setCustomValidity('Use a path like ["files.exclude","**/*.js"].');
         input.reportValidity();
@@ -268,9 +277,46 @@ function editExclusions(kind: "settings" | "extensions") {
   input.onkeydown = (e) => {
     if (e.key === "Enter") add();
   };
-  panel.append(div("tools", input, button("Add", add, "", "Add " + kind + " exclusion")));
+  panel.append(div("tools", input, button("Add", add, "", "Add " + kind + " " + field + " rule")));
   return panel;
 }
+function sharedRules(p: Profile) {
+  const base = state.profiles.find((profile) => profile.builtin)!;
+  const open = button("Open Default settings", () => send("json", { id: base.id }));
+  open.disabled = dirty;
+  const panel = el(
+    "section",
+    "",
+    div("line", el("h3", "grow", "Rules from Default"), open),
+    note(
+      "Global ignores apply to every profile. Shared resources also use Default’s own ignore list.",
+    ),
+  );
+  for (const kind of ["settings", "extensions"] as const) {
+    const source = p.builtin ? p.config[kind].ignore : p.sharedIgnore[kind];
+    for (const [label, items] of [
+      ["Global", state.globalIgnore[kind]],
+      [p.builtin ? "Default only" : "Shared with Default", source],
+    ] as const) {
+      if (!items.length) continue;
+      panel.append(
+        div(
+          "rule-list",
+          text(label + " · " + kind),
+          ...items.map((v) => el("code", "", Array.isArray(v) ? v.join(" › ") : v)),
+        ),
+      );
+    }
+  }
+  const rules = Object.keys(state.mergeRules);
+  if (rules.length) {
+    const group = details("merge-rules", "Custom merge rules", rules.length);
+    group.append(el("pre", "value", JSON.stringify(state.mergeRules, null, 2)));
+    panel.append(group);
+  }
+  return panel;
+}
+
 function manage(p: Profile) {
   const panel = el("main");
   const open = button("Open JSON", () => send("json", { id: p.id }));
@@ -283,6 +329,7 @@ function manage(p: Profile) {
   for (const [label, ids] of [
     [p.sharedExtensions ? "Shared with Default" : "Owned", p.owned],
     ["Inherited", p.inherited],
+    ["Ignored locally", p.ignoredInstalled],
     ["Provided globally", state.globalExtensions],
   ] as const) {
     if (!ids.length) continue;
@@ -293,7 +340,9 @@ function manage(p: Profile) {
     for (const msg of p.problems) panel.append(alertBox(msg));
     return panel;
   }
+  for (const problem of p.ruleIssues) panel.append(alertBox(problem));
   if (p.builtin || p.shared) {
+    panel.append(sharedRules(p));
     panel.append(
       note(
         p.builtin
@@ -303,7 +352,6 @@ function manage(p: Profile) {
     );
     return panel;
   }
-  for (const problem of p.ruleIssues) panel.append(alertBox(problem));
   if (p.blocked && !p.ruleIssues.length) {
     panel.append(alertBox(p.blocked));
     if (p.blocked.includes("Rebind"))
@@ -329,14 +377,17 @@ function manage(p: Profile) {
       editSources(p),
     ),
   );
-  panel.append(
-    el(
-      "section",
-      "",
-      el("h3", "", "Exclusions"),
-      div("columns", editExclusions("settings"), editExclusions("extensions")),
-    ),
-  );
+  for (const kind of ["settings", "extensions"] as const) {
+    panel.append(
+      el(
+        "section",
+        "",
+        el("h3", "", kind === "settings" ? "Settings" : "Extensions"),
+        div("columns", editRules(kind, "ignore"), editRules(kind, "remove")),
+      ),
+    );
+  }
+  panel.append(sharedRules(p));
   const save = button(
     "Save configuration",
     () => send("save", { id: p.id, config: draft }),
@@ -443,6 +494,16 @@ function decision(plan: Plan, row: Row) {
       note("Previously owned before global sharing. Choose Reinstall to keep it as your own."),
     );
   if (!plan.restore) {
+    if (row.protectedChild)
+      node.append(
+        alertBox(
+          "Inheriting this value would replace the ignored item " +
+            row.protectedChild +
+            ". Keep the local value or ignore the parent.",
+        ),
+      );
+    else if (row.preventRemove)
+      node.append(note("A removal rule here would also cover an ignored item."));
     const controls = div("tools decisions");
     for (const choice of ["inherit", "override", "delete"] as const) {
       const label =
@@ -466,13 +527,29 @@ function decision(plan: Plan, row: Row) {
         label + " · " + row.label,
       );
       b.disabled =
+        (choice === "delete" && !!row.preventRemove) ||
         (choice === "override" && row.local === undefined && !row.restoreOwn) ||
         (choice === "inherit" && !!row.protectLocal);
       b.setAttribute("aria-pressed", String(choice === row.choice));
       b.dataset.choice = id;
       controls.append(b);
     }
+    const ignore = button(
+      "Ignore",
+      () => {
+        focusId = JSON.stringify([plan.id, row.key, "undo"]);
+        send("choose", { id: plan.id, key: row.key, choice: "ignore" });
+      },
+      "",
+      "Ignore in " + plan.name + " · " + row.label,
+    );
+    ignore.disabled = !!row.ignoreProblem;
+    ignore.title =
+      row.ignoreProblem ?? "Keep this item local and out of future sync and restore operations.";
+    ignore.dataset.choice = JSON.stringify([plan.id, row.key, "ignore"]);
+    controls.append(ignore);
     node.append(controls);
+    if (row.ignoreProblem) node.append(note(row.ignoreProblem));
   }
   return node;
 }
@@ -502,6 +579,25 @@ function changes(plan: Plan) {
       if (JSON.stringify(current[key]) !== JSON.stringify(restored[key]))
         part.append(configChange(key, current[key], restored[key]));
   }
+  if (plan.newIgnores.length) {
+    part.append(
+      el("h3", "", "Ignore on confirmation"),
+      note("These items will stay local. Downstream previews already reflect this choice."),
+    );
+    for (const item of plan.newIgnores) {
+      const undo = button(
+        "Undo",
+        () => {
+          focusId = JSON.stringify([plan.id, item.key, "ignore"]);
+          send("undoIgnore", { id: plan.id, key: item.key });
+        },
+        "",
+        "Undo ignore · " + item.label,
+      );
+      undo.dataset.choice = JSON.stringify([plan.id, item.key, "undo"]);
+      part.append(div("chip", el("code", "grow", item.label), undo));
+    }
+  }
   const groups = {
     review: "Review",
     new: "New · inherit together",
@@ -515,7 +611,7 @@ function changes(plan: Plan) {
     for (const row of rows) parent.append(decision(plan, row));
     if (parent !== part) part.append(parent);
   }
-  if (!plan.rows.length) part.append(note("No item changes."));
+  if (!plan.rows.length && !plan.newIgnores.length) part.append(note("No item changes."));
   return part;
 }
 function extensionList(id: string, label: string, ids: string[]) {
@@ -559,7 +655,7 @@ function checkpointChanges(metadata: View["metadata"][number]) {
       ),
     );
   if (list !== part) part.append(list);
-  for (const key of ["sources", "remove"] as const) {
+  for (const key of ["sources", "remove", "ignore"] as const) {
     const diff = metadata[key];
     if (diff)
       part.append(

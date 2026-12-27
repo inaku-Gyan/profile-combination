@@ -16,6 +16,7 @@ export class Session {
   private recovery = false;
   private restore = new Set<string>();
   private decisions = new Map<string, Map<string, Selection>>();
+  private ignores = new Map<string, Set<string>>();
   private batch!: Batch;
   private invalidated = false;
   private results: Result[] = [];
@@ -32,12 +33,15 @@ export class Session {
     this.invalidated = false;
     this.restore.clear();
     this.decisions.clear();
+    this.ignores.clear();
     this.recalculate();
   }
   private recalculate() {
     this.batch = preview(
       this.snap,
-      this.recovery ? { restore: this.restore } : { decisions: this.decisions },
+      this.recovery
+        ? { restore: this.restore }
+        : { decisions: this.decisions, ignores: this.ignores },
     );
     for (const plan of this.batch.plans) {
       const chosen = this.decisions.get(plan.item.p.id);
@@ -132,11 +136,26 @@ export class Session {
       check(this.recovery, "Open the restore preview first.");
       if (message.checked === true) this.restore.add(id);
       else this.restore.delete(id);
+    } else if (action === "undoIgnore") {
+      check(
+        !this.recovery &&
+          typeof message.key === "string" &&
+          this.ignores.get(id)?.delete(message.key),
+        "Unknown ignore decision.",
+      );
     } else if (action === "choose") {
       const entry = this.batch.plans.find((p) => p.item.p.id === id);
       const row = entry?.rows.find((r) => r.key === message.key);
       check(row && !entry!.restore && !row.waitingFor, "Unknown decision.");
       const pick = message.choice;
+      if (pick === "ignore") {
+        check(!row.ignoreProblem, row.ignoreProblem ?? "Invalid ignore decision.");
+        const additions = this.ignores.get(id) ?? new Set<string>();
+        additions.add(row.key);
+        this.ignores.set(id, additions);
+        this.recalculate();
+        return;
+      }
       check(
         (pick === "inherit" && !row.protectLocal) ||
           (pick === "delete" && !row.preventRemove) ||

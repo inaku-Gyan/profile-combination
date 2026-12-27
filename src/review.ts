@@ -1,5 +1,5 @@
 import { listOf } from "./config.js";
-import { overlaps, recordedIgnore } from "./ignore.js";
+import { overlaps, recordedIgnore, sharedIgnore } from "./ignore.js";
 import { fingerprint, setting } from "./graph.js";
 import type { Batch, Plan } from "./plan.js";
 import { builtIn } from "./profiles.js";
@@ -31,6 +31,10 @@ function definitionChanges(item: Local, state: State, global: Set<string>) {
       old && fingerprint(old.sources) !== fingerprint(next.sources)
         ? { before: old.sources, after: next.sources }
         : undefined,
+    ignore:
+      old && fingerprint(listOf(old, "ignore")) !== fingerprint(listOf(next, "ignore"))
+        ? { before: listOf(old, "ignore"), after: listOf(next, "ignore") }
+        : undefined,
     remove:
       old && fingerprint(listOf(old, "remove")) !== fingerprint(listOf(next, "remove"))
         ? { before: listOf(old, "remove"), after: listOf(next, "remove") }
@@ -56,6 +60,8 @@ export function display(
   const affected = new Set(batch.conflicts.flatMap((c) => c.path));
   return {
     mode: batch.mode,
+    globalIgnore: snap.catalog.globalIgnore,
+    mergeRules: snap.catalog.rules,
     globalExtensions: [...snap.globalExtensions].sort(),
     profiles: [...snap.items.values()].map((item) => {
       const { p, state } = item;
@@ -75,6 +81,10 @@ export function display(
         sharedExtensions: p.sharedExtensions,
         problems: p.problems,
         config: p.config,
+        sharedIgnore: sharedIgnore(snap.catalog, p),
+        ignoredInstalled: [...item.installed.keys()].filter(
+          (k) => item.ignore.has(k) && !snap.globalExtensions.has(k),
+        ),
         eligible: eligible(item),
         affected: affected.has(p.id),
         restorable: !issue,
@@ -102,6 +112,7 @@ export function display(
       id: plan.item.p.id,
       name: plan.item.p.name,
       notes: plan.notes,
+      newIgnores: plan.newIgnores.map((key) => ({ key, label: showKey(key) })),
       restore: plan.restore,
       chain: plan.graph.order.map((p) => ({
         name: p.name,
@@ -161,6 +172,10 @@ export function confirmation(batch: Batch, view: View) {
         : "");
   return (
     summary +
+    view.plans
+      .filter((p) => p.newIgnores.length)
+      .map((p) => "\nIgnore in " + p.name + " · " + p.newIgnores.map((i) => i.label).join(", "))
+      .join("") +
     "\n\nRecovery data is readable Base64 and may sync with your settings. Completed changes cannot be rolled back automatically."
   );
 }

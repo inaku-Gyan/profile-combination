@@ -32,6 +32,7 @@ import {
 import { decode, encode, stateKey, type State } from "./state.js";
 import {
   settings,
+  asList,
   settingsEdits,
   settingContent,
   regroup,
@@ -175,6 +176,9 @@ function prepare(plan: Plan, rules: Rules): Edit[] {
     "remove",
     listOf(state.definition, "remove"),
   );
+  const additions = asList(plan.newIgnores);
+  conf.settings.ignore = [...conf.settings.ignore, ...additions.settings];
+  conf.extensions.ignore = [...conf.extensions.ignore, ...additions.extensions];
   // Only reached after every CLI operation succeeds. Compute this in advance
   // so an oversized state can never fail after an install has started.
   const installed = new Set(state.installed);

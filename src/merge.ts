@@ -93,6 +93,7 @@ export function combine(
 }
 export interface Decision {
   protectLocal?: boolean;
+  ignoreProblem?: string;
   protectedChild?: string;
   preventRemove?: boolean;
   restoreOwn?: boolean;

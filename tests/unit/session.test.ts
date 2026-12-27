@@ -183,3 +183,112 @@ test("a shared extension list does not count as a direct edit or become a remova
   expect(recovery.plans[0]?.ops.actions).toEqual([]);
   expect(recovery.plans[0]?.final.has("x.tool")).toBe(true);
 });
+
+test("Ignore re-evaluates the child, supports undo and writes only after confirmation", async () => {
+  const f = await fixture({
+    Default: {
+      "profileCombination.global.settings": { ignore: ["other"], mergeRules: { theme: "deep" } },
+    },
+    A: { font: 14 },
+    B: { ...sources("A"), font: 18 },
+    C: sources("B"),
+  });
+  const panel = await Session.start(f.env);
+  const ui = interaction();
+  const choose = (choice: string) =>
+    panel.handle({ action: "choose", id: "B", key: unit("font"), choice }, ui);
+  const child = () => panel.view().plans.find((p) => p.id === "C")!.rows[0]!;
+  expect(panel.view().globalIgnore.settings).toEqual(["other"]);
+  expect(panel.view().mergeRules.theme).toBe("deep");
+  const base = panel.view().profiles.find((p) => p.builtin)!;
+  await panel.handle({ action: "json", id: base.id }, ui);
+  expect(ui.open).toHaveBeenCalledWith(f.path("Default"), true);
+  await choose("override");
+  expect(child().upstream).toBe(18);
+  await choose("ignore");
+  expect(child().upstream).toBe(14);
+  expect(panel.view().plans[0]!.newIgnores).toEqual([{ key: unit("font"), label: "font" }]);
+  await panel.handle({ action: "undoIgnore", id: "B", key: unit("font") }, ui);
+  expect(child().waitingFor).toBe("B");
+  await choose("ignore");
+  ui.confirm.mockResolvedValueOnce(false);
+  await panel.handle({ action: "apply" }, ui);
+  expect(await f.get("B")).toEqual({ ...sources("A"), font: 18 });
+  expect(await f.get("C")).toEqual(sources("B"));
+  await panel.handle({ action: "refresh" }, ui);
+  expect(child().waitingFor).toBe("B");
+  await choose("ignore");
+  await panel.handle({ action: "apply" }, ui);
+  expect(ui.confirm).toHaveBeenLastCalledWith(
+    expect.any(String),
+    expect.stringContaining("Ignore in B · font"),
+    "Apply changes",
+  );
+  expect((await f.get("C")).font).toBe(14);
+  expect((await f.get("B")).font).toBe(18);
+  expect((await f.get("B"))["profileCombination.settings"]).toEqual({ ignore: ["font"] });
+  expect(panel.view().plans[0]!.newIgnores).toEqual([]);
+  expect(panel.view().pending).toBe(0);
+  const conf = structuredClone(panel.view().profiles.find((p) => p.id === "B")!.config);
+  conf.settings.ignore = [];
+  await panel.handle({ action: "save", id: "B", config: conf }, ui);
+  expect(panel.view().plans[0]!.rows[0]!.choice).toBeUndefined();
+  expect(child().waitingFor).toBe("B");
+  expect(panel.view().pending).toBe(2);
+});
+
+test("preview can ignore a literal child and a missing extension together without invoking a CLI", async () => {
+  const f = await fixture({
+    Base: { "files.exclude": { "a.b": true, c: true } },
+    Work: { "profileCombination.sources": [source("Base", true, true)] },
+  });
+  await writeFile(
+    join(f.profile("Base"), "extensions.json"),
+    JSON.stringify([
+      { identifier: { id: "pub.test" }, version: "1", metadata: { source: "gallery" } },
+    ]),
+  );
+  const panel = await Session.start(f.env),
+    ui = interaction();
+  expect(panel.view().canApply).toBe(false);
+  for (const key of [unit(["files.exclude", "a.b"]), "pub.test"])
+    await panel.handle({ action: "choose", id: "Work", choice: "ignore", key }, ui);
+  expect(panel.view().canApply).toBe(true);
+  await panel.handle({ action: "apply" }, ui);
+  expect(await f.get("Work")).toMatchObject({
+    "files.exclude": { c: true },
+    "profileCombination.settings": { ignore: [["files.exclude", "a.b"]] },
+    "profileCombination.extensions": { ignore: ["pub.test"] },
+  });
+  expect((await f.get("Work"))["files.exclude"]).toEqual({ c: true });
+  await panel.handle({ action: "mode", mode: "restore", id: "Work" }, ui);
+  expect(panel.view().plans[0]!.newIgnores).toEqual([]);
+  await expect(
+    panel.handle({ action: "choose", id: "Work", choice: "ignore", key: "pub.test" }, ui),
+  ).rejects.toThrow();
+  await expect(
+    panel.handle({ action: "undoIgnore", id: "Work", key: "pub.test" }, ui),
+  ).rejects.toThrow();
+});
+
+test("ignore cannot bypass a removal rule or a blocked parent replacement", async () => {
+  const f = await fixture({
+    Base: { "files.exclude": null, blocked: 10 },
+    Work: {
+      ...sources("Base"),
+      "files.exclude": { local: true },
+      "profileCombination.settings": { ignore: [["files.exclude", "local"]], remove: ["blocked"] },
+    },
+  });
+  const panel = await Session.start(f.env),
+    ui = interaction();
+  const choose = (choice: string, key = "files.exclude") =>
+    panel.handle({ action: "choose", id: "Work", key: unit(key), choice }, ui);
+  await expect(choose("ignore", "blocked")).rejects.toThrow(/removal/);
+  for (const action of ["inherit", "delete"]) await expect(choose(action)).rejects.toThrow();
+  expect(panel.view().canApply).toBe(false);
+  await choose("ignore");
+  expect(panel.view().canApply).toBe(true);
+  await panel.handle({ action: "apply" }, ui);
+  expect((await f.get("Work"))["files.exclude"]).toEqual({ local: true });
+});

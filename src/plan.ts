@@ -28,6 +28,7 @@ import { sourceUpdate, eligible, type Local, type Snapshot } from "./snapshot.js
 import type { State } from "./state.js";
 import {
   asList,
+  independent,
   within,
   managed,
   pathOf,
@@ -46,6 +47,7 @@ export interface Plan {
   state: State;
   ops: Operations;
   notes: string[];
+  newIgnores: string[];
   restore: boolean;
 }
 export interface Batch {
@@ -59,6 +61,7 @@ export interface Batch {
 export interface Request {
   restore?: Set<string>;
   decisions?: Map<string, Map<string, Selection>>;
+  ignores?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 function observedKey(p: Profile) {
@@ -170,6 +173,7 @@ function buildPlan(
   defs: Map<string, Definition>,
   selections?: Map<string, Selection>,
   waiting?: ReadonlyMap<string, string[]>,
+  additions?: ReadonlySet<string>,
 ): Plan {
   const p = graph.root;
   writable(p);
@@ -209,6 +213,14 @@ function buildPlan(
     snap.globalExtensions,
     p.data,
   );
+  const removals = new Set(listKeys(listOf(p.config, "remove")));
+  for (const row of preview.rows) {
+    if (overlaps(removals, row.key))
+      row.ignoreProblem = "Clear the overlapping removal rule in Manage before ignoring this item.";
+    else if (setting(row.key) && !independent(pathOf(row.key), snap.catalog.rules, p.data))
+      row.ignoreProblem =
+        "This item is part of an indivisible setting. Ignore the whole setting in Manage.";
+  }
   markConflicts(graph, snap, preview.rows);
   const state: State = {
     ...preview.baseline,
@@ -236,6 +248,7 @@ function buildPlan(
     state,
     final: preview.final,
     restore: false,
+    newIgnores: [...(additions ?? [])],
   };
 }
 
@@ -260,6 +273,17 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
       }
     }
     return batch;
+  }
+  // Keep drafts separate from the original file and full installation stamp.
+  if (request.ignores?.size) {
+    const items = new Map(snap.items);
+    for (const [id, additions] of request.ignores) {
+      const item = items.get(id);
+      if (!item || !eligible(item)) continue;
+      const ignore = new Set([...item.ignore, ...additions]);
+      items.set(id, { ...item, ignore, raw: filtered(item.raw, ignore) });
+    }
+    snap = { ...snap, items };
   }
   const graphs: Graph[] = [];
   const base = snap.items.get(builtIn)!;
@@ -298,7 +322,14 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
     if (batch.errors.has(id)) continue;
     try {
       check(!graph.order.some((p) => batch.errors.has(p.id)), "A required profile is unavailable.");
-      const plan = buildPlan(snap, graph, defs, request.decisions?.get(id), waiting);
+      const plan = buildPlan(
+        snap,
+        graph,
+        defs,
+        request.decisions?.get(id),
+        waiting,
+        request.ignores?.get(id),
+      );
       const def = plan.state.definition;
       defs.set(id, { ...def, own: regroup(def.own, snap.catalog.rules) });
       batch.plans.push(plan);
@@ -450,6 +481,7 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
     },
     ops,
     restore: true,
+    newIgnores: [],
     notes,
   };
 }
