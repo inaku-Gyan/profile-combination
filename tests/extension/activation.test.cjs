@@ -186,14 +186,14 @@ suite("Desktop profiles", () => {
         JSON.stringify({ ...(await current(String(id))), "editor.fontSize": size }),
       );
     }
-    const result = await vscode.commands.executeCommand("profileCombination.apply");
+    const result = await vscode.commands.executeCommand("profileCombination.import");
     assert.ok(
       result && typeof result === "object" && "status" in result && result.status === "conflict",
       JSON.stringify(result),
     );
     const conflict = api.session();
     assert.equal(conflict.view().conflicts.length, 1);
-    assert.equal(conflict.view().mode, "apply");
+    assert.equal(conflict.view().mode, "import");
     assert.equal(conflict.view().canApply, false);
     assert.deepEqual(await vscode.commands.executeCommand("profileCombination.validate"), {
       checked: 3,
@@ -250,10 +250,10 @@ suite("Resource rules in a desktop host", () => {
           [prefix + "sources"]: [{ profile: "Base", settings: true, extensions: false }],
         }),
       );
-      await vscode.commands.executeCommand("profileCombination.apply");
       const panel = api.session();
       const ui = { confirm: async () => true };
-      assert.equal(panel.view().pending, 1);
+      await panel.handle({ action: "mode", mode: "import" }, ui);
+      assert.equal(panel.view().pending, 0);
       await panel.handle(
         { action: "choose", id: "bb22", key: JSON.stringify([key]), choice: "ignore" },
         ui,
@@ -261,6 +261,7 @@ suite("Resource rules in a desktop host", () => {
       assert.equal(panel.view().canApply, true);
       assert.equal((await current())[prefix + "settings"], undefined);
       await panel.handle({ action: "apply" }, ui);
+      await vscode.commands.executeCommand("profileCombination.apply");
       const saved = await current();
       assert.deepEqual(saved[prefix + "settings"], { ignore: [key] });
       assert.equal(saved[key], true);
@@ -327,7 +328,7 @@ suite("CLI guide and request handler", () => {
 });
 
 suite("Desktop extension CLI", () => {
-  test("the same installation removes a synthetic VSIX only from its named profile", async () => {
+  test("apply protects a local VSIX while the native CLI targets only its named profile", async () => {
     const { mkdir, readFile, writeFile } = require("node:fs/promises");
     const { join } = require("node:path");
     const { pathToFileURL } = require("node:url");
@@ -359,6 +360,22 @@ suite("Desktop extension CLI", () => {
     const userFile = join(env.user, "profiles", "bb22", "extensions.json");
     const baseFile = join(env.extensions, "extensions.json");
     for (const path of [userFile, baseFile]) await writeFile(path, JSON.stringify([record]));
+    const settingsPath = join(env.user, "profiles", "bb22", "settings.json");
+    const previous = await readFile(settingsPath, "utf8");
+    try {
+      await writeFile(
+        settingsPath,
+        JSON.stringify({ "profileCombination.extensions": { install: [] } }),
+      );
+      const result = await vscode.commands.executeCommand("profileCombination.apply");
+      assert.ok(
+        result && typeof result === "object" && "status" in result && result.status === "ok",
+        JSON.stringify(result),
+      );
+      assert.equal(JSON.parse(await readFile(userFile, "utf8"))[0].identifier.id, id);
+    } finally {
+      await writeFile(settingsPath, previous);
+    }
     await env.run(
       { name: "Work", id: "bb22", sharedSettings: false, sharedExtensions: false, problems: [] },
       { id },

@@ -7,6 +7,8 @@ import {
   check,
   config,
   parseSettings,
+  object,
+  type Document,
   fromSettings,
   patch,
   prefix,
@@ -15,8 +17,9 @@ import {
   type Edit,
   resourceNames,
 } from "./config.js";
-import { filtered, ruleIssues } from "./ignore.js";
-import { operations, type Operation } from "./extensions.js";
+import { effectiveIgnore, filtered, ruleIssues } from "./ignore.js";
+import { redundant } from "./requirements.js";
+import { extensionValues, inventory, operations, type Operation } from "./extensions.js";
 import { fingerprint, trace, type Bindings, type Graph } from "./graph.js";
 import { builtIn, checkDir, readOptional, writable, role } from "./profiles.js";
 import {
@@ -28,7 +31,15 @@ import {
   type Snapshot,
 } from "./snapshot.js";
 import { decode, encode, stateKey } from "./state.js";
-import { settings, settingsEdits, settingContent, valueAt, pathOf, showKey } from "./units.js";
+import {
+  groupSettings,
+  settings,
+  settingsEdits,
+  settingContent,
+  valueAt,
+  pathOf,
+  showKey,
+} from "./units.js";
 import { prepare, planId, groupedProblems, type Batch, type Plan } from "./plan.js";
 
 async function replace(path: string, old: string | undefined, text: string, env: Environment) {
@@ -134,7 +145,68 @@ function verify(expected: Snapshot, now: Snapshot, ids: string[]) {
   }
 }
 
-export async function enroll(snap: Snapshot, id: string, kind: unknown) {
+export type Selection = { settings: boolean; extensions: boolean };
+function selection(value: unknown): asserts value is Selection {
+  check(
+    object(value) && typeof value.settings === "boolean" && typeof value.extensions === "boolean",
+    "Select settings or extensions.",
+  );
+}
+
+// Read unconfigured profile contents only after the user chooses to initialize.
+export async function initialize(snap: Snapshot, id: string, include: unknown) {
+  selection(include);
+  const p = snap.catalog.unmanaged?.get(id);
+  check(
+    p && (include.settings || include.extensions),
+    "Choose an unmanaged target and at least one resource.",
+  );
+  writable(p);
+  const { env, catalog } = snap;
+  const base = snap.items.get(builtIn)!;
+  check(
+    !base.p.problems.length && !env.dirty?.(fileOf(p)) && env.buffer?.(fileOf(p)) === undefined,
+    "Check Default and save pending edits before initializing.",
+  );
+  const data = parseSettings(p.text ?? "{}");
+  const ignore = effectiveIgnore(catalog, p);
+  const definition: Document = { [prefix + "sources"]: [] };
+  if (include.settings) {
+    const values = filtered(settings(data, catalog.rules, catalog.shared), ignore);
+    definition[prefix + "settings"] = { override: groupSettings(values) };
+  }
+  let installed;
+  if (include.extensions) {
+    check(
+      env.extensions && !base.extensionIssue && !p.sharedExtensions,
+      "Cannot initialize shared or unreadable extensions.",
+    );
+    installed = (await inventory(env.extensions, p.dir)) ?? new Map();
+    const values = filtered(extensionValues(installed, base.installed), ignore);
+    const inputs = {
+      installed,
+      global: base.installed,
+      ignored: ignore,
+      builtin: env.builtin,
+      probes: new Map(),
+    };
+    for (const key of redundant(inputs, values, new Set(), new Map(), new Set()))
+      values.delete(key);
+    definition[prefix + "extensions"] = { install: [...values.keys()] };
+  }
+  const next = fromSettings(definition);
+  const issues = ruleIssues(catalog, { ...p, data, config: next }, snap.globalExtensions);
+  check(!issues.length, issues.map((issue) => issue.message).join(" "));
+  return {
+    id,
+    include,
+    definition,
+    token: fingerprint([p.text, stamp(base), definition, ...(installed ?? [])]),
+  };
+}
+export type Initialization = Awaited<ReturnType<typeof initialize>>;
+
+export async function enroll(snap: Snapshot, id: string, kind: unknown, initial?: Initialization) {
   const before = snap.catalog.unmanaged?.get(id);
   check(before && (kind === "root" || kind === "target"), "Invalid profile or role.");
   writable(before);
@@ -151,6 +223,17 @@ export async function enroll(snap: Snapshot, id: string, kind: unknown) {
     );
     const original = p.text ?? "{}\n";
     parseSettings(original);
+    if (initial) {
+      check(kind === "target" && initial.id === id, "Invalid initialization preview.");
+      const fresh = await initialize(current, id, initial.include);
+      check(initial.token === fresh.token, "Initialization changed. Preview again.");
+      const edits = Object.entries(fresh.definition).map(([key, value]) => ({
+        path: [key],
+        value,
+      }));
+      await replace(file, p.text, patch(original, edits), env);
+      return;
+    }
     const edit =
       kind === "root"
         ? { path: [prefix + "root"], value: true }
@@ -159,7 +242,13 @@ export async function enroll(snap: Snapshot, id: string, kind: unknown) {
   });
 }
 
-export async function saveConfig(snap: Snapshot, id: string, value: unknown, rebind = false) {
+export async function saveConfig(
+  snap: Snapshot,
+  id: string,
+  value: unknown,
+  rebind = false,
+  empty?: unknown,
+) {
   const next = config(value);
   const { env } = snap;
   await locked(env, async () => {
@@ -183,7 +272,35 @@ export async function saveConfig(snap: Snapshot, id: string, value: unknown, reb
       current,
       graph.order.map((parent) => parent.id),
     );
-    const edits = configEdits(before, next);
+    let edits = configEdits(before, next);
+    if (empty !== undefined) {
+      selection(empty);
+      for (const k of resourceNames) {
+        const key = prefix + k;
+        const positive = k === "settings" ? "override" : "install";
+        if (
+          (k === "settings" ? Object.keys(next.settings.override) : next.extensions.install)
+            .length ||
+          next[k].remove.length
+        )
+          continue;
+        const previous = p.data[key];
+        if (!empty[k] || next.root) {
+          edits = edits.filter(
+            (e) => !(e.path[0] === key && (e.path[1] === positive || e.path[1] === "remove")),
+          );
+          if (object(previous))
+            for (const field of [positive, "remove"])
+              if (Object.hasOwn(previous, field))
+                edits.push({ path: [key, field], value: undefined });
+        } else if (
+          !object(previous) ||
+          (!Object.hasOwn(previous, positive) && !Object.hasOwn(previous, "remove"))
+        ) {
+          edits.push({ path: [key, positive], value: k === "settings" ? {} : [] });
+        }
+      }
+    }
     if (
       before.root &&
       !next.root &&

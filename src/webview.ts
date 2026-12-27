@@ -39,6 +39,8 @@ let error = "";
 let focusId = "";
 let dirty = false;
 let draft: Config;
+let empty = { settings: false, extensions: false };
+let include = { settings: false, extensions: false };
 let overrideText: string | undefined;
 let editing = false;
 let treeOpen = true;
@@ -55,6 +57,14 @@ function send(action: string, data: Record<string, unknown> = {}) {
   busy = true;
   app.setAttribute("aria-busy", "true");
   app.inert = true;
+  if (action === "mode" && data.mode === "apply")
+    app
+      .querySelector("#feedback")
+      ?.replaceChildren(
+        note(
+          "Checking the installation plan. Missing extensions may download into an isolated directory…",
+        ),
+      );
   api.postMessage({ action, ...data });
 }
 function setMode(next: Mode) {
@@ -63,7 +73,7 @@ function setMode(next: Mode) {
     warn("Save or discard your profile edits before reviewing changes.");
     return;
   }
-  if (next !== "manage" && next !== state.mode) {
+  if (next === "apply" || (next === "import" && next !== state.mode)) {
     requestedMode = next;
     send("mode", { mode: next });
     return;
@@ -118,7 +128,7 @@ function sidebar() {
     const active = mode === "manage" && !treeOpen && selected === p.id;
     const label = roleLabel(p);
     const status =
-      p.problems.length || (managed && (p.blocked || p.ruleIssues.length))
+      p.problems.length || (managed && (p.blocked || p.ruleIssues.length || p.issues.length))
         ? "Check"
         : mode !== "manage" && managed && p.affected
           ? "Conflict"
@@ -209,6 +219,7 @@ function onboard(p: Candidate) {
       "",
       () => {
         enrollment = role;
+        include = { settings: false, extensions: false };
         scratch();
         render();
       },
@@ -229,22 +240,65 @@ function onboard(p: Candidate) {
   }
   if (enrollment) {
     const root = enrollment === "root";
-    const field = root ? '"profileCombination.root": true' : '"profileCombination.sources": []';
+    if (!root) {
+      const selectResource = (name: "settings" | "extensions") =>
+        checkbox(name === "settings" ? "Settings" : "Extensions", include[name], (checked) => {
+          include[name] = checked;
+          render();
+        });
+      const options = div("line", selectResource("settings"));
+      if (!p.sharedExtensions) options.append(selectResource("extensions"));
+      pane.append(
+        el("h3", "section-title", "Initialize from current content"),
+        options,
+        note(
+          "Choose what to manage. Unchecked resources stay untouched. Only Marketplace extensions are imported.",
+        ),
+      );
+    }
+    const seed = !root && (include.settings || include.extensions);
+    const preview =
+      state.initial?.id === p.id &&
+      state.initial.include.settings === include.settings &&
+      state.initial.include.extensions === include.extensions
+        ? state.initial.definition
+        : undefined;
+    if (seed && !preview) {
+      pane.append(
+        div(
+          "tools",
+          button("Preview definition", () => send("initialize", { id: p.id, include }), "primary"),
+          button("Cancel", discard),
+        ),
+      );
+      return pane;
+    }
+    const data = seed
+      ? preview
+      : root
+        ? { "profileCombination.root": true }
+        : { "profileCombination.sources": [] };
     pane.append(
       div(
         "enrollment",
         el("h3", "", "Definition to save"),
-        el("code", "", field),
+        el("pre", "value", JSON.stringify(data, null, 2)),
         note(
           "Saving keeps current settings and extensions." +
             (root
-              ? " Other profiles can then use this root."
-              : " Import existing settings before the first apply."),
+              ? " Other profiles can use this root."
+              : seed
+                ? " Review these local declarations before saving."
+                : " No resources selected."),
         ),
       ),
       div(
         "tools",
-        button("Save definition", () => send("enroll", { id: p.id, role: enrollment }), "primary"),
+        button(
+          "Save definition",
+          () => send("enroll", { id: p.id, role: enrollment, initialize: seed }),
+          "primary",
+        ),
         button("Cancel", discard),
       ),
     );
@@ -366,7 +420,7 @@ function editRules(kind: "settings" | "extensions", field: "ignore" | "remove" |
       field === "ignore"
         ? "Keep local, even when missing. Apply and import skip these items."
         : field === "install"
-          ? "Require these IDs even without a source. Install missing extensions manually."
+          ? "Apply installs missing Marketplace extensions. Use publisher.name IDs."
           : "Remove on apply and block inheritance until this rule is cleared.",
     ),
   );
@@ -471,6 +525,20 @@ function manage(p: Profile) {
     panel.append(alertBox(p.blocked));
     if (!editing && p.blocked.includes("Rebind"))
       panel.append(button("Review binding", () => send("rebind", { id: p.id, config: p.config })));
+  }
+  if (p.eligible) {
+    panel.append(
+      note(
+        p.scope.settings || p.scope.extensions
+          ? "Managed resources · " + resources(p.scope)
+          : "No resources selected. Add a source or declare settings or extensions to start managing them.",
+      ),
+    );
+    for (const issue of p.issues) {
+      const group = details("issue-" + p.id + issue.reason, issue.reason, issue.ids.length);
+      for (const id of issue.ids) group.append(el("code", "chip", id));
+      panel.append(group);
+    }
   }
   if (p.builtin)
     panel.append(
@@ -580,6 +648,23 @@ function editDefinition(panel: HTMLElement, p: Profile) {
             ]
           : [editRules(kind, "install")]),
         div("columns", editRules(kind, "ignore"), editRules(kind, "remove")),
+        ...(!draft.root && !(kind === "extensions" && p.sharedExtensions)
+          ? [
+              checkbox(
+                "Keep managing " + kind + " even with empty declarations",
+                empty[kind],
+                (value) => {
+                  empty[kind] = value;
+                  scratch();
+                },
+              ),
+              note(
+                "Any source, requirement or removal enables this category. With no source or positive requirements, a removal rule or explicit empty declaration clears all managed " +
+                  kind +
+                  " on apply.",
+              ),
+            ]
+          : []),
       ),
     );
   }
@@ -591,7 +676,7 @@ function editDefinition(panel: HTMLElement, p: Profile) {
         const value: unknown = JSON.parse(overrides.value);
         if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
         draft.settings.override = value as Config["settings"]["override"];
-        send("save", { id: p.id, config: draft });
+        send("save", { id: p.id, config: draft, empty });
       } catch {
         overrides.setCustomValidity("Enter a JSON object or edit the JSONC file directly.");
         overrides.reportValidity();
@@ -660,7 +745,7 @@ function decision(plan: Plan, row: Row) {
     : !row.choice
       ? "Choose an action"
       : plan.missing.includes(row.key)
-        ? "Install manually"
+        ? "Install"
         : plan.removed.includes(row.key)
           ? "Uninstall"
           : row.choice === "override"
@@ -698,7 +783,7 @@ function decision(plan: Plan, row: Row) {
   if (row.localChange) node.append(tag("Current content changed"));
   if (row.definitionChange) node.append(tag("Definition changed"));
   if (row.sourceChange) node.append(tag("Source changed"));
-  if (!state.force) {
+  if (state.mode === "import" && !state.force) {
     if (row.protectedChild)
       node.append(
         alertBox(
@@ -753,6 +838,93 @@ function decision(plan: Plan, row: Row) {
   }
   return node;
 }
+function applyDetails(part: HTMLElement, plan: Plan) {
+  const { summary } = plan;
+  const skipped = summary.skips.length > 0;
+  if (skipped) {
+    part.append(
+      alertBox("Skipped · This profile will keep its settings, extensions and baseline."),
+    );
+    for (const issue of summary.skips) {
+      const group = details(plan.id + issue.reason, "Affected items", issue.ids.length);
+      for (const id of issue.ids) group.append(el("code", "chip", id));
+      part.append(note(issue.reason), group);
+    }
+  } else {
+    if (!summary.scope.settings && !summary.scope.extensions)
+      part.append(note("No managed resources."));
+    if (plan.baseline) part.append(note("The comparison baseline will be updated."));
+    const remove =
+      summary.settings.filter((s) => s.action === "remove").length + plan.removed.length;
+    if (summary.clearsSettings || summary.clearsExtensions)
+      part.append(
+        alertBox(
+          "Apply will clear all managed " +
+            [summary.clearsSettings ? "settings" : "", summary.clearsExtensions ? "extensions" : ""]
+              .filter(Boolean)
+              .join(" and ") +
+            " in " +
+            plan.name +
+            ".",
+        ),
+      );
+    else if (remove > 1)
+      part.append(alertBox("Apply will remove " + remove + " items from " + plan.name + "."));
+  }
+  if (summary.settings.length) {
+    const group = details(
+      plan.id + "settings",
+      skipped ? "Skipped settings" : "Setting changes",
+      summary.settings.length,
+      true,
+    );
+    for (const change of summary.settings) {
+      const row = plan.rows.find((r) => r.key === JSON.stringify(change.path))!;
+      group.append(
+        div(
+          "change",
+          div("line", el("strong", "grow", row.label), tag(change.action)),
+          div(
+            "columns",
+            div("grow", note("Current"), value(row.local, row.key)),
+            div("grow", note("Definition · " + change.source), value(row.defined, row.key)),
+          ),
+          ...(change.replacesLocal ? [note("Replaces a local change.")] : []),
+        ),
+      );
+    }
+    part.append(group);
+  }
+  for (const [action, label] of [
+    ["install", "Install"],
+    ["uninstall", "Uninstall"],
+    ["keep", "Keep"],
+  ] as const) {
+    const entries = summary.extensions.filter(
+      (e) => e.action === action && !state.globalExtensions.includes(e.id),
+    );
+    if (!entries.length) continue;
+    const group = details(
+      plan.id + action,
+      (skipped ? "Skipped · " : "") + label,
+      entries.length,
+      action !== "keep",
+    );
+    group.classList.add("extension-group");
+    for (const entry of entries)
+      group.append(
+        div(
+          "change",
+          extensions.entry(entry.id),
+          note([entry.version, entry.reason].filter(Boolean).join(" · ")),
+        ),
+      );
+    part.append(group);
+  }
+  if (!skipped && !summary.settings.length && !plan.missing.length && !plan.removed.length)
+    part.append(note("No setting or extension changes."));
+}
+
 function changes(plan: Plan) {
   const part = el(
     "section",
@@ -765,6 +937,10 @@ function changes(plan: Plan) {
     chain(plan),
   );
   part.id = "target-" + plan.id;
+  if (state.mode === "apply" && !plan.clearing) {
+    applyDetails(part, plan);
+    return part;
+  }
   for (const msg of plan.notes) part.append(note(msg));
   if (plan.baseline) part.append(note("The comparison baseline will be updated."));
   if (plan.newIgnores.length) {
@@ -824,10 +1000,16 @@ function review() {
     el("h2", "", applying ? "Apply definitions" : "Import current settings"),
     note(
       applying
-        ? "Update all managed targets on this desktop. Install missing extensions manually."
+        ? "Apply replaces unimported changes across managed profiles on this desktop. Edit definitions or import current settings first to keep them."
         : "Record local changes in definitions. Current settings and installations stay unchanged until you apply.",
     ),
-    checkbox("Force all managed targets", state.force, (enabled) => send("force", { enabled })),
+    ...(!applying
+      ? [
+          checkbox("Force import across all managed targets", state.force, (enabled) =>
+            send("force", { enabled }),
+          ),
+        ]
+      : []),
   );
   for (const warning of state.warnings) pane.append(alertBox(warning));
   if (state.invalidated)
@@ -876,7 +1058,11 @@ function review() {
         ? "Blocked"
         : state.pending
           ? state.pending + (state.pending === 1 ? " choice remaining" : " choices remaining")
-          : state.plans.length + (state.plans.length === 1 ? " profile ready" : " profiles ready");
+          : state.ready +
+            (state.ready === 1 ? " profile ready" : " profiles ready") +
+            (state.ready < state.plans.length
+              ? " · " + (state.plans.length - state.ready) + " skipped"
+              : "");
     pane.append(div("footer", text(status), apply));
   }
   return pane;
@@ -896,7 +1082,7 @@ function header() {
         "tools",
         action("validate", "Validate", () => inspect("validate"), "", "Validate Configuration"),
         action("guide", "CLI Guide", () => inspect("guide"), "", "Show CLI Guide"),
-        cleanOnly(action("refresh", "", () => send("refresh"), "refresh", "Refresh")),
+        cleanOnly(action("refresh", "", () => send("refresh", { mode }), "refresh", "Refresh")),
       ),
     ),
   );
@@ -947,6 +1133,7 @@ function render(reset = false) {
   else if (!treeOpen && profile) {
     if (!dirty) {
       draft = structuredClone(profile.config);
+      empty = { ...profile.explicit };
       overrideText = undefined;
     }
     page = manage(profile);
@@ -1003,6 +1190,17 @@ window.addEventListener(
     requestedMode = undefined;
     if (message.mode) mode = message.mode;
     if (message.listings) extensions = extensionBrowser(message.listings, openExtension);
+    if (
+      message.view?.initial &&
+      enrollment === "target" &&
+      message.view.initial.id === selected &&
+      !message.mode &&
+      !requestedMode
+    ) {
+      state = message.view;
+      render();
+      return;
+    }
     if (message.view) {
       state = message.view;
       if (mode !== "manage") mode = state.mode;

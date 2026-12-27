@@ -1,7 +1,15 @@
-import { apply, enroll, preflight, saveConfig, type Result } from "./apply.js";
+import {
+  initialize,
+  type Initialization,
+  apply,
+  enroll,
+  preflight,
+  saveConfig,
+  type Result,
+} from "./apply.js";
 import { check, object } from "./config.js";
 import { type Direction, type Selection } from "./merge.js";
-import { preview, type Batch } from "./plan.js";
+import { prepare, preview, type Batch } from "./plan.js";
 import { builtIn } from "./profiles.js";
 import { fileOf, snapshot, type Environment, type Snapshot } from "./snapshot.js";
 import { confirmation, display } from "./review.js";
@@ -21,6 +29,7 @@ export class Session {
   private batch!: Batch;
   private missing = new Map<string, string[]>();
   private sentListings = false;
+  private initial: Initialization | undefined;
   private invalidated = false;
   private results: Result[] = [];
   constructor(snap: Snapshot, mode: Direction = "apply") {
@@ -28,11 +37,14 @@ export class Session {
     this.snap = snap;
     this.reset(snap);
   }
-  static async start(env: Environment, mode: Direction = "apply") {
-    return new Session(await snapshot(env, "manage"), mode);
+  static async start(env: Environment, mode?: Direction) {
+    const session = new Session(await snapshot(env, "manage"), mode);
+    if (mode === "apply") session.batch = await prepare(session.snap);
+    return session;
   }
   private reset(snap: Snapshot) {
     this.snap = snap;
+    this.initial = undefined;
     this.invalidated = false;
     this.force = false;
     this.decisions.clear();
@@ -60,7 +72,14 @@ export class Session {
     }
   }
   view() {
-    return display(this.snap, this.batch, this.results, this.invalidated, this.missing);
+    return display(
+      this.snap,
+      this.batch,
+      this.results,
+      this.invalidated,
+      this.missing,
+      this.initial,
+    );
   }
   async panelMessage(forceListings = false) {
     const metadata = this.sentListings && !forceListings ? undefined : await listings(this.snap);
@@ -74,6 +93,7 @@ export class Session {
     if (action !== "json") this.results = [];
     if (action === "refresh") {
       this.reset(await snapshot(snap.env, "manage"));
+      if (message.mode === "apply" && this.mode === "apply") this.batch = await prepare(this.snap);
       return;
     }
     if (action === "mode") {
@@ -81,6 +101,7 @@ export class Session {
       const fresh = await snapshot(snap.env, "manage");
       this.mode = message.mode;
       this.reset(fresh);
+      if (this.mode === "apply") this.batch = await prepare(fresh);
       return;
     }
     if (action === "force") {
@@ -111,7 +132,7 @@ export class Session {
           )
         ) {
           check(this.batch === batch, "The preview changed. Review it again.");
-          this.results = await apply(snap, batch);
+          this.results = await apply(snap, batch, !!batch.planId);
           this.reset(await snapshot(snap.env, "manage"));
         }
       } catch (error) {
@@ -129,10 +150,16 @@ export class Session {
       await ui.open(fileOf(p), p.text !== undefined);
       return;
     }
+    if (action === "initialize") {
+      this.initial = await initialize(snap, id, message.include);
+      return;
+    }
     if (action === "enroll") {
       const candidate = snap.catalog.unmanaged?.get(id);
       check(candidate, "Unknown unmanaged profile.");
-      await enroll(snap, id, message.role);
+      if (message.initialize)
+        check(this.initial && this.initial.id === id, "Preview initialization first.");
+      await enroll(snap, id, message.role, message.initialize ? this.initial : undefined);
       this.reset(await snapshot(snap.env, "manage"));
       this.results = [
         {
@@ -141,7 +168,7 @@ export class Session {
           message:
             message.role === "root"
               ? "Root definition saved."
-              : "Target definition saved. Import existing settings before the first apply.",
+              : "Target definition saved. Review the managed resources before applying.",
         },
       ];
       return;
@@ -156,7 +183,7 @@ export class Session {
         ))
       )
         return;
-      await saveConfig(snap, id, message.config, action === "rebind");
+      await saveConfig(snap, id, message.config, action === "rebind", message.empty);
       this.reset(await snapshot(snap.env, "manage"));
       this.results = [
         {

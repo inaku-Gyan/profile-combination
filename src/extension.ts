@@ -182,7 +182,7 @@ export function activate(context: vscode.ExtensionContext) {
     busy = true;
     try {
       const env = await desktop(context);
-      session = await Session.start(env, view === "manage" ? "apply" : view);
+      session = await Session.start(env, view === "manage" ? undefined : view);
       mode = view;
       if (panel) {
         panel.reveal();

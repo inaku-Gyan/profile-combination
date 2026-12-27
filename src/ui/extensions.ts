@@ -22,7 +22,7 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
     if (name) description.append(el("strong", "", name));
     description.append(el("code", "", id));
     b.append(image, description);
-    if (missing) b.append(el("span", "warning tag", "Install manually"));
+    if (missing) b.append(el("span", "warning tag", "Pending apply"));
     b.append(icon("external"));
     return b;
   }
@@ -34,9 +34,9 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
       node.classList.add("missing");
       node.append(
         note(
-          "Before installing, check the active window uses " +
+          "Preview Apply definitions to verify Marketplace availability for " +
             missingIn +
-            " and the installation location is local.",
+            ". Opening details does not switch profiles.",
         ),
       );
     }
@@ -55,6 +55,7 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
       ["Missing", p.missing, true],
       [p.sharedExtensions ? "Shared with Default" : "Owned", p.owned, true],
       ["Inherited", p.inherited, true],
+      ["Provided locally · unmanaged", p.local, false],
       ["Ignored locally", p.ignoredInstalled, false],
       ["Provided globally", global, false],
     ] as const;

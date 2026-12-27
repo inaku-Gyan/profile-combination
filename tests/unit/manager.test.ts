@@ -170,3 +170,112 @@ test("enrollment rejects invalid messages, shared settings, duplicates, dirty fi
   expect(await f.get("Default")).toEqual({});
   expect(await readFile(f.path("Bad"), "utf8")).toBe("{");
 });
+
+test("initialize selected resources from a read-only preview and recheck before enrolling", async () => {
+  const f = await fixture({
+    Default: { "profileCombination.global.settings": { ignore: ["local"] } },
+    A: { local: 1, font: 14 },
+    B: { x: 1 },
+  });
+  await f.installed("A", ["org.pack", "org.dep"]);
+  await f.installed("B", ["org.old"]);
+  await writeFile(
+    join(f.extensions, "org.pack-1", "package.json"),
+    JSON.stringify({
+      publisher: "org",
+      name: "pack",
+      version: "1",
+      extensionDependencies: ["org.dep"],
+    }),
+  );
+  const run = vi.fn(),
+    probe = vi.fn();
+  const s = await Session.start({ ...f.env, run, probe });
+  await s.handle(
+    { action: "initialize", id: "A", include: { settings: true, extensions: true } },
+    ui,
+  );
+  const expected = {
+    ...sources(),
+    "profileCombination.settings": { override: { font: 14 } },
+    "profileCombination.extensions": { install: ["org.pack"] },
+  };
+  expect(s.view().initial?.definition).toEqual(expected);
+  expect(await f.get("A")).toEqual({ local: 1, font: 14 });
+  await s.handle({ ...enroll("A"), initialize: true }, ui);
+  expect(await f.get("A")).toEqual({ ...expected, local: 1, font: 14 });
+  await s.handle(
+    { action: "initialize", id: "B", include: { settings: false, extensions: true } },
+    ui,
+  );
+  await f.installed("B", ["org.new"]);
+  await expect(s.handle({ ...enroll("B"), initialize: true }, ui)).rejects.toThrow(/changed/);
+  expect(await f.get("B")).toEqual({ x: 1 });
+  await s.handle(
+    { action: "initialize", id: "B", include: { settings: true, extensions: false } },
+    ui,
+  );
+  await s.handle({ ...enroll("B"), initialize: true }, ui);
+  expect(await f.get("B")).toEqual({
+    x: 1,
+    ...sources(),
+    "profileCombination.settings": { override: { x: 1 } },
+  });
+  expect(run).not.toHaveBeenCalled();
+  expect(probe).not.toHaveBeenCalled();
+});
+test("the editor can opt in and release empty declarations without implicitly enabling both", async () => {
+  const f = await fixture({ W: { ...sources(), x: true } });
+  const s = await Session.start(f.env);
+  const save = (settings: boolean) =>
+    s.handle(
+      {
+        action: "save",
+        id: "W",
+        config: s.view().profiles.find((p) => p.id === "W")!.config,
+        empty: { settings, extensions: false },
+      },
+      ui,
+    );
+  await save(true);
+  expect(await f.get("W")).toEqual({
+    ...sources(),
+    x: true,
+    "profileCombination.settings": { override: {} },
+  });
+  expect(s.view().plans[0]?.summary.clearsSettings).toBe(true);
+  await save(false);
+  expect(s.view().plans[0]?.summary.scope).toEqual({ settings: false, extensions: false });
+  expect((await f.get("W")).x).toBe(true);
+});
+test("only explicit Apply preview probes the Marketplace and cancellation or changed versions do not install", async () => {
+  const f = await fixture({ W: { "profileCombination.extensions": { install: ["org.tool"] } } });
+  let version = "1";
+  const run = vi.fn();
+  const probe = vi.fn(() => async (id: string) => ({
+    id,
+    version,
+    origin: "gallery" as const,
+    protected: false,
+    pack: [],
+    requires: [],
+    verified: true,
+  }));
+  const s = await Session.start({ ...f.env, run, probe });
+  await s.handle({ action: "refresh" }, ui);
+  await s.handle({ action: "mode", mode: "import" }, ui);
+  expect(probe).not.toHaveBeenCalled();
+  await s.handle({ action: "mode", mode: "apply" }, ui);
+  expect(probe).toHaveBeenCalledTimes(1);
+  expect(s.view().plans[0]?.summary.extensions[0]).toMatchObject({
+    action: "install",
+    version: "1",
+  });
+  expect(s.view().canApply).toBe(true);
+  await expect(s.handle({ action: "force", enabled: true }, ui)).rejects.toThrow();
+  await s.handle({ action: "apply" }, { ...ui, confirm: async () => false });
+  version = "2";
+  await expect(s.handle({ action: "apply" }, ui)).rejects.toThrow(/changed/);
+  expect(s.view().invalidated).toBe(true);
+  expect(run).not.toHaveBeenCalled();
+});
