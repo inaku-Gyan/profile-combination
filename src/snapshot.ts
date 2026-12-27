@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { check, object, reason } from "./config.js";
+import { check, object, reason, type Config } from "./config.js";
 import { extensionValues, inventory, type Inventory, type Runner } from "./extensions.js";
 import { digests, fingerprint, type Bindings, type Units } from "./graph.js";
 import { builtIn, discover, readOptional, type Catalog, type Profile } from "./profiles.js";
@@ -24,6 +24,7 @@ export interface Local {
 }
 export interface Snapshot {
   env: Environment;
+  globalExtensions: Set<string>;
   catalog: Catalog;
   items: Map<string, Local>;
   bindings: Bindings;
@@ -126,13 +127,29 @@ export async function readSnapshot(
       if (p.id === builtIn) globalIssue = item.extensionIssue;
     }
   }
-  return { env, catalog, items, bindings };
+  const globalExtensions = new Set(
+    [...global.values()].filter((e) => e.applicationScoped).map((e) => e.id),
+  );
+  return { env, catalog, items, bindings, globalExtensions };
 }
 
-export function sourceState(item: Local): State {
+export function invalidExclusions(snap: Snapshot, config: Config) {
+  return config.exclude.extensions.filter((id) => snap.globalExtensions.has(id));
+}
+export function globalExclusionMessage(id: string) {
+  return (
+    id + " applies to all profiles. Remove the exclusion or turn off global sharing in VS Code."
+  );
+}
+
+export function sourceState(item: Local, globalExtensions: ReadonlySet<string>): State {
   const { p, raw } = item;
+  const own = new Map(raw);
+  const previous = item.state?.definition.own;
+  for (const id of globalExtensions) if (previous?.has(id)) own.set(id, previous.get(id));
   return {
-    definition: { sources: p.config.sources, exclude: p.config.exclude, own: new Map(raw) },
+    globalExtensions: [...globalExtensions].sort(),
+    definition: { sources: p.config.sources, exclude: p.config.exclude, own },
     content: settingContent(raw),
     tracksExtensions: !item.extensionIssue && !p.sharedExtensions,
     result: digests(raw),

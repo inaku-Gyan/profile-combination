@@ -80,6 +80,14 @@ test("uninstall preflight checks nested packs, unknown manifests, retained depen
     operations(all, inv(ext(child.id, { protected: true })), current, new Map()).actions,
   ).toEqual([]);
 });
+test("a local version can still require a dependency after its ID becomes global", () => {
+  const tool = ext("org.tool", { version: "2", requires: ["org.dep"] });
+  const local = inv(tool, ext("org.dep"));
+  const shared = inv(ext(tool.id, { protected: true, applicationScoped: true }));
+  const plan = operations(local, shared, extensionValues(local, shared), new Map());
+  expect(plan.actions).toEqual([]);
+  expect(plan.skipped.get("org.dep")).toContain("org.tool");
+});
 test("local CLI passes names as one argument, rejects shared, reserved and empty names and strips remote forwarding", async () => {
   const f = await fixture({ a: {} }, { a: "Test --force" });
   const cat = await discover(f.user),

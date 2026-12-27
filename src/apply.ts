@@ -183,9 +183,11 @@ export function metadataEdit(snap: Snapshot, id: string): Edit | undefined {
   const item = snap.items.get(id)!;
   if (item.extensionIssue && item.state && Object.keys(item.state.result).some((k) => !setting(k)))
     return;
-  const state = sourceState(item);
+  const state = sourceState(item, snap.globalExtensions);
   if (
     item.state &&
+    fingerprint(item.state.globalExtensions ?? []) === fingerprint(state.globalExtensions) &&
+    item.state.globalExtensions !== undefined &&
     fingerprint(item.state.result) === fingerprint(state.result) &&
     fingerprint(item.state.definition.exclude) === fingerprint(state.definition.exclude) &&
     fingerprint(item.state.definition.sources) === fingerprint(state.definition.sources)

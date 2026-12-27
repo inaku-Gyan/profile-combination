@@ -12,6 +12,7 @@ export interface Installed {
   origin: Origin;
   version: string;
   protected: boolean;
+  applicationScoped?: boolean;
   pack: string[];
   requires: string[];
   verified: boolean;
@@ -44,6 +45,7 @@ async function readInstalled(root: string, row: unknown): Promise<Installed> {
     id,
     version: row.version,
     origin: meta.source === "gallery" ? "gallery" : "manual",
+    applicationScoped: meta.isApplicationScoped === true,
     protected:
       id === extensionId || !!(meta.isBuiltin || meta.isSystem || meta.isApplicationScoped),
     verified: false,
@@ -100,6 +102,7 @@ export function extensionValues(
 ): Units {
   const values: Units = new Map();
   for (const ext of installed.values()) {
+    if (global.get(ext.id)?.applicationScoped) continue;
     if (ext.protected || global.get(ext.id)?.protected)
       notes.push(ext.id + " is protected or shared.");
     else values.set(ext.id, ext.origin);
@@ -118,16 +121,36 @@ export function operations(
 ): Operations {
   const actions: Operation[] = [],
     skipped = new Map<string, string>();
-  const remove = new Set([...current.keys()].filter((k) => !setting(k) && !desired.has(k)));
+  const remove = new Set(
+    [...current.keys()].filter(
+      (k) => !setting(k) && !desired.has(k) && !global.get(k)?.applicationScoped,
+    ),
+  );
   for (const [id, origin] of desired)
-    if (!setting(id) && !current.has(id)) {
+    if (!setting(id) && !current.has(id) && !global.get(id)?.applicationScoped) {
       if (origin !== "gallery" || !isExtension(id) || id.endsWith(".vsix"))
         skipped.set(id, "Install manually. Marketplace origin is unconfirmed.");
       else if (id === extensionId || global.get(id)?.protected || installed.has(id))
         skipped.set(id, "Protected or already installed.");
       else actions.push({ id, install: true });
     }
-  const all = new Map([...installed, ...[...global].filter(([, e]) => e.protected)]);
+  // Both manifests may survive a scope change, with different dependencies.
+  const all = new Map(installed);
+  for (const [id, shared] of global) {
+    if (!shared.protected) continue;
+    const local = installed.get(id);
+    all.set(
+      id,
+      local
+        ? {
+            ...shared,
+            verified: local.verified && shared.verified,
+            requires: [...local.requires, ...shared.requires],
+            pack: [...local.pack, ...shared.pack],
+          }
+        : shared,
+    );
+  }
   const unknown = [...all.values()].find((e) => !e.verified);
   function closure(root: string) {
     const affected = new Set([root]);

@@ -77,7 +77,11 @@ export function direct(graph: Graph, snap: Snapshot) {
     const delta = differences(previous.result, digests(local.raw)).filter((k) =>
       setting(k)
         ? edited
-        : previous.tracksExtensions && !p.sharedExtensions && !local.extensionIssue,
+        : previous.tracksExtensions &&
+          !p.sharedExtensions &&
+          !local.extensionIssue &&
+          !snap.globalExtensions.has(k) &&
+          !local.state?.globalExtensions?.includes(k),
     );
     if (delta.length) changed.set(p.id, delta);
   }
@@ -145,8 +149,8 @@ export function buildPlan(
     )
       notes.push(extIssue);
   }
-  const from = combine(graph, defs, old);
-  const preview = compare(p.config, item.raw, from, old, selections, block);
+  const from = combine(graph, defs, old, snap.globalExtensions);
+  const preview = compare(p.config, item.raw, from, old, selections, block, snap.globalExtensions);
   const state: State = {
     ...preview.baseline,
     content: settingContent(preview.final),
@@ -249,17 +253,26 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
       ? { id: node.p.config.id, sources: previous.sources, exclude: previous.exclude }
       : node.p.config;
     profiles.set(id, { ...node.p, config: conf });
-    if (previous) defs.set(id, { ...previous, own: regroup(previous.own, snap.catalog.rules) });
+    if (previous)
+      defs.set(id, {
+        ...previous,
+        exclude: {
+          ...previous.exclude,
+          extensions: previous.exclude.extensions.filter((k) => !snap.globalExtensions.has(k)),
+        },
+        own: regroup(previous.own, snap.catalog.rules),
+      });
     else if (id === builtIn || node.p.sharedSettings) defs.set(id, definition(conf, node.raw));
   }
   const own = defs.get(p.id)!;
   const graph = trace({ ...snap.catalog, profiles }, profiles.get(p.id)!, snap.bindings);
   for (const profile of graph.order)
     check(defs.has(profile.id), "Missing recovery point for " + profile.name);
-  const from = combine(graph, defs);
+  const from = combine(graph, defs, undefined, snap.globalExtensions);
   const final: Units = new Map(from.values);
   for (const key of excluded(own.exclude)) remove(final, key);
-  for (const [key, value] of own.own) overlay(final, key, value);
+  for (const [key, value] of own.own)
+    if (!snap.globalExtensions.has(key)) overlay(final, key, value);
   const global = snap.items.get(builtIn)!.installed;
   for (const key of final.keys()) {
     if (setting(key))
@@ -307,6 +320,7 @@ function restorePlan(snap: Snapshot, item: Local): Plan {
     final,
     state: {
       definition: own,
+      globalExtensions: [...snap.globalExtensions].sort(),
       content: settingContent(final),
       tracksExtensions: item.state!.tracksExtensions && !issue,
       installed: item.state!.installed,

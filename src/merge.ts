@@ -20,6 +20,8 @@ export interface Definition {
   own: Units;
 }
 export interface Baseline {
+  // Absent on legacy snapshots. An empty array means we verified an empty scope.
+  globalExtensions?: string[];
   definition: Definition;
   upstream: Digests;
   result: Digests;
@@ -49,6 +51,7 @@ export function combine(
   graph: Graph,
   definitions: Map<string, Definition>,
   previous?: Baseline,
+  globalExtensions: ReadonlySet<string> = new Set(),
 ): Contribution {
   const values: Units = new Map();
   const by = new Map<string, string>();
@@ -68,12 +71,12 @@ export function combine(
       const shared = p.sharedExtensions && resource === "extensions";
       const def = definitions.get(shared ? builtIn : p.id)!;
       for (const key of excluded(def.exclude))
-        if (kind(key) === resource) {
+        if (kind(key) === resource && !globalExtensions.has(key)) {
           remove(values, key);
           by.set(key, p.id);
         }
       for (const [key, value] of def.own)
-        if (kind(key) === resource) {
+        if (kind(key) === resource && !globalExtensions.has(key)) {
           overlay(values, key, value);
           by.set(key, p.id);
           if (!oldNodes.has(p.id)) fresh.add(key);
@@ -85,6 +88,7 @@ export function combine(
 }
 export interface Decision {
   protectLocal?: boolean;
+  restoreOwn?: boolean;
   key: string;
   local: unknown;
   upstream: unknown;
@@ -112,6 +116,7 @@ export function compare(
   previous: Baseline | undefined,
   selected: Map<string, Selection> = new Map(),
   blocked: Set<Resource> = new Set(),
+  globalExtensions: ReadonlySet<string> = new Set(),
 ): Preview {
   const local = new Map(raw);
   const source = new Map(from.values);
@@ -132,6 +137,7 @@ export function compare(
   );
   // Never let a choice for one child change the preview or the defaults of its siblings.
   const mask = new Set(configured);
+  const previouslyGlobal = new Set(previous?.globalExtensions);
   const final = new Map(local);
   const own = new Map<string, unknown>();
   const rows: Decision[] = [];
@@ -142,10 +148,17 @@ export function compare(
     ...Object.keys(upstream),
     ...mask,
     ...previousMask,
+    ...previouslyGlobal,
+    ...globalExtensions,
   ]);
   // Replacing a parent supersedes its old child rows.
   const active = new Set([...local.keys(), ...source.keys()]);
   for (const key of keys) {
+    if (globalExtensions.has(key)) {
+      mask.delete(key);
+      if (previous?.definition.own.has(key)) own.set(key, previous.definition.own.get(key));
+      continue;
+    }
     if (!active.has(key) && [...active].some((other) => within(key, other) || within(other, key)))
       continue;
     if (blocked.has(kind(key))) {
@@ -155,8 +168,9 @@ export function compare(
     const value = local.get(key),
       offered = source.get(key);
     const provider = from.by.get(key);
-    const localChange = !!previous && localChanges.has(key);
-    const sourceChange = !!previous && sourceChanges.has(key);
+    const resumed = previouslyGlobal.has(key);
+    const localChange = !!previous && !resumed && localChanges.has(key);
+    const sourceChange = !!previous && !resumed && sourceChanges.has(key);
     const ex = [...configured].find((x) => within(key, x));
     const wasExcluded = [...previousMask].some((x) => within(key, x));
     const existingOwn = previous?.definition.own.has(key) ?? false;
@@ -165,7 +179,22 @@ export function compare(
     const first = !previous;
     let group: Decision["group"] = "unchanged";
     let choice: Choice | undefined;
-    if (first) {
+    const restoreOwn = resumed && existingOwn && !local.has(key);
+    const legacyUnknown =
+      previous &&
+      !previous.globalExtensions &&
+      !setting(key) &&
+      !!before[key] &&
+      !existingOwn &&
+      !upstream[key] &&
+      !previous.installed.includes(key);
+    if (resumed) {
+      const wanted = !ex && (existingOwn || source.has(key));
+      if (wanted !== local.has(key) || !!ex !== wasExcluded) group = "review";
+      else if (!wanted && !ex) continue;
+      else choice = ex ? "delete" : existingOwn ? "override" : "inherit";
+    } else if (legacyUnknown) group = "review";
+    else if (first) {
       if (ex && !local.has(key)) choice = "delete";
       else if (ex || (both && !same)) group = "review";
       else if (both) {
@@ -196,7 +225,7 @@ export function compare(
     if (
       pick?.signature === signature &&
       !(pick.choice === "inherit" && protectLocal) &&
-      (pick.choice !== "override" || local.has(key))
+      (pick.choice !== "override" || local.has(key) || restoreOwn)
     ) {
       choice = pick.choice;
       if (group === "unchanged") group = "review";
@@ -204,6 +233,7 @@ export function compare(
     rows.push({
       key,
       protectLocal,
+      restoreOwn,
       local: value,
       upstream: offered,
       provider,
@@ -230,15 +260,18 @@ export function compare(
         }
         mask.delete(key);
       }
-      if (choice === "override") own.set(key, value);
-      else if (offered === undefined) final.delete(key);
+      if (choice === "override") {
+        const kept = restoreOwn ? previous!.definition.own.get(key) : value;
+        own.set(key, kept);
+        if (restoreOwn) final.set(key, kept);
+      } else if (offered === undefined) final.delete(key);
       else final.set(key, setting(key) ? offered : (value ?? offered));
     }
   }
   const result = digests(final);
   for (const resource of blocked) {
     for (const key of keys)
-      if (kind(key) === resource) {
+      if (kind(key) === resource && !globalExtensions.has(key)) {
         if (before[key]) result[key] = before[key]!;
         else delete result[key];
         if (upstream[key]) sourceHashes[key] = upstream[key]!;
@@ -250,6 +283,7 @@ export function compare(
     final,
     baseline: {
       definition: { sources: config.sources, exclude: asExclusions(mask), own },
+      globalExtensions: [...globalExtensions].sort(),
       installed: previous?.installed ?? [],
       result,
       upstream: sourceHashes,

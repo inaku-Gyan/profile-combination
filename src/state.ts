@@ -116,6 +116,15 @@ export function decode(data: Document): State | undefined {
       pending: v.pending,
       sourceOnly: v.sourceOnly,
     };
+    if (v.globalExtensions !== undefined) {
+      check(
+        Array.isArray(v.globalExtensions) && v.globalExtensions.every(isExtension),
+        "Invalid global extension IDs.",
+      );
+      state.globalExtensions = [
+        ...new Set(v.globalExtensions.map((id) => id.toLowerCase())),
+      ].sort();
+    }
     if (v.recovery !== undefined)
       state.recovery = v.recovery === null ? null : readDefinition(v.recovery);
     return state;
