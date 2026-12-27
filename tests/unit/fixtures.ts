@@ -7,6 +7,7 @@ const temp: string[] = [];
 afterEach(async () => {
   for (const dir of temp.splice(0)) await rm(dir, { force: true, recursive: true });
 });
+export const root = { "profileCombination.root": true };
 export const source = (profile: string, settings = true, extensions = false): Source => ({
   profile,
   settings,

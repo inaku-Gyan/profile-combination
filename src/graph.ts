@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { check, object, refKey, type Source } from "./config.js";
-import { lookup, type Catalog, type Profile } from "./profiles.js";
+import { lookup, role, type Catalog, type Profile } from "./profiles.js";
 
 export type Digests = Record<string, string>;
 export type Units = Map<string, unknown>;
@@ -61,6 +61,10 @@ export function trace(catalog: Catalog, root: Profile, saved: Bindings = {}): Gr
     parents.set(p.id, list);
     for (const source of p.config.sources) {
       const profile = lookup(catalog, source);
+      check(
+        role(profile) !== "inactive",
+        "Declare " + profile.name + " as a root or a target first.",
+      );
       const key = bindingKey(p.id, source);
       check(
         !saved[key] || saved[key] === profile.id,

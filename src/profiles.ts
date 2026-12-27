@@ -4,6 +4,9 @@ import { fileURLToPath } from "node:url";
 import {
   check,
   config,
+  configured,
+  controlKey,
+  controlNames,
   fromSettings,
   object,
   parseSettings,
@@ -170,14 +173,85 @@ export function sharedSettings(data: Document, application: Iterable<string> = [
   return shared;
 }
 
-export async function discover(user: string, application: Iterable<string> = []): Promise<Catalog> {
+export function role(p: Profile) {
+  if (p.id === builtIn || p.sharedSettings) return "shared";
+  const { root, settings, extensions } = p.config;
+  if (root) return "root";
+  if (
+    Object.hasOwn(p.data, prefix + "sources") ||
+    Object.hasOwn(p.data, prefix + "state") ||
+    Object.keys(settings.override).length ||
+    settings.remove.length ||
+    extensions.install.length ||
+    extensions.remove.length
+  )
+    return "target";
+  return "inactive";
+}
+
+export function selectProfiles(
+  profiles: Map<string, Profile>,
+  buffer?: (file: string) => string | undefined,
+  bindings: Record<string, string> = {},
+) {
+  const drafts = new Set<Profile>();
+  for (const [id, p] of profiles) {
+    if (p.sharedSettings) continue;
+    const draft = buffer?.(join(p.dir, "settings.json"));
+    const missing =
+      p.text === undefined &&
+      Object.keys(bindings).some((key) => key.startsWith("[" + JSON.stringify(id) + ","));
+    if (
+      id !== builtIn &&
+      !p.uncertainScope &&
+      !missing &&
+      !configured(p.text) &&
+      !configured(draft)
+    ) {
+      profiles.delete(id);
+      continue;
+    }
+    if (draft !== undefined) {
+      drafts.add(p);
+      p.text = draft;
+    }
+  }
+  return drafts;
+}
+
+// Profiles sharing Default's file cannot opt in independently. Read their
+// native extension lists only when a definition actually names them.
+export function trimShared(profiles: Map<string, Profile>) {
+  const referenced = new Set(
+    [...profiles.values()].flatMap((p) =>
+      p.config.sources.flatMap((s) => ("profile" in s ? [s.profile] : [])),
+    ),
+  );
+  for (const [id, p] of profiles)
+    if (p.sharedSettings && !referenced.has(p.name)) profiles.delete(id);
+}
+
+export async function discover(
+  user: string,
+  application: Iterable<string> = [],
+  bindings: Record<string, string> = {},
+  buffer?: (file: string) => string | undefined,
+): Promise<Catalog> {
   const profiles = await readProfiles(user);
+  const drafts = selectProfiles(profiles, buffer, bindings);
   const base = profiles.get(builtIn)!;
   const aliases = new Map<string, number>();
   for (const p of profiles.values()) {
     try {
+      if (drafts.has(p)) p.problems.push("Unsaved settings. Save or discard changes first.");
       if (p.sharedSettings) p.data = base.data;
       else if (p.text !== undefined) p.data = parseSettings(p.text);
+      if (!p.sharedSettings)
+        for (const name of Object.keys(p.data))
+          if (controlKey(name) && !controlNames.has(name))
+            p.problems.push(
+              "Unknown Profile Combination setting " + name + ". Check the spelling.",
+            );
       if (!p.sharedSettings)
         p.config = fromSettings(
           p.data,
@@ -194,6 +268,7 @@ export async function discover(user: string, application: Iterable<string> = [])
     const key = p.config.id;
     if (key) aliases.set(key, (aliases.get(key) ?? 0) + 1);
   }
+  trimShared(profiles);
   check(!base.problems.length, "Cannot read Default settings. " + base.problems.join(" "));
   for (const p of profiles.values())
     if ((aliases.get(p.config.id) ?? 0) > 1) p.problems.push("Duplicate custom ID: " + p.config.id);
@@ -249,7 +324,10 @@ export function candidates(catalog: Catalog, ref: Reference) {
 
 export function lookup(catalog: Catalog, ref: Reference): Profile {
   const matches = candidates(catalog, ref);
-  check(matches.length === 1, "Missing or ambiguous source: " + refKey(ref));
+  check(
+    matches.length === 1,
+    "Missing or ambiguous source: " + refKey(ref) + ". Declare a root or a target first.",
+  );
   const p = matches[0]!;
   check(!p.problems.length, p.name + ": " + p.problems.join(" "));
   return p;

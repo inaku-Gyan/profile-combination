@@ -5,12 +5,12 @@ import { config, parseSettings, patch, rules } from "../../src/config.js";
 import { builtIn, discover, lookup, writable } from "../../src/profiles.js";
 import { Session } from "../../src/session.js";
 import { validate } from "../../src/validation.js";
-import { fixture } from "./fixtures.js";
+import { fixture, root, sources } from "./fixtures.js";
 
 test.each(["agents", "builtin/agents", "builtin\\agents"])(
   "Manage Profiles ignores the built-in Agents window profile at %s",
   async (location) => {
-    const f = await fixture({ Work: {} });
+    const f = await fixture({ Work: root });
     await f.register([...f.entries, { name: "Agents", location }]);
     const session = await Session.start(f.env);
     expect(session.view().profiles.map((p) => p.id)).toEqual([builtIn, "Work"]);
@@ -19,7 +19,7 @@ test.each(["agents", "builtin/agents", "builtin\\agents"])(
 );
 
 test("the internal Agents name still counts when checking CLI profile names", async () => {
-  const f = await fixture({ work: {} }, { work: "Agents" });
+  const f = await fixture({ work: root }, { work: "Agents" });
   await f.register([{ name: "Agents", location: "builtin/agents" }, ...f.entries]);
   const cat = await discover(f.user);
   expect(() => lookup(cat, { profile: "Agents" })).toThrow(/Duplicate or reserved/);
@@ -27,7 +27,7 @@ test("the internal Agents name still counts when checking CLI profile names", as
 
 test("the built-in profile and exact CLI name are protected independently of display language", async () => {
   const f = await fixture(
-    { Default: {}, a: {}, b: {}, c: {}, d: {}, e: {}, f: {} },
+    { Default: {}, a: root, b: root, c: root, d: root, e: root, f: root },
     { a: "Default", b: "default", c: "默认", d: "Other", e: "Other", f: "__default__profile__" },
   );
   const cat = await discover(f.user);
@@ -43,7 +43,7 @@ test("the built-in profile and exact CLI name are protected independently of dis
 
 test("custom ID survives rename and is never confused with the native ID, name or duplicate copy", async () => {
   const alias = { "profileCombination.id": "base" };
-  const f = await fixture({ a: alias, base: {}, z: {} });
+  const f = await fixture({ a: alias, base: root, z: {} });
   await f.register([
     { name: "Renamed", location: { scheme: "file", path: f.profile("a") } },
     ...f.entries.slice(1),
@@ -66,7 +66,7 @@ test("only user files define inheritance, shared settings alias Default and shar
       font: 14,
     },
     one: { font: 20 },
-    two: {},
+    two: sources("one"),
     broken: "{bad}",
   });
   await f.register(

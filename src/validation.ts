@@ -10,6 +10,8 @@ import {
   globalKeys,
   globalConfig,
   resourceNames,
+  controlNames,
+  controlKey,
   settingsTree,
   sharedKey,
   type Document,
@@ -22,6 +24,9 @@ import {
   builtIn,
   candidates,
   readProfiles,
+  role,
+  selectProfiles,
+  trimShared,
   sharedSettings,
   type Catalog,
   type Profile,
@@ -59,13 +64,7 @@ type ReportIssue = (
 
 const sourcesKey = prefix + "sources";
 const idKey = prefix + "id";
-const controls = [
-  idKey,
-  sourcesKey,
-  ...resourceNames.map((k) => prefix + k),
-  stateKey,
-  ...globalKeys,
-];
+const rootKey = prefix + "root";
 
 function location(p: Profile, span: TextSpan) {
   const body = p.text!.replace(/^\uFEFF/, "");
@@ -93,13 +92,19 @@ function token(root: Node, path: JSONPath, key: boolean) {
 
 function checkPlacement(p: Profile, report: ReportIssue) {
   function inspect(name: string, path: string[]) {
-    if (!name.toLowerCase().startsWith(prefix.toLowerCase())) return;
+    if (!controlKey(name)) return;
     const warn = (message: string) => report(p, "warning", message, path, true);
-    if (!controls.includes(name))
-      warn("Unknown Profile Combination setting. Check the spelling of " + name + ".");
+    if (!controlNames.has(name))
+      report(
+        p,
+        "error",
+        "Unknown Profile Combination setting. Check the spelling of " + name + ".",
+        path,
+        true,
+      );
     else if (path.length > 1)
       warn("Move " + name + " out of the language block. It is ignored here.");
-    else if (p.id === builtIn && [sourcesKey, idKey, stateKey].includes(name))
+    else if (p.id === builtIn && [sourcesKey, idKey, stateKey, rootKey].includes(name))
       warn("Default is a source only. Move " + name + " to an ordinary profile.");
     else if (p.id !== builtIn && globalKeys.includes(name))
       warn("Move " + name + " to Default's settings.json.");
@@ -136,11 +141,16 @@ function references(catalog: Catalog, bindings: Bindings, report: ReportIssue) {
       const matches = candidates(catalog, source);
       if (matches.length !== 1) {
         problem(
-          (matches.length ? "Ambiguous" : "Missing") + " source " + ref + ". Check the name or ID.",
+          (matches.length ? "Ambiguous" : "Missing") +
+            " source " +
+            ref +
+            ". Check the name or ID. Declare a root or target first.",
         );
         continue;
       }
       const parent = matches[0]!;
+      if (role(parent) === "inactive")
+        problem("Declare " + parent.name + " as a root or a target first.");
       if (used.has(parent))
         problem("Duplicate source " + parent.name + ". Keep a single reference.");
       used.add(parent);
@@ -201,6 +211,13 @@ export async function validate(
   const general = (message: string) =>
     findings.push({ profile: "Local desktop", category: "blocker", message });
   const profiles = await readProfiles(env.user, general);
+  let bindings: Bindings = {};
+  try {
+    bindings = await readBindings(env);
+  } catch {
+    general("Local identity bindings could not be read. Check the extension's bindings.json.");
+  }
+  const drafts = selectProfiles(profiles, buffer, bindings);
   const catalog: Catalog = {
     profiles,
     shared: sharedSettings({}, env.application),
@@ -218,22 +235,21 @@ export async function validate(
   const base = profiles.get(builtIn)!;
   for (const p of profiles.values()) {
     if (p.id !== builtIn && !p.sharedExtensions) files.add(join(p.dir, "extensions.json"));
-    for (const message of p.problems) report(p, "error", message);
+    if (!p.sharedSettings) for (const message of p.problems) report(p, "error", message);
     if (p.sharedSettings) {
       p.data = base.data;
       continue;
     }
     const file = fileOf(p);
     files.add(file);
-    const draft = buffer?.(file);
-    if (draft !== undefined) p.text = draft;
+
     if (p.text === undefined) continue;
     const tree = settingsTree(p.text, (span, message) => {
       invalid.add(p);
       findings.push({ profile: p.name, category: "error", message, location: location(p, span) });
     });
     if (tree) roots.set(p, tree);
-    if (draft !== undefined || env.dirty?.(file))
+    if (drafts.has(p) || env.dirty?.(file))
       report(p, "blocker", "Unsaved settings. Save or discard changes before syncing.");
     if (!tree) continue;
     p.data = getNodeValue(tree) as Document;
@@ -269,12 +285,9 @@ export async function validate(
       p === base,
     );
   }
-  let bindings: Bindings = {};
-  try {
-    bindings = await readBindings(env);
-  } catch {
-    general("Local identity bindings could not be read. Check the extension's bindings.json.");
-  }
+  trimShared(profiles);
+  for (const p of profiles.values())
+    if (p.sharedSettings) for (const message of p.problems) report(p, "error", message);
   references(catalog, bindings, report);
   // Use the same read-only inputs as sync, with the editor overlay already applied.
   const { dirty: _dirty, ...clean } = env;
@@ -288,7 +301,15 @@ export async function validate(
       const owner = globalKeys.includes(issue.name) ? base : p;
       const options = owner.data[issue.name];
       const list = object(options) ? options[issue.field] : undefined;
-      if (Array.isArray(list))
+      if (issue.field === "override")
+        report(
+          owner,
+          "error",
+          issue.message,
+          [issue.name, issue.field, ...pathOf(issue.key)],
+          true,
+        );
+      else if (Array.isArray(list))
         list.forEach((entry: unknown, index) => {
           const key = issue.name.endsWith(".extensions")
             ? isExtension(entry)

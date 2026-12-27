@@ -3,6 +3,7 @@ import {
   getNodeValue,
   modify,
   parseTree,
+  visit,
   printParseErrorCode,
   type Node,
   type ParseError,
@@ -15,10 +16,10 @@ export type SettingPath = string | string[];
 export type ItemList = { settings: SettingPath[]; extensions: string[] };
 type ResourceOptions<T> = { ignore: T[]; remove: T[] };
 export type Controls = {
-  settings: ResourceOptions<SettingPath>;
-  extensions: ResourceOptions<string>;
+  settings: ResourceOptions<SettingPath> & { override: Document };
+  extensions: ResourceOptions<string> & { install: string[] };
 };
-export type Config = Controls & { id: string; sources: Source[] };
+export type Config = Controls & { id: string; root: boolean; sources: Source[] };
 export type Strategy = "replace" | "shallow" | "deep";
 export type Rule = Strategy | { strategy: Strategy; children?: Record<string, Rule> };
 export type Rules = Record<string, Rule>;
@@ -55,9 +56,15 @@ const reject: Issue = (_, message) => {
 // Sync stops on the first invalid input. A read-only inspection can instead
 // collect independent errors and retain valid references for graph checks.
 export function config(v: unknown, report: Issue = reject): Config {
-  fields(v, ["id", "sources", "settings", "extensions"], "profile configuration");
-  const { id = "", sources = [] } = v;
-  const result: Config = { id: "", sources: [], ...resources(v, false, report) };
+  fields(v, ["root", "id", "sources", "settings", "extensions"], "profile configuration");
+  const { id = "", sources = [], root = false } = v;
+  if (typeof root !== "boolean") report(["root"], "Expected true or false.");
+  const result: Config = {
+    root: root === true,
+    id: "",
+    sources: [],
+    ...resources(v, false, report),
+  };
   if (id === "" || label(id)) result.id = id;
   else report(["id"], "Use a non-empty custom ID without leading or trailing spaces.");
   if (!Array.isArray(sources)) report(["sources"], "Expected a list of sources.");
@@ -91,6 +98,21 @@ export function config(v: unknown, report: Issue = reject): Config {
       if (valid) result.sources.push(source as Source);
     });
 
+  if (result.root) {
+    const disallowed: [string[], number][] = [
+      [["sources"], result.sources.length],
+      [["settings", "override"], Object.keys(result.settings.override).length],
+      [["extensions", "install"], result.extensions.install.length],
+      [["settings", "remove"], result.settings.remove.length],
+      [["extensions", "remove"], result.extensions.remove.length],
+    ];
+    for (const [path, count] of disallowed)
+      if (count)
+        report(
+          path,
+          "A root profile cannot declare " + path.join(".") + ". Clear the list or turn off root.",
+        );
+  }
   return result;
 }
 
@@ -115,8 +137,8 @@ export function withList<T extends Controls>(
 
 function resources(input: Document, global: boolean, report: Issue) {
   const result: Controls = {
-    settings: { ignore: [], remove: [] },
-    extensions: { ignore: [], remove: [] },
+    settings: { override: {}, ignore: [], remove: [] },
+    extensions: { install: [], ignore: [], remove: [] },
   };
   for (const name of resourceNames) {
     const key = global ? "global." + name : name;
@@ -129,6 +151,23 @@ function resources(input: Document, global: boolean, report: Issue) {
     for (const [field, items] of Object.entries(options)) {
       const path = [key, field];
       if (global && name === "settings" && field === "mergeRules") continue;
+      if (!global && name === "settings" && field === "override") {
+        if (!object(items)) report(path, "Expected an object of local setting values.");
+        else result.settings.override = items;
+        continue;
+      }
+      if (!global && name === "extensions" && field === "install") {
+        if (!Array.isArray(items)) report(path, "Expected a list of extension IDs.");
+        else
+          items.forEach((item: unknown, index) => {
+            if (!isExtension(item))
+              report([...path, index], "Use an extension ID in publisher.name format.");
+            else if (result.extensions.install.includes(item.toLowerCase()))
+              report([...path, index], "Duplicate install requirement.");
+            else result.extensions.install.push(item.toLowerCase());
+          });
+        continue;
+      }
       if (field !== "ignore" && (global || field !== "remove")) {
         report(path, "Unknown " + key + " option: " + field + ".");
       } else if (!Array.isArray(items)) report(path, "Expected a list of items.");
@@ -151,9 +190,41 @@ function resources(input: Document, global: boolean, report: Issue) {
   return result;
 }
 
+export const controlNames = new Set(
+  [
+    "id",
+    "root",
+    "sources",
+    "settings",
+    "extensions",
+    "state",
+    "global.settings",
+    "global.extensions",
+  ].map((k) => prefix + k),
+);
+export const controlKey = (name: string) => name.toLowerCase().startsWith(prefix.toLowerCase());
+
+// Probe keys even in malformed JSONC. A comment or string mentioning the extension
+// is never authorization to manage the profile that contains it.
+export function configured(text: string | undefined) {
+  if (text === undefined) return false;
+  let found = false;
+  visit(
+    text.replace(/^\uFEFF/, ""),
+    {
+      onObjectProperty(name, _offset, _length, _line, _column, path) {
+        if (!path().length && controlKey(name)) found = true;
+      },
+    },
+    { allowTrailingComma: true },
+  );
+  return found;
+}
+
 export function fromSettings(settings: Document, report?: Issue, builtin = false): Config {
   const parsed = config(
     {
+      root: builtin ? undefined : settings[prefix + "root"],
       id: builtin ? undefined : settings[prefix + "id"],
       sources: builtin ? undefined : settings[prefix + "sources"],
       settings: settings[prefix + "settings"],
@@ -162,6 +233,8 @@ export function fromSettings(settings: Document, report?: Issue, builtin = false
     report,
   );
   if (builtin) {
+    parsed.settings.override = {};
+    parsed.extensions.install = [];
     parsed.settings.remove = [];
     parsed.extensions.remove = [];
   }

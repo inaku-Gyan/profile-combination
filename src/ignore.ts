@@ -2,6 +2,9 @@ import { listOf, object, prefix, type Controls, type Document, type ItemList } f
 import { setting, type Units } from "./graph.js";
 import { builtIn, type Catalog, type Profile } from "./profiles.js";
 import {
+  settings,
+  managed,
+  language,
   ancestors,
   independent,
   listKeys,
@@ -107,7 +110,7 @@ export function recoveryRemovals(
 
 export interface RuleIssue {
   name: string;
-  field: "ignore" | "remove";
+  field: "ignore" | "remove" | "override" | "install";
   key: string;
   message: string;
 }
@@ -153,6 +156,30 @@ export function ruleIssues(
         key,
         message: showKey(key) + " overlaps an ignore rule. Remove one of the overlapping rules.",
       });
+  }
+  const removed = new Set(listKeys(listOf(p.config, "remove")));
+  const declared = settings(p.config.settings.override, catalog.rules, new Set());
+  for (const [k, v] of Object.entries(p.config.settings.override)) {
+    const paths = language(k) && object(v) ? Object.keys(v).map((child) => [k, child]) : [[k]];
+    for (const path of paths)
+      if (!managed(path, catalog.shared))
+        issues.push({
+          name: prefix + "settings",
+          field: "override",
+          key: unit(path),
+          message: "Cannot override a shared or reserved setting: " + showKey(unit(path)) + ".",
+        });
+  }
+  for (const key of [...declared.keys(), ...p.config.extensions.install]) {
+    if (overlaps(scope, key) || overlaps(removed, key)) {
+      const isSetting = setting(key);
+      issues.push({
+        name: prefix + (isSetting ? "settings" : "extensions"),
+        field: isSetting ? "override" : "install",
+        key,
+        message: showKey(key) + " overlaps an ignore or remove rule. Keep only one declaration.",
+      });
+    }
   }
   return issues;
 }

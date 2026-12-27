@@ -3,7 +3,7 @@
   "displayName": "Profile Combination",
   "version": "0.1.0",
   "private": true,
-  "description": "Inherit settings and extensions from desktop VS Code profiles. Review changes together, resolve conflicts by item and restore selected profiles.",
+  "description": "Manage local VS Code profiles with reusable definitions. Apply inherited settings, import local edits and review extension requirements.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -76,7 +76,7 @@
           "scope": "window",
           "type": "array",
           "default": [],
-          "description": "Ordered sources. Later explicit values have priority. Changes apply only on manual sync.",
+          "description": "Ordered sources. Later explicit values take priority. Set [] to manage a profile without any sources.",
           "items": {
             "type": "object",
             "properties": {
@@ -165,7 +165,7 @@
                   }
                 ]
               },
-              "description": "Keep these setting names or literal key paths local. Sync and restore leave them untouched, even when missing."
+              "description": "Keep these setting names or literal key paths local. Apply and import leave them untouched, even when missing."
             },
             "remove": {
               "type": "array",
@@ -186,6 +186,10 @@
                 ]
               },
               "description": "Remove these setting names or literal key paths and block future inheritance."
+            },
+            "override": {
+              "type": "object",
+              "description": "Settings owned by this profile. Delete an entry to follow the source again."
             }
           },
           "additionalProperties": false
@@ -203,7 +207,7 @@
                 "minLength": 1,
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
               },
-              "description": "Keep these extension IDs local. Sync and restore leave them untouched, even when missing."
+              "description": "Keep these extension IDs local. Apply and import leave them untouched, even when missing."
             },
             "remove": {
               "type": "array",
@@ -213,6 +217,15 @@
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
               },
               "description": "Remove these extension IDs and block future inheritance."
+            },
+            "install": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
+              },
+              "description": "Extension IDs this profile requires. Install missing extensions manually."
             }
           },
           "additionalProperties": false
@@ -241,7 +254,7 @@
                   }
                 ]
               },
-              "description": "Keep these setting names or literal key paths local. Sync and restore leave them untouched, even when missing."
+              "description": "Keep these setting names or literal key paths local. Apply and import leave them untouched, even when missing."
             },
             "mergeRules": {
               "type": "object",
@@ -297,7 +310,7 @@
                 "minLength": 1,
                 "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]*\\.[a-zA-Z0-9][a-zA-Z0-9_-]*$"
               },
-              "description": "Keep these extension IDs local. Sync and restore leave them untouched, even when missing."
+              "description": "Keep these extension IDs local. Apply and import leave them untouched, even when missing."
             }
           },
           "additionalProperties": false
@@ -306,7 +319,13 @@
           "type": "string",
           "default": "",
           "scope": "window",
-          "description": "Last confirmed definition and fingerprints. Compressed Base64, readable and eligible for Settings Sync. May contain previous setting values. Managed by Profile Combination."
+          "description": "Comparison baseline managed by Profile Combination. May contain readable setting values and sync across devices. Leave unchanged."
+        },
+        "profileCombination.root": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "description": "Use this profile's current settings and installed extensions as a read-only source. A root cannot inherit or define overrides, installs or removals."
         }
       }
     }
