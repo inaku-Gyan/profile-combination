@@ -118,7 +118,9 @@ function html(webview: vscode.Webview, root: vscode.Uri) {
     webview.cspSource +
     "; font-src " +
     webview.cspSource +
-    "; img-src data:; script-src 'nonce-" +
+    "; img-src data: " +
+    webview.cspSource +
+    "; script-src 'nonce-" +
     nonce +
     "';\">" +
     '<link rel="stylesheet" href="' +
@@ -197,6 +199,7 @@ export function activate(context: vscode.ExtensionContext) {
           ],
         },
       );
+      current.iconPath = vscode.Uri.joinPath(root, "media", "icon.png");
       panel = current;
       current.onDidDispose(() => {
         panel = undefined;

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
+  <title>Profile Combination</title>
+  <defs>
+    <path id="card" d="M116 20 Q128 13 140 20 L236 76 Q248 83 236 90 L189 117.5 140 89 Q128 82 116 89 L67 117.5 20 90 Q8 83 20 76 Z"/>
+  </defs>
+  <use xlink:href="#card" fill="#0DC6A6"/>
+  <use xlink:href="#card" transform="rotate(180 128 128)" fill="#535BF4"/>
+  <path fill="#535BF4" d="M85 128 128 103 171 128 128 153 Z"/>
+</svg>

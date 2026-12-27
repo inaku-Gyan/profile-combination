@@ -10,6 +10,8 @@ Profile Combination 为桌面版 VS Code 提供多来源 Profile 合并与继承
 
 扩展名为 `profile-combination`，显示名为 `Profile Combination`。开发、测试、打包和发布统一使用标识 `inaku-Gyan.profile-combination`。最低支持 VS Code 1.100，扩展清单、API 类型和构建目标应与最低版本兼容。
 
+扩展图标用青绿和靛青两张卡片围出中央菱形，表示多份 Profile 的组合。商店、VS Code 扩展列表、管理页标题和编辑器标签共用透明的 `media/icon.png`（256 × 256）。保留 `media/icon.svg` 作为可编辑源文件，仅打包 PNG。各 Profile 自身的图标按 D23 显示。
+
 扩展声明 `extensionKind` 为 `ui`，在桌面版 VS Code 的本机 Node.js 宿主中按需激活。命令面板的 `Profile Combination: Manage Profiles` 打开管理页，`Profile Combination: Apply Definitions` 和 `Profile Combination: Import Current Settings` 分别按 D13、D20 处理本机继承树。`Profile Combination: Validate Configuration` 独立执行只读校验，使用 VS Code 原生诊断，不要求打开工作区。D21 的编辑指南可从命令面板单独打开。
 
 ## D3 开发与构建
@@ -26,7 +28,7 @@ Vite+ 统一格式化、静态分析、类型检查、单元测试、构建与�
 
 根目录 `AGENTS.md` 为协作者指明设计与迭代记录、开发验证方式和发布入口。测试使用合成数据和隔离的 VS Code 用户数据及扩展目录，避免影响日常配置。
 
-推送到 `main` 或发起拉取请求时，GitHub Actions 的 CI 工作流复用本地脚本，在 Linux 上执行检查、单元测试、宿主测试和 VSIX 打包，核对压缩包、入口、Webview 资源及第三方声明。发布工作流可调用相同的验证流程，取得已验证的 VSIX。CI 无发布权限，不安装 Git 钩子。
+推送到 `main` 或发起拉取请求时，GitHub Actions 的 CI 工作流复用本地脚本，在 Linux 上执行检查、单元测试、宿主测试和 VSIX 打包，核对压缩包、入口、扩展图标、Webview 资源及第三方声明。发布工作流可调用相同的验证流程，取得已验证的 VSIX。CI 无发布权限，不安装 Git 钩子。
 
 ## D5 标签发布
 

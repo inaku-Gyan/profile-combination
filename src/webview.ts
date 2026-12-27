@@ -889,7 +889,6 @@ function header() {
       "line bar",
       div(
         "line brand",
-        icon("layers"),
         el("h1", "", "Profile Combination"),
         el("span", "device", icon("display"), "Local desktop"),
       ),

@@ -15,6 +15,7 @@
     "LICENSE",
     "dist/ui/panel.js",
     "dist/ui/codicon.ttf",
+    "media/icon.png",
     "media/panel.css",
     "THIRD_PARTY_NOTICES.md"
   ],
@@ -348,6 +349,7 @@
   "extensionKind": [
     "ui"
   ],
+  "icon": "media/icon.png",
   "engines": {
     "vscode": "^1.100.0"
   },

@@ -110,10 +110,12 @@ summary,
 .brand {
   gap: 12px;
 }
-.brand > .glyph {
+.brand::before {
+  content: "";
+  flex: none;
   width: 26px;
   height: 26px;
-  color: var(--highlight);
+  background: url("icon.png") center / contain no-repeat;
 }
 .device {
   font-size: 0.9em;

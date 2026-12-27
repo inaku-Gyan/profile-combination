@@ -38,7 +38,6 @@ export function checkbox(
   return el("label", "check", input, text(label));
 }
 const icons = {
-  layers: "m2 7 10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
   display: "M2 4h20v13H2z M8 21h8 M12 17v4",
   validate: "m4 12 5 5L20 6",
   guide: "M3 4q6-2 9 1 3-3 9-1v15q-6-2-9 1-3-3-9-1z M12 5v15",
