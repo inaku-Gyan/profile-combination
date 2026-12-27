@@ -5,6 +5,7 @@ import { preview, type Batch } from "./plan.js";
 import { builtIn } from "./profiles.js";
 import { fileOf, snapshot, type Environment, type Snapshot } from "./snapshot.js";
 import { confirmation, display } from "./review.js";
+import { listings } from "./listings.js";
 export type { View } from "./review.js";
 export interface Interaction {
   confirm: (title: string, detail: string, label?: string) => Promise<boolean>;
@@ -18,6 +19,8 @@ export class Session {
   private decisions = new Map<string, Map<string, Selection>>();
   private ignores = new Map<string, Set<string>>();
   private batch!: Batch;
+  private missing = new Map<string, string[]>();
+  private sentListings = false;
   private invalidated = false;
   private results: Result[] = [];
   constructor(snap: Snapshot, mode: Direction = "apply") {
@@ -35,6 +38,9 @@ export class Session {
     this.decisions.clear();
     this.ignores.clear();
     this.recalculate();
+    const initial = this.mode === "apply" ? this.batch : preview(snap);
+    this.missing = new Map(initial.plans.map((plan) => [plan.item.p.id, plan.ops.missing]));
+    this.sentListings = false;
   }
   private recalculate() {
     this.batch = preview(this.snap, {
@@ -54,13 +60,18 @@ export class Session {
     }
   }
   view() {
-    return display(this.snap, this.batch, this.results, this.invalidated);
+    return display(this.snap, this.batch, this.results, this.invalidated, this.missing);
+  }
+  async panelMessage(forceListings = false) {
+    const metadata = this.sentListings && !forceListings ? undefined : await listings(this.snap);
+    this.sentListings = true;
+    return { view: this.view(), listings: metadata };
   }
   async handle(message: unknown, ui: Interaction): Promise<void> {
     check(object(message) && typeof message.action === "string", "Invalid request.");
     const { action, id } = message;
     const snap = this.snap;
-    this.results = [];
+    if (action !== "json") this.results = [];
     if (action === "refresh") {
       this.reset(await snapshot(snap.env, "manage"));
       return;

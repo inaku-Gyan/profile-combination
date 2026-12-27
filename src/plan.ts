@@ -109,7 +109,6 @@ function build(
       ops.skipped.set(id, "Removal requires explicit authorization in extensions.remove.");
     } else if (!snap.env.run) ops.skipped.set(id, "Local desktop CLI unavailable.");
   }
-  for (const id of ops.missing) notes.push("Install manually · " + id);
   for (const [id, msg] of ops.skipped) notes.push(id + " · " + msg);
   for (const row of rows) {
     if (!row.choice && !row.waitingFor) batch.pending++;

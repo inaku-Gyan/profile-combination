@@ -7,7 +7,13 @@ import { eligible, type Snapshot } from "./snapshot.js";
 import { showKey } from "./units.js";
 import type { Result } from "./apply.js";
 
-export function display(snap: Snapshot, batch: Batch, results: Result[], invalidated: boolean) {
+export function display(
+  snap: Snapshot,
+  batch: Batch,
+  results: Result[],
+  invalidated: boolean,
+  missing = new Map<string, string[]>(),
+) {
   const name = (id: string) => snap.items.get(id)?.p.name ?? id;
   const affected = new Set(batch.conflicts.flatMap((c) => c.path));
   return {
@@ -45,6 +51,7 @@ export function display(snap: Snapshot, batch: Batch, results: Result[], invalid
         ignoredInstalled: [...item.installed.keys()].filter(
           (k) => item.ignore.has(k) && !snap.globalExtensions.has(k),
         ),
+        missing: missing.get(p.id) ?? [],
         eligible: eligible(item),
         affected: affected.has(p.id),
         role: roleName,

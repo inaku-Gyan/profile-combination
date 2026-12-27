@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { basename, dirname, resolve } from "node:path";
 import * as vscode from "vscode";
-import { check, extensionId, object, reason } from "./config.js";
+import { check, extensionId, isExtension, object, reason } from "./config.js";
 import { requestId, handleRequest } from "./cli.js";
 import { guide, guideScheme } from "./guide.js";
 import { operate } from "./operation.js";
@@ -116,7 +116,7 @@ function html(webview: vscode.Webview, root: vscode.Uri) {
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src ' +
     webview.cspSource +
-    "; script-src 'nonce-" +
+    "; img-src data:; script-src 'nonce-" +
     nonce +
     "';\">" +
     '<link rel="stylesheet" href="' +
@@ -130,6 +130,33 @@ function html(webview: vscode.Webview, root: vscode.Uri) {
   );
 }
 
+// These actions leave the current session and webview DOM intact, even if a
+// native editor takes focus. Never execute a command or URI from the message.
+export async function inspect(message: Record<string, unknown>, session: Session) {
+  if (message.action === "validate")
+    return vscode.commands.executeCommand("profileCombination.validate");
+  if (message.action === "guide")
+    return vscode.commands.executeCommand("profileCombination.showCliGuide");
+  if (message.action === "json") return session.handle(message, interaction);
+  const { id } = message;
+  check(message.action === "extension" && isExtension(id), "Invalid extension ID.");
+  try {
+    await vscode.commands.executeCommand("extension.open", id);
+  } catch {
+    const action = "Open Marketplace";
+    if (
+      (await vscode.window.showWarningMessage("VS Code could not open " + id + ".", action)) ===
+      action
+    ) {
+      const url = "https://marketplace.visualstudio.com/items?itemName=" + encodeURIComponent(id);
+      check(
+        await vscode.env.openExternal(vscode.Uri.parse(url)),
+        "Could not open the Marketplace.",
+      );
+    }
+  }
+}
+
 export function activate(context: vscode.ExtensionContext) {
   let panel: vscode.WebviewPanel | undefined;
   let session: Session | undefined;
@@ -139,6 +166,11 @@ export function activate(context: vscode.ExtensionContext) {
   let ready = false;
   async function open(view: "manage" | Direction) {
     if (busy) return;
+    if (panel && view === "manage") {
+      panel.reveal();
+      await panel.webview.postMessage({ navigate: "manage" });
+      return;
+    }
     busy = true;
     try {
       const env = await desktop(context);
@@ -146,7 +178,7 @@ export function activate(context: vscode.ExtensionContext) {
       mode = view;
       if (panel) {
         panel.reveal();
-        await panel.webview.postMessage({ view: session.view(), mode });
+        await panel.webview.postMessage({ ...(await session.panelMessage()), mode });
         return;
       }
       const root = context.extensionUri;
@@ -169,14 +201,26 @@ export function activate(context: vscode.ExtensionContext) {
         session = undefined;
       });
       current.webview.onDidReceiveMessage(async (message: unknown) => {
-        if (busy || !session || panel !== current) return;
+        if (!session || panel !== current) return;
+        if (
+          object(message) &&
+          ["validate", "guide", "json", "extension"].some((action) => message.action === action)
+        ) {
+          try {
+            await inspect(message, session);
+          } catch (error) {
+            void vscode.window.showErrorMessage("Profile Combination · " + reason(error));
+          }
+          return;
+        }
+        if (busy) return;
         busy = true;
         try {
           const initial = object(message) && message.action === "ready";
           if (initial) ready = true;
           if (!initial) await session.handle(message, interaction);
           await current.webview.postMessage({
-            view: session.view(),
+            ...(await session.panelMessage(initial)),
             mode: initial ? mode : undefined,
           });
         } catch (error) {

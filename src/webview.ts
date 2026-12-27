@@ -1,8 +1,26 @@
 /// <reference lib="dom" />
 import type { Config, Reference, Source } from "./config.js";
+import type { Listings } from "./listings.js";
+import { extensionBrowser } from "./ui/extensions.js";
 import type { View } from "./session.js";
+import {
+  el,
+  div,
+  text,
+  note,
+  alertBox,
+  tag,
+  button,
+  action,
+  icon,
+  checkbox,
+  count,
+  details,
+  resources,
+} from "./ui/dom.js";
 declare function acquireVsCodeApi(): { postMessage: (data: unknown) => void };
 type Profile = View["profiles"][number];
+type Candidate = View["unmanaged"][number];
 type Plan = View["plans"][number];
 type Row = Plan["rows"][number];
 
@@ -19,33 +37,12 @@ let focusId = "";
 let dirty = false;
 let draft: Config;
 let overrideText: string | undefined;
-const expanded = new Set<string>();
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", ...nodes: (Node | string)[]) {
-  const element = document.createElement(tag);
-  element.className = cls;
-  element.append(...nodes);
-  return element;
-}
-const div = (cls: string, ...nodes: (Node | string)[]) => el("div", cls, ...nodes);
-const text = (v: string) => el("span", "", v);
-const note = (v: string) => div("note", v);
-const alertBox = (v: string) => div("alert", v);
-const tag = (v: string) => el("span", "tag", v);
-function button(label: string, run: () => void, cls = "", title = label) {
-  const b = el("button", cls, label);
-  b.type = "button";
-  b.title = title;
-  b.setAttribute("aria-label", title);
-  b.addEventListener("click", run);
-  return b;
-}
-function checkbox(label: string, checked: boolean, run: (v: boolean) => void, disabled = false) {
-  const input = el("input");
-  input.type = "checkbox";
-  input.checked = checked;
-  input.disabled = disabled;
-  input.onchange = () => run(input.checked);
-  return el("label", "check", input, text(label));
+let editing = false;
+let enrollment: "root" | "target" | undefined;
+const openExtension = (id: string) => inspect("extension", id);
+let extensions = extensionBrowser({}, openExtension);
+function inspect(action: "validate" | "guide" | "json" | "extension", id?: string) {
+  api.postMessage({ action, id });
 }
 function send(action: string, data: Record<string, unknown> = {}) {
   if (busy) return;
@@ -55,9 +52,9 @@ function send(action: string, data: Record<string, unknown> = {}) {
   api.postMessage({ action, ...data });
 }
 function setMode(next: Mode) {
-  if (dirty && next !== "manage") {
-    error = "Save or discard your profile edits before reviewing changes.";
-    render();
+  if (next === mode) return;
+  if (dirty) {
+    warn("Save or discard your profile edits before reviewing changes.");
     return;
   }
   if (next !== "manage" && next !== state.mode) {
@@ -67,60 +64,177 @@ function setMode(next: Mode) {
   }
   mode = next;
   error = "";
-  window.scrollTo(0, 0);
-  render();
+  render(true);
+}
+function warn(message: string) {
+  const box = app.querySelector<HTMLElement>("#feedback")!;
+  box.replaceChildren(alertBox(message));
 }
 function scratch() {
   dirty = true;
   const save = document.getElementById("save") as HTMLButtonElement | null;
   if (save) save.disabled = false;
+  app.querySelectorAll<HTMLButtonElement>("[data-clean]").forEach((b) => {
+    b.disabled = true;
+  });
 }
-function select(p: Profile) {
-  if (dirty && selected !== p.id) {
-    error = "Save or discard your edits before switching profiles.";
-    render();
+function cleanOnly(b: HTMLButtonElement) {
+  b.dataset.clean = "";
+  b.disabled = dirty;
+  return b;
+}
+function select(p: Candidate) {
+  if (dirty) {
+    warn("Save or discard your edits before switching profiles.");
     return;
   }
   selected = p.id;
+  mode = "manage";
+  editing = false;
   error = "";
-  render();
+  render(true);
+}
+function roleLabel(p: Candidate | Profile) {
+  if (!("config" in p)) return p.shared ? "Shared" : "Unmanaged";
+  if (p.builtin) return "Built-in";
+  if (p.shared) return "Shared";
+  return p.role === "root" ? "Root" : p.role === "target" ? "Target" : "Rules only";
 }
 function sidebar() {
   const list = el(
     "aside",
     "",
-    el("h2", "small", mode === "manage" ? "Configured profiles" : "All targets"),
+    el("h2", "side-title", mode === "manage" ? "Profiles" : "All targets"),
   );
-  for (const p of state.profiles) {
-    if (mode !== "manage" && !p.eligible && !p.clearing && !p.blocked) continue;
-    const node =
-      mode === "manage"
-        ? button(p.name, () => select(p), "name" + (p.id === selected ? " active" : ""))
-        : button(
-            p.name,
-            () => document.getElementById("target-" + p.id)?.scrollIntoView({ block: "start" }),
-            "name",
-          );
-    const row = div("side-entry", node);
-    if (p.builtin) row.append(tag("Built-in"));
-    else if (mode === "manage")
-      row.append(
-        tag(
-          p.role === "root"
-            ? "Root"
-            : p.role === "target"
-              ? "Target"
-              : p.shared
-                ? "Shared"
-                : "Rules only",
-        ),
-      );
-    if (p.problems.length || p.blocked || p.ruleIssues.length) row.append(tag("Check"));
-    else if (mode !== "manage" && p.affected) row.append(tag("Conflict"));
-    list.append(row);
+  function entry(p: Profile | Candidate) {
+    const managed = "config" in p;
+    const active = mode === "manage" && selected === p.id;
+    const label = roleLabel(p);
+    const role = label === "Root" ? "root" : label === "Built-in" || p.shared ? "lock" : "profile";
+    const status =
+      p.problems.length || (managed && (p.blocked || p.ruleIssues.length))
+        ? "Check"
+        : mode !== "manage" && managed && p.affected
+          ? "Conflict"
+          : "";
+    const node = button(
+      "",
+      () => {
+        if (mode === "manage") select(p);
+        else document.getElementById("target-" + p.id)?.scrollIntoView({ block: "start" });
+      },
+      "name" + (active ? " active" : ""),
+      [p.name, label, status].filter(Boolean).join(" · "),
+    );
+    node.dataset.profile = p.id;
+    node.append(icon(role), el("span", "grow", p.name));
+    if (mode === "manage" && label !== "Unmanaged") node.append(el("small", "", label));
+    if (status) node.append(el("span", "warning tag", status));
+    if (active) node.setAttribute("aria-current", "true");
+    list.append(node);
   }
-  if (list.children.length === 1) list.append(note("No configured targets."));
+  if (mode !== "manage") {
+    for (const p of state.profiles) if (p.eligible || p.clearing || p.blocked) entry(p);
+    if (list.children.length === 1) list.append(note("No configured targets."));
+    return list;
+  }
+  entry(state.profiles.find((p) => p.builtin)!);
+  const managed = state.profiles.filter((p) => !p.builtin);
+  for (const [label, items] of [
+    ["Managed", managed],
+    ["Unmanaged", state.unmanaged],
+  ] as const) {
+    list.append(el("h3", "group", label, count(items.length)));
+    for (const p of items) entry(p);
+  }
   return list;
+}
+
+function profileTitle(p: Candidate | Profile) {
+  const heading = div("line profile-title", el("h2", "", p.name), tag(roleLabel(p)));
+  const open = cleanOnly(
+    action("json", p.shared ? "Open Default JSON" : "Open JSON", () => inspect("json", p.id)),
+  );
+  return div("line heading", heading, div("tools", open));
+}
+
+function onboard(p: Candidate) {
+  const pane = el("main", "", profileTitle(p));
+  for (const message of p.problems) pane.append(alertBox(message));
+  if (p.shared) {
+    pane.append(
+      note(
+        "This profile uses Default settings. In VS Code’s Profiles editor, switch Settings to an independent copy before adding a definition.",
+      ),
+    );
+    return pane;
+  }
+  pane.append(
+    note(
+      p.name +
+        " is outside validation, apply and import. Browsing keeps its settings and extensions untouched.",
+    ),
+  );
+  if (p.problems.length) return pane;
+  if (p.sharedExtensions)
+    pane.append(note("Extensions are shared with Default. Only settings can be updated."));
+  pane.append(el("h3", "section-title", "Start managing " + p.name));
+  for (const role of ["root", "target"] as const) {
+    const root = role === "root";
+    const active = enrollment === role;
+    const label = "Use as a " + role;
+    const option = button(
+      "",
+      () => {
+        enrollment = role;
+        scratch();
+        render();
+      },
+      "option" + (active ? " picked" : ""),
+      label,
+    );
+    const caption = root
+      ? "Share current settings and installed extensions with other profiles. A root has no sources."
+      : "Inherit from other profiles and keep local overrides. Start with an empty source list.";
+    option.append(
+      icon(root ? "root" : "profile"),
+      div("grow", el("strong", "", label), note(caption)),
+      icon(active ? "validate" : "chevron"),
+    );
+    option.setAttribute("aria-pressed", String(active));
+    option.setAttribute("aria-description", caption);
+    pane.append(option);
+  }
+  if (enrollment) {
+    const root = enrollment === "root";
+    const field = root ? '"profileCombination.root": true' : '"profileCombination.sources": []';
+    pane.append(
+      div(
+        "enrollment",
+        el("h3", "", "Definition to save"),
+        el("code", "", field),
+        note(
+          "Saving keeps current settings and extensions." +
+            (root
+              ? " Other profiles can then use this root."
+              : " Import existing settings before the first apply."),
+        ),
+      ),
+      div(
+        "tools",
+        button("Save definition", () => send("enroll", { id: p.id, role: enrollment }), "primary"),
+        button("Cancel", discard),
+      ),
+    );
+  }
+  return pane;
+}
+function discard() {
+  dirty = false;
+  editing = false;
+  enrollment = undefined;
+  error = "";
+  render(true);
 }
 function reference(p: Profile): Reference {
   if (p.builtin) return { builtin: "default" };
@@ -240,7 +354,7 @@ function editRules(kind: "settings" | "extensions", field: "ignore" | "remove" |
     panel.append(
       div(
         "chip",
-        el("code", "grow", name),
+        kind === "extensions" ? extensions.entry(name) : el("code", "grow", name),
         button(
           "×",
           () => {
@@ -288,8 +402,7 @@ function editRules(kind: "settings" | "extensions", field: "ignore" | "remove" |
 }
 function sharedRules(p: Profile) {
   const base = state.profiles.find((profile) => profile.builtin)!;
-  const open = button("Open Default settings", () => send("json", { id: base.id }));
-  open.disabled = dirty;
+  const open = cleanOnly(button("Open Default settings", () => inspect("json", base.id)));
   const panel = el(
     "section",
     "",
@@ -309,7 +422,11 @@ function sharedRules(p: Profile) {
         div(
           "rule-list",
           text(label + " · " + kind),
-          ...items.map((v) => el("code", "", Array.isArray(v) ? v.join(" › ") : v)),
+          ...items.map((v) =>
+            kind === "extensions" && typeof v === "string"
+              ? extensions.entry(v)
+              : el("code", "", Array.isArray(v) ? v.join(" › ") : v),
+          ),
         ),
       );
     }
@@ -324,45 +441,62 @@ function sharedRules(p: Profile) {
 }
 
 function manage(p: Profile) {
-  const panel = el("main");
-  const open = button("Open JSON", () => send("json", { id: p.id }));
-  open.disabled = dirty;
-  panel.append(div("line", el("h2", "grow", p.name), open));
-  const inventory = el("section", "", el("h3", "", "Installed extensions"));
-  for (const [label, ids] of [
-    [p.sharedExtensions ? "Shared with Default" : "Owned", p.owned],
-    ["Inherited", p.inherited],
-    ["Ignored locally", p.ignoredInstalled],
-    ["Provided globally", state.globalExtensions],
-  ] as const) {
-    if (!ids.length) continue;
-    inventory.append(extensionList(p.id + label, label, ids));
-  }
-  if (inventory.children.length > 1) panel.append(inventory);
-  if (p.problems.length) {
-    for (const msg of p.problems) panel.append(alertBox(msg));
-    return panel;
-  }
+  const heading = profileTitle(p);
+  const panel = el("main", "", heading);
+  for (const msg of p.problems) panel.append(alertBox(msg));
   for (const problem of p.ruleIssues) panel.append(alertBox(problem));
-  if (p.builtin || p.shared) {
-    panel.append(sharedRules(p));
+  if (p.blocked && !p.ruleIssues.length && !p.problems.length) {
+    panel.append(alertBox(p.blocked));
+    if (!editing && p.blocked.includes("Rebind"))
+      panel.append(button("Review binding", () => send("rebind", { id: p.id, config: p.config })));
+  }
+  if (p.builtin)
+    panel.append(
+      note("Built-in source only. Edit application-wide merge rules in Default settings."),
+    );
+  else if (p.shared)
     panel.append(
       note(
-        p.builtin
-          ? "Built-in source only. Edit application-wide merge rules in Default settings."
-          : "Settings are shared with Default. Select independent settings in VS Code Profiles before configuring this target.",
+        "Settings are shared with Default. Select independent settings in VS Code Profiles before configuring this target.",
       ),
     );
-    return panel;
-  }
-  if (p.blocked && !p.ruleIssues.length) {
-    panel.append(alertBox(p.blocked));
-    if (p.blocked.includes("Rebind"))
-      panel.append(button("Review binding", () => send("rebind", { id: p.id, config: draft })));
-  }
-  if (p.sharedExtensions)
+  else if (p.sharedExtensions)
     panel.append(note("Extensions are shared with Default. Only settings can be updated."));
-  else if (p.extensionIssue) panel.append(note(p.extensionIssue));
+  if (!p.problems.length && !p.shared && !p.builtin) {
+    if (editing) {
+      editDefinition(panel, p);
+      return panel;
+    }
+    heading.lastElementChild!.append(
+      action(
+        "edit",
+        "Edit definition",
+        () => {
+          editing = true;
+          render(true);
+        },
+        "primary",
+      ),
+    );
+  }
+  if (p.config.sources.length) {
+    const strip = div("track");
+    p.config.sources.forEach((s, i) => {
+      if (i) strip.append(icon("arrow"));
+      const label = "profile" in s ? s.profile : "builtin" in s ? "Default" : s.id;
+      strip.append(div("line", count(i + 1), el("strong", "", label), tag(resources(s))));
+    });
+    panel.append(
+      div("line section-title", el("h3", "grow", "Sources"), note("Later sources take priority.")),
+      strip,
+    );
+  }
+  panel.append(extensions.inventory(p, state.globalExtensions));
+  if (p.builtin || p.shared) panel.append(sharedRules(p));
+  return panel;
+}
+
+function editDefinition(panel: HTMLElement, p: Profile) {
   const alias = el("input");
   alias.placeholder = "Optional";
   alias.value = draft.id;
@@ -435,15 +569,10 @@ function manage(p: Profile) {
   );
   save.id = "save";
   save.disabled = !dirty;
-  const discard = button("Discard", () => {
-    dirty = false;
-    error = "";
-    render();
-  });
   const controls = div(
     "tools",
     save,
-    discard,
+    button("Discard", discard),
     button("Preview apply", () => setMode("apply")),
     button("Preview import", () => setMode("import")),
   );
@@ -477,11 +606,11 @@ function value(x: unknown, key: string) {
 }
 function decision(plan: Plan, row: Row) {
   const node = div("change");
+  const title = row.key.startsWith("[")
+    ? el("strong", "grow", row.label)
+    : extensions.entry(row.key);
   if (row.waitingFor) {
-    node.append(
-      el("strong", "", row.label),
-      note("Waiting for a decision in " + row.waitingFor + "."),
-    );
+    node.append(title, note("Waiting for a decision in " + row.waitingFor + "."));
     return node;
   }
   if (row.conflict) {
@@ -509,7 +638,7 @@ function decision(plan: Plan, row: Row) {
               : row.choice === "defined"
                 ? "Use definition"
                 : "Inherit";
-  const heading = div("line", el("strong", "grow", row.label), tag(action));
+  const heading = div("line", title, tag(action));
   node.append(
     heading,
     div(
@@ -530,7 +659,7 @@ function decision(plan: Plan, row: Row) {
       div(
         "grow",
         note(state.mode === "apply" ? "After apply" : "Next apply"),
-        value(row.result, row.key),
+        row.choice ? value(row.result, row.key) : text("Choose an action"),
       ),
     ),
   );
@@ -592,16 +721,6 @@ function decision(plan: Plan, row: Row) {
   }
   return node;
 }
-function details(id: string, label: string, count: number) {
-  const d = el("details");
-  d.open = expanded.has(id);
-  d.append(el("summary", "", label + " (" + count + ")"));
-  d.ontoggle = () => {
-    if (d.open) expanded.add(id);
-    else expanded.delete(id);
-  };
-  return d;
-}
 function changes(plan: Plan) {
   const part = el(
     "section",
@@ -632,7 +751,13 @@ function changes(plan: Plan) {
         "Undo ignore · " + item.label,
       );
       undo.dataset.choice = JSON.stringify([plan.id, item.key, "undo"]);
-      part.append(div("chip", el("code", "grow", item.label), undo));
+      part.append(
+        div(
+          "chip",
+          item.key.startsWith("[") ? el("code", "grow", item.label) : extensions.entry(item.key),
+          undo,
+        ),
+      );
     }
   }
   const groups = {
@@ -647,13 +772,18 @@ function changes(plan: Plan) {
     for (const row of rows) parent.append(decision(plan, row));
     if (parent !== part) part.append(parent);
   }
+  if (plan.missing.length)
+    part.append(
+      extensions.group(
+        "missing-" + plan.id,
+        "Missing in " + plan.name,
+        plan.missing,
+        true,
+        plan.name,
+      ),
+    );
   if (!plan.rows.length && !plan.newIgnores.length) part.append(note("No item changes."));
   return part;
-}
-function extensionList(id: string, label: string, ids: string[]) {
-  const group = details(id, label, ids.length);
-  for (const key of ids) group.append(el("code", "value", key));
-  return group;
 }
 function review() {
   const pane = el("main");
@@ -671,7 +801,7 @@ function review() {
   if (state.invalidated)
     pane.append(alertBox("This preview is no longer valid. Refresh to review the latest changes."));
   if (state.globalExtensions.length)
-    pane.append(extensionList("global", "Managed globally by VS Code", state.globalExtensions));
+    pane.append(extensions.group("global", "Managed globally by VS Code", state.globalExtensions));
   if (state.errors.length) {
     pane.append(alertBox("Fix these issues and refresh before committing changes."));
     for (const issue of state.errors) {
@@ -679,8 +809,7 @@ function review() {
       if (!state.plans.some((p) => p.id === issue.id)) problem.id = "target-" + issue.id;
       problem.append(
         button("Manage", () => {
-          selected = issue.id;
-          setMode("manage");
+          select(state.profiles.find((p) => p.id === issue.id)!);
         }),
       );
       pane.append(problem);
@@ -714,43 +843,67 @@ function review() {
       state.invalidated || state.errors.length
         ? "Blocked"
         : state.pending
-          ? state.pending + " choices remaining"
+          ? state.pending + (state.pending === 1 ? " choice remaining" : " choices remaining")
           : state.plans.length + (state.plans.length === 1 ? " profile ready" : " profiles ready");
     pane.append(div("footer", text(status), apply));
   }
   return pane;
 }
-function render() {
+function header() {
+  const top = el(
+    "header",
+    "",
+    div(
+      "line bar",
+      div(
+        "line brand",
+        icon("layers"),
+        el("h1", "", "Profile Combination"),
+        el("span", "device", icon("display"), "Local desktop"),
+      ),
+      div(
+        "tools",
+        action("validate", "Validate", () => inspect("validate"), "", "Validate Configuration"),
+        action("guide", "CLI Guide", () => inspect("guide"), "", "Show CLI Guide"),
+        cleanOnly(action("refresh", "", () => send("refresh"), "refresh", "Refresh")),
+      ),
+    ),
+  );
+  const nav = el("nav");
+  for (const [name, label] of [
+    ["manage", "Manage"],
+    ["apply", "Apply definitions"],
+    ["import", "Import current settings"],
+  ] as const) {
+    const tab = action(name, label, () => setMode(name), mode === name ? "tab active" : "tab");
+    if (mode === name) tab.setAttribute("aria-current", "page");
+    nav.append(tab);
+  }
+  top.append(nav);
+  return top;
+}
+
+function render(reset = false) {
+  const candidate = state.unmanaged.find((p) => p.id === selected);
   const p =
     state.profiles.find((x) => x.id === selected) ??
     state.profiles.find((x) => x.eligible) ??
     state.profiles.find((x) => !x.builtin) ??
     state.profiles[0]!;
-  selected = p.id;
+  selected = candidate?.id ?? p.id;
   if (!dirty) {
     draft = structuredClone(p.config);
     overrideText = undefined;
   }
-  const refresh = button("Refresh", () => send("refresh"));
-  refresh.disabled = dirty;
-  const top = el(
-    "header",
-    "",
-    div("line", el("h1", "grow", "Profile Combination"), tag("Local desktop"), refresh),
-    el(
-      "nav",
-      "",
-      button("Manage", () => setMode("manage"), mode === "manage" ? "tab active" : "tab"),
-      button("Apply definitions", () => setMode("apply"), mode === "apply" ? "tab active" : "tab"),
-      button(
-        "Import current settings",
-        () => setMode("import"),
-        mode === "import" ? "tab active" : "tab",
-      ),
-    ),
-  );
-  app.replaceChildren(top);
-  if (error) app.append(alertBox(error));
+  const main = app.querySelector("main");
+  const lastPosition = main?.scrollTop ?? 0;
+  const sidePosition = app.querySelector("aside")?.scrollTop ?? 0;
+  const focus = document.activeElement?.getAttribute("aria-label");
+  const feedback = div("feedback");
+  feedback.id = "feedback";
+  feedback.setAttribute("role", "alert");
+  if (error) feedback.append(alertBox(error));
+  app.replaceChildren(header(), feedback);
   if (state.results.length) {
     const results = div("results");
     results.setAttribute("role", "status");
@@ -758,17 +911,47 @@ function render() {
       results.append(div(r.ok ? "success" : "alert", r.name + " · " + r.message));
     app.append(results);
   }
-  app.append(div("layout", sidebar(), mode === "manage" ? manage(p) : review()));
+  const side = sidebar();
+  const page = mode === "manage" ? (candidate ? onboard(candidate) : manage(p)) : review();
+  app.append(div("layout", side, page));
+  side.scrollTop = sidePosition;
+  if (!reset) page.scrollTop = lastPosition;
   if (focusId) {
     for (const b of app.querySelectorAll<HTMLButtonElement>("button[data-choice]"))
       if (b.dataset.choice === focusId) b.focus({ preventScroll: true });
     focusId = "";
+  } else if (reset) {
+    const title = page.querySelector("h2");
+    if (title) {
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+    }
+    side.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+  } else if (focus) {
+    for (const node of app.querySelectorAll<HTMLElement>("[aria-label]"))
+      if (node.getAttribute("aria-label") === focus) {
+        node.focus({ preventScroll: true });
+        break;
+      }
   }
 }
 window.addEventListener(
   "message",
-  (event: MessageEvent<{ error?: string; view?: View; mode?: Mode }>) => {
+  (
+    event: MessageEvent<{
+      error?: string;
+      view?: View;
+      listings?: Listings;
+      mode?: Mode;
+      navigate?: Mode;
+    }>,
+  ) => {
     const message = event.data;
+    if (message.navigate) {
+      setMode(message.navigate);
+      return;
+    }
+    const reset = !!message.mode || !!requestedMode || (!!message.view && dirty);
     busy = false;
     app.inert = false;
     app.removeAttribute("aria-busy");
@@ -779,12 +962,15 @@ window.addEventListener(
     }
     requestedMode = undefined;
     if (message.mode) mode = message.mode;
+    if (message.listings) extensions = extensionBrowser(message.listings, openExtension);
     if (message.view) {
       state = message.view;
       if (mode !== "manage") mode = state.mode;
+      if (dirty || message.mode) editing = false;
+      enrollment = undefined;
       dirty = false;
     }
-    if (state) render();
+    if (state) render(reset);
     else if (error) app.replaceChildren(alertBox(error));
     if (error || state?.results.length) window.scrollTo(0, 0);
   },

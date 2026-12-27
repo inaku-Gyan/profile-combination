@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { check, extensionId, isExtension, object, reason } from "./config.js";
 import { setting, type Units } from "./graph.js";
+import { rememberManifest } from "./listings.js";
 import { builtIn, checkDir, readOptional, writable, type Profile } from "./profiles.js";
 
 export type Origin = "gallery" | "manual";
@@ -75,6 +76,7 @@ async function readInstalled(root: string, row: unknown): Promise<Installed> {
     item.pack = list(m.extensionPack);
     item.requires = list(m.extensionDependencies);
     item.verified = true;
+    rememberManifest(item, location, m);
   } catch {
     /* Unknown manifests block removals, but still count as installed. */
   }

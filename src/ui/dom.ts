@@ -1,0 +1,103 @@
+/// <reference lib="dom" />
+export function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  cls = "",
+  ...nodes: (Node | string)[]
+) {
+  const element = document.createElement(tag);
+  element.className = cls;
+  element.append(...nodes);
+  return element;
+}
+export const div = (cls: string, ...nodes: (Node | string)[]) => el("div", cls, ...nodes);
+export const text = (v: string) => el("span", "", v);
+export const note = (v: string) => div("note", v);
+export const alertBox = (v: string) => div("alert", v);
+export const tag = (v: string) => el("span", "tag", v);
+export function button(label: string, run: () => void, cls = "", title = label) {
+  const b = el("button", cls, label);
+  b.type = "button";
+  b.title = title;
+  b.setAttribute("aria-label", title);
+  b.addEventListener("click", run);
+  return b;
+}
+export function checkbox(
+  label: string,
+  checked: boolean,
+  run: (v: boolean) => void,
+  disabled = false,
+) {
+  const input = el("input");
+  input.type = "checkbox";
+  input.checked = checked;
+  input.disabled = disabled;
+  input.onchange = () => run(input.checked);
+  return el("label", "check", input, text(label));
+}
+const icons = {
+  layers: "m2 7 10-5 10 5-10 5z M2 12l10 5 10-5 M2 17l10 5 10-5",
+  display: "M2 4h20v13H2z M8 21h8 M12 17v4",
+  validate: "m4 12 5 5L20 6",
+  guide: "M3 4q6-2 9 1 3-3 9-1v15q-6-2-9 1-3-3-9-1z M12 5v15",
+  refresh: "M20 4v6h-6 M4 20v-6h6 M20 10a8 8 0 0 0-15-2 M4 14a8 8 0 0 0 15 2",
+  manage: "M3 6h5m4 0h9M3 17h10m4 0h4 M8 4h4v4H8z M13 15h4v4h-4z",
+  apply: "M12 3v12m-5-5 5 5 5-5 M4 14v6h16v-6",
+  import: "M12 15V3m-5 5 5-5 5 5 M4 14v6h16v-6",
+  lock: "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3",
+  root: "M10 3h4v4h-4z M12 7v5H5v5m7-5h7v5 M3 17h4v4H3z M17 17h4v4h-4z",
+  tree: "M9 2h6v5H9z M12 7v5m-8 5v-5h16v5M12 12v5 M2 17h4v5H2z M10 17h4v5h-4z M18 17h4v5h-4z",
+  profile: "M8 8a4 4 0 1 0 8 0 4 4 0 1 0-8 0 M4 21a8 7 0 0 1 16 0",
+  chevron: "m9 5 7 7-7 7",
+  arrow: "M3 12h17m-6-6 6 6-6 6",
+  json: "M8 3Q5 3 5 6v3q0 3-3 3 3 0 3 3v3q0 3 3 3 M16 3q3 0 3 3v3q0 3 3 3-3 0-3 3v3q0 3-3 3",
+  edit: "m4 15 12-12q1-1 2 0l3 3q1 1 0 2L9 20l-6 1z M14 5l5 5",
+  search: "M17 10a7 7 0 1 0-14 0 7 7 0 0 0 14 0 M15 15l6 6",
+  external: "M14 4h6v6m0-6L10 14M10 5H4v15h15v-6",
+  extension: "M3 4h7v7H3z M3 14h7v7H3z M13 14h7v7h-7z M13 7l4-4 4 4-4 4z",
+};
+export function svg<K extends keyof SVGElementTagNameMap>(
+  name: K,
+  attrs: Record<string, string | number>,
+) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
+  return node;
+}
+export function icon(key: keyof typeof icons) {
+  const shape = svg("svg", { class: "glyph", viewBox: "0 0 24 24", "aria-hidden": "true" });
+  shape.append(svg("path", { d: icons[key] }));
+  return shape;
+}
+export function action(
+  key: keyof typeof icons,
+  label: string,
+  run: () => void,
+  cls = "",
+  title = label,
+) {
+  const node = button(label, run, cls, title);
+  node.prepend(icon(key));
+  return node;
+}
+export function count(n: number) {
+  return el("span", "count", String(n));
+}
+export function resources(s: { settings: boolean; extensions: boolean }) {
+  return s.settings && s.extensions
+    ? "Settings + Extensions"
+    : s.settings
+      ? "Settings"
+      : "Extensions";
+}
+
+const expanded = new Map<string, boolean>();
+export function details(id: string, label: string, size: number, show = false) {
+  const node = el("details");
+  node.open = expanded.get(id) ?? show;
+  node.append(el("summary", "", icon("chevron"), label, count(size)));
+  node.ontoggle = () => {
+    if (node.isConnected) expanded.set(id, node.open);
+  };
+  return node;
+}

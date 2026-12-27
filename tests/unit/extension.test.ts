@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import type { Disposable, ExtensionContext } from "vscode";
 import { afterEach, expect, test, vi } from "vite-plus/test";
-import { activate } from "../../src/extension.js";
+import { Session } from "../../src/session.js";
+import { activate, inspect } from "../../src/extension.js";
 import { extensionId } from "../../src/config.js";
 import { fixture } from "./fixtures.js";
 
@@ -9,16 +10,21 @@ const host = vi.hoisted(() => ({
   ExtensionMode: { Test: 3 },
   ExtensionKind: { UI: 1, Workspace: 2 },
   UIKind: { Desktop: 1 },
-  env: { uiKind: 1, remoteName: "wsl", appRoot: "test-app" },
+  env: { openExternal: vi.fn(), uiKind: 1, remoteName: "wsl", appRoot: "test-app" },
   Uri: { parse: (value: string) => value },
   workspace: {
     registerTextDocumentContentProvider: vi.fn(),
     fs: { readFile: vi.fn<(uri: string) => Promise<Uint8Array>>() },
   },
   commands: {
+    executeCommand: vi.fn(),
     registerCommand: vi.fn<(id: string, run: () => unknown) => Disposable>(),
   },
-  window: { registerUriHandler: vi.fn(), showInformationMessage: vi.fn() },
+  window: {
+    showWarningMessage: vi.fn(),
+    registerUriHandler: vi.fn(),
+    showInformationMessage: vi.fn(),
+  },
 }));
 
 vi.mock("vscode", () => host);
@@ -98,4 +104,41 @@ test("a WSL workspace host cannot access desktop profiles", async () => {
   const { api } = await wslWindow(host.ExtensionKind.Workspace);
   await expect(api.environment()).rejects.toThrow(/local desktop/);
   expect(host.workspace.fs.readFile).not.toHaveBeenCalled();
+});
+
+test("manager shortcuts call fixed native commands without discarding the review", async () => {
+  const f = await fixture({ A: { "profileCombination.sources": [], font: 14 } });
+  const s = await Session.start(f.env);
+  await s.handle(
+    { action: "choose", id: "A", key: '["font"]', choice: "override" },
+    { confirm: async () => true, open: async () => {} },
+  );
+  const before = s.view();
+  for (const action of ["validate", "guide", "extension"])
+    await inspect({ action, id: "pub.name", command: "other" }, s);
+  expect(host.commands.executeCommand.mock.calls).toEqual([
+    ["profileCombination.validate"],
+    ["profileCombination.showCliGuide"],
+    ["extension.open", "pub.name"],
+  ]);
+  expect(host.env.openExternal).not.toHaveBeenCalled();
+  expect(s.view()).toEqual(before);
+  expect(before.canApply).toBe(true);
+});
+
+test("native detail failure offers only the same Marketplace item, with an explicit choice", async () => {
+  const s = await Session.start((await fixture({})).env);
+  for (const id of [undefined, "a.b?x=1", "../../a.b", "https://example.org", "a.b#test"])
+    await expect(inspect({ action: "extension", id }, s)).rejects.toThrow(/Invalid/);
+  expect(host.commands.executeCommand).not.toHaveBeenCalled();
+  const request = { action: "extension", id: "pub.some-tool", url: "https://example.org" };
+  host.commands.executeCommand.mockRejectedValue(new Error("unavailable"));
+  await inspect(request, s);
+  expect(host.env.openExternal).not.toHaveBeenCalled();
+  host.window.showWarningMessage.mockResolvedValue("Open Marketplace");
+  host.env.openExternal.mockResolvedValue(true);
+  await inspect(request, s);
+  expect(host.env.openExternal.mock.calls).toEqual([
+    ["https://marketplace.visualstudio.com/items?itemName=pub.some-tool"],
+  ]);
 });
