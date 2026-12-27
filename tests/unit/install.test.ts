@@ -1,7 +1,12 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test, expect } from "vite-plus/test";
-import { preview, groupedProblems } from "../../src/plan.js";
+import { test, expect, vi } from "vite-plus/test";
+import { operate } from "../../src/operation.js";
+import { decode } from "../../src/state.js";
+import { parseRequest } from "../../src/cli.js";
+import type { Runner, Installed } from "../../src/extensions.js";
+import { validate } from "../../src/validation.js";
+import { preview, prepare, groupedProblems } from "../../src/plan.js";
 import { snapshot } from "../../src/snapshot.js";
 import { fixture, root, execute, source } from "./fixtures.js";
 
@@ -41,11 +46,6 @@ test("one broken Oxc manifest groups every affected removal", async () => {
     { reason: expect.stringMatching(/oxc\.oxc-vscode.*version 1, found 2/), ids },
   ]);
 });
-
-import { vi } from "vite-plus/test";
-import { prepare } from "../../src/plan.js";
-import { validate } from "../../src/validation.js";
-import type { Installed } from "../../src/extensions.js";
 
 function record(id: string, requires: string[] = [], pack: string[] = []): Installed {
   return { id, requires, pack, protected: false, version: "1", origin: "gallery", verified: true };
@@ -163,10 +163,6 @@ test.each(["offline", "global", "replacement", "prerelease", "cycle"])(
   },
 );
 
-import { operate } from "../../src/operation.js";
-import { decode } from "../../src/state.js";
-import { parseRequest } from "../../src/cli.js";
-import type { Runner } from "../../src/extensions.js";
 const setting = "profileCombination.settings";
 test("preview and direct apply install dependencies first, verify each change then remove extras", async () => {
   const f = await fixture({
@@ -315,3 +311,58 @@ test.each([
 ])("reject invalid request %s", (data) =>
   expect(parseRequest(JSON.stringify(data))).toBeUndefined(),
 );
+
+test("a missing main extension can turn an unsafe removal into a retained dependency", async () => {
+  const f = await fixture({
+    W: { [ext]: { install: ["org.main"], ignore: ["org.ignored"] } },
+  });
+  await f.installed("W", ["org.ignored", "org.dep"]);
+  await manifest(f.extensions, "ignored", { extensionDependencies: ["org.dep"] });
+  const env = {
+    ...f.env,
+    run: vi.fn(),
+    probe: () => async (id: string) => record(id, ["org.dep"]),
+  };
+  const result = await operate(env, { op: "apply", preview: true });
+  expect(result.status).toBe("ok");
+  expect(result.plans![0]?.extensions).toContainEqual(
+    expect.objectContaining({
+      id: "org.dep",
+      action: "keep",
+      reason: "Required by org.main",
+    }),
+  );
+});
+
+test("built-in IDs in the native inventory never become personal or removable", async () => {
+  const f = await fixture({ W: { [ext]: { install: [] } } });
+  await f.installed("W", ["org.builtin"]);
+  const env = { ...f.env, run: vi.fn(), builtin: new Set(["org.builtin"]) };
+  const result = await operate(env, { op: "apply", preview: true });
+  expect(result.plans![0]?.extensions[0]?.action).toBe("keep");
+  await execute(env, { mode: "import" });
+  expect((await f.get("W"))[ext]).toEqual({ install: [] });
+});
+
+test("a settings override is attributed to the target even with a source", async () => {
+  const f = await fixture({
+    Base: { ...root, x: 9 },
+    W: { "profileCombination.sources": [source("Base")], [setting]: { override: { x: 4 } } },
+  });
+  const result = await operate(f.env, { op: "apply", preview: true });
+  expect(result.plans![0]?.settings[0]?.source).toBe("W");
+});
+
+test("the apply report flags unimported changes and lists global extensions only once", async () => {
+  const f = await fixture({ W: { [ext]: { install: [] } } });
+  await f.installed("Default", ["org.shared"], true);
+  await f.installed("W", ["org.shared"]);
+  await execute(f.env);
+  await f.installed("W", ["org.shared", "org.extra"]);
+  const result = await operate({ ...f.env, run: vi.fn() }, { op: "apply", preview: true });
+  expect(result.globalExtensions).toEqual(["org.shared"]);
+  expect(result.plans?.[0]?.extensions).toMatchObject([
+    { id: "org.extra", action: "uninstall", replacesLocal: true },
+  ]);
+  expect(result.plans?.[0]?.clearsExtensions).toBe(true);
+});

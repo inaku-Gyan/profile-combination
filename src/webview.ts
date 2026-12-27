@@ -526,7 +526,7 @@ function manage(p: Profile) {
     if (!editing && p.blocked.includes("Rebind"))
       panel.append(button("Review binding", () => send("rebind", { id: p.id, config: p.config })));
   }
-  if (p.eligible) {
+  if (p.eligible && !editing) {
     panel.append(
       note(
         p.scope.settings || p.scope.extensions
@@ -900,9 +900,7 @@ function applyDetails(part: HTMLElement, plan: Plan) {
     ["uninstall", "Uninstall"],
     ["keep", "Keep"],
   ] as const) {
-    const entries = summary.extensions.filter(
-      (e) => e.action === action && !state.globalExtensions.includes(e.id),
-    );
+    const entries = summary.extensions.filter((e) => e.action === action);
     if (!entries.length) continue;
     const group = details(
       plan.id + action,
@@ -917,6 +915,7 @@ function applyDetails(part: HTMLElement, plan: Plan) {
           "change",
           extensions.entry(entry.id),
           note([entry.version, entry.reason].filter(Boolean).join(" · ")),
+          ...(entry.replacesLocal ? [tag("Replaces a local change")] : []),
         ),
       );
     part.append(group);
@@ -932,7 +931,18 @@ function changes(plan: Plan) {
     div(
       "line",
       el("h2", "grow", plan.name),
-      tag(plan.clearing ? "Root" : state.mode === "apply" ? "Apply" : "Import"),
+      ...(plan.summary.scope.settings || plan.summary.scope.extensions
+        ? [tag(resources(plan.summary.scope))]
+        : []),
+      tag(
+        plan.clearing
+          ? "Root"
+          : plan.summary.skips.length
+            ? "Skipped"
+            : state.mode === "apply"
+              ? "Apply"
+              : "Import",
+      ),
     ),
     chain(plan),
   );

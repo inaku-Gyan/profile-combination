@@ -18,6 +18,7 @@ export interface Outcome {
   conflicts?: { profiles: string[]; item: string | string[] }[];
   planId?: string;
   plans?: ReturnType<typeof describe>[];
+  globalExtensions?: string[];
   code?: "stalePlan";
   results?: Result[];
   warnings?: string[];
@@ -79,7 +80,13 @@ export async function operate(env: Environment, command: Command): Promise<Outco
     const status = allSkipped ? "blocked" : skipped.length ? "partial" : "ok";
     if (command.op === "apply" && command.preview) {
       await preflight(snap, batch);
-      return { ...common, status, planId: batch.planId!, plans: batch.plans.map(describe) };
+      return {
+        ...common,
+        status,
+        planId: batch.planId!,
+        globalExtensions: [...snap.globalExtensions].sort(),
+        plans: batch.plans.map((p) => describe(p, snap.globalExtensions)),
+      };
     }
     if (allSkipped) return { ...common, status, results: skipped };
     const results = batch.plans.length ? await apply(snap, batch) : [];

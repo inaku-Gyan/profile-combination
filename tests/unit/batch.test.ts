@@ -23,7 +23,9 @@ test.each(["apply", "import"] as const)(
     await f.put("Other", { "profileCombination.id": " trailing " });
     await expect(apply(snap, batch)).rejects.toThrow(/changed/);
     const current = await snapshot(f.env);
-    await expect(apply(current, preview(current, { mode, force: true }))).rejects.toThrow();
+    await expect(
+      apply(current, preview(current, { mode, force: mode === "import" })),
+    ).rejects.toThrow();
     await f.put("Other", sources());
     await f.put("Unrelated", sources());
     await expect(apply(snap, batch)).rejects.toThrow(/scope/);
@@ -40,14 +42,14 @@ test("an independent typo, malformed configured file, obsolete state and dirty d
   ]) {
     await f.put("Other", broken);
     const snap = await snapshot(f.env);
-    expect(preview(snap, { force: true }).errors.has("Other")).toBe(true);
+    expect(preview(snap, { mode: "import", force: true }).errors.has("Other")).toBe(true);
   }
   await f.put("Other", {});
   const snap = await snapshot({
     ...f.env,
     buffer: (path) => (path === f.path("Other") ? JSON.stringify(root) : undefined),
   });
-  expect(preview(snap, { force: true }).errors.has("Other")).toBe(true);
+  expect(preview(snap, { mode: "import", force: true }).errors.has("Other")).toBe(true);
 });
 test("a previously bound missing target must not be recreated", async () => {
   const f = await fixture({ R: root, T: sources("R") });
@@ -79,7 +81,7 @@ test("a failed removal stops later operations and preserves the unfinished basel
     throw new Error("CLI unavailable");
   });
   const snap = await snapshot({ ...f.env, run });
-  const batch = preview(snap, { force: true });
+  const batch = preview(snap);
   const result = await apply(snap, batch);
   expect(result[0]?.status).toBe("completed");
   expect(result[1]).toMatchObject({ status: "failed", name: "W" });
@@ -117,7 +119,7 @@ test.each([true, false])(
     const before = await f.get("W");
     await unlink(f.path("Default"));
     for (const mode of ["apply", "import"] as const) {
-      const batch = preview(await snapshot(f.env), { mode, force: true });
+      const batch = preview(await snapshot(f.env), { mode, force: mode === "import" });
       expect(batch.errors.has("W")).toBe(settings);
     }
     expect(await f.get("W")).toEqual(before);
@@ -137,7 +139,7 @@ test("finished targets keep their identity bindings even when another branch lat
       throw new Error("disconnected");
     },
   });
-  const results = await apply(snap, preview(snap, { force: true }));
+  const results = await apply(snap, preview(snap));
   expect(results.find((r) => r.status === "failed")?.name).toBe("B");
   expect((await snapshot(f.env)).bindings).toEqual({ '["A","profile:Base"]': "Base" });
 });

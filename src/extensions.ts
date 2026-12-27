@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { basename, dirname, join, resolve, isAbsolute } from "node:path";
+import { basename, dirname, join, relative, resolve, isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { check, extensionId, isExtension, object, reason } from "./config.js";
 import { setting, type Units } from "./graph.js";
@@ -114,7 +114,7 @@ function localFolder(root: string, row: Record<string, unknown>) {
     check(
       isAbsolute(path) &&
         !path.split(/[\\/]/).includes("..") &&
-        resolve(dirname(path)) === resolve(root),
+        relative(root, dirname(path)) === "",
       "Extension path outside the local extensions directory.",
     );
     folder = basename(path);
@@ -126,7 +126,11 @@ function localFolder(root: string, row: Record<string, unknown>) {
   return folder;
 }
 
-export async function inventory(dir: string, file: string): Promise<Inventory | undefined> {
+export async function inventory(
+  dir: string,
+  file: string,
+  builtin?: ReadonlySet<string>,
+): Promise<Inventory | undefined> {
   const data = await readOptional(join(file, "extensions.json"));
   if (data === undefined) return undefined;
   const rows: unknown = JSON.parse(data);
@@ -134,6 +138,7 @@ export async function inventory(dir: string, file: string): Promise<Inventory | 
   const result: Inventory = new Map();
   for (const item of await Promise.all(rows.map((r) => readInstalled(dir, r)))) {
     check(!result.has(item.id), "Ambiguous extension version: " + item.id);
+    if (builtin?.has(item.id)) item.protected = true;
     result.set(item.id, item);
   }
   return result;
@@ -177,6 +182,9 @@ export function operations(
   const missing = [...desired.keys()].filter(
     (id) => !setting(id) && !installed.has(id) && !global.get(id)?.protected && id !== extensionId,
   );
+  // A missing package can still reveal a dependency on an apparent extra.
+  // Delay all removal decisions until the Marketplace checks have finished.
+  if (missing.length !== installs.length) return { actions, skipped, missing, removals: [] };
   const removals = [...remove];
   // Both manifests may survive a scope change, with different dependencies.
   const all = new Map(installed);
@@ -233,18 +241,30 @@ export function operations(
       }
     }
   }
-  // Ask VS Code to remove packs before their members and dependents before dependencies.
-  const order: string[] = [];
-  const seen = new Set<string>();
-  function visit(id: string) {
-    if (seen.has(id)) return;
-    seen.add(id);
-    for (const other of remove)
-      if (all.get(other)?.requires.includes(id) || all.get(other)?.pack.includes(id)) visit(other);
-    order.push(id);
+  // The CLI may take every nested member along with a pack. Schedule any
+  // outside users of those members first, even if the pack itself has none.
+  const pending = new Map([...remove].map((id) => [id, closure(id)]));
+  while (pending.size) {
+    let next: string | undefined;
+    for (const [id, affected] of pending) {
+      const blocked = [...pending.keys()].some(
+        (other) => !affected.has(other) && all.get(other)!.requires.some((k) => affected.has(k)),
+      );
+      if (blocked) continue;
+      next ??= id;
+      if (![...pending].some(([parent, members]) => parent !== id && members.has(id))) {
+        next = id;
+        break;
+      }
+    }
+    if (!next) {
+      for (const id of pending.keys())
+        skipped.set(id, "Cannot safely order circular removals. Review extension dependencies.");
+      break;
+    }
+    actions.push({ id: next });
+    pending.delete(next);
   }
-  for (const id of remove) visit(id);
-  for (const id of order) actions.push({ id });
   return { actions, skipped, missing, removals };
 }
 
@@ -279,6 +299,10 @@ export function cliEnvironment() {
     if (name.startsWith("VSCODE_") || name === "NODE_OPTIONS") delete env[name];
   return { ...env, ELECTRON_RUN_AS_NODE: "1" };
 }
+// The bundled Node runtime normally gives an address 250 ms before
+// switching families. Long-distance CDN connections can need more time.
+export const galleryNetworkArgs = ["--network-family-autoselection-attempt-timeout=1200"];
+
 export function desktopRunner(
   user: string,
   dir: string,
@@ -289,11 +313,15 @@ export function desktopRunner(
   if (!existsSync(cli) || !existsSync(executable)) return undefined;
   return async (profile, op) => {
     try {
-      await exec(executable, [cli, ...cliArguments(user, dir, profile, op)], {
-        env: cliEnvironment(),
-        timeout: 120000,
-        windowsHide: true,
-      });
+      await exec(
+        executable,
+        [...(op.install ? galleryNetworkArgs : []), cli, ...cliArguments(user, dir, profile, op)],
+        {
+          env: cliEnvironment(),
+          timeout: 120000,
+          windowsHide: true,
+        },
+      );
     } catch (e) {
       throw new Error(
         "VS Code CLI failed for " +

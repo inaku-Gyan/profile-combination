@@ -91,7 +91,7 @@ test("preview shows the resolved object when the local setting is a scalar", asy
     W: { ...sources("Base"), "files.exclude": null },
   });
   const snap = await snapshot(f.env);
-  const view = display(snap, preview(snap, { force: true }), [], false);
+  const view = display(snap, preview(snap), [], false);
   expect(view.plans[0]?.rows[0]?.result).toEqual({ dist: true });
 });
 test("unmanaged extensions never enter content conflicts or uninstall plans", async () => {

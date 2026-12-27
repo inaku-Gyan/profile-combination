@@ -131,7 +131,11 @@ export async function readSnapshot(
       check(!globalIssue, globalIssue);
       if (p.sharedExtensions) item.installed = global;
       else {
-        const list = await inventory(env.extensions, p.id === builtIn ? env.extensions : p.dir);
+        const list = await inventory(
+          env.extensions,
+          p.id === builtIn ? env.extensions : p.dir,
+          env.builtin,
+        );
         // A newly created independent profile can have no manifest before its first install.
         check(
           list ||

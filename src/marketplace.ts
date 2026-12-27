@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { check, isExtension, object } from "./config.js";
-import { cliEnvironment, installArguments, inventory } from "./extensions.js";
+import { cliEnvironment, galleryNetworkArgs, installArguments, inventory } from "./extensions.js";
 import { fingerprint } from "./graph.js";
 import { checkDir, readOptional } from "./profiles.js";
 import type { Probe } from "./requirements.js";
@@ -119,6 +119,7 @@ export function desktopProbe(dir: string, appRoot: string, executable: string): 
       const home = join(temp, "home");
       await mkdir(home);
       const args = [
+        ...galleryNetworkArgs,
         join(appRoot, "out", "cli.js"),
         "--user-data-dir=" + data,
         "--extensions-dir=" + isolated,
@@ -146,7 +147,14 @@ export function desktopProbe(dir: string, appRoot: string, executable: string): 
         timeout: 120000,
         windowsHide: true,
         maxBuffer: 4 * 1024 * 1024,
-      }).catch(() => {
+      }).catch((error: unknown) => {
+        if (
+          object(error) &&
+          (error.killed ||
+            (typeof error.stderr === "string" &&
+              /\b(?:ETIMEDOUT|ESOCKETTIMEDOUT)\b/.test(error.stderr)))
+        )
+          throw new Error("Marketplace check timed out. Check your connection and preview again.");
         throw new Error(
           "No verified compatible Marketplace install. Check the ID, connection and VS Code version.",
         );

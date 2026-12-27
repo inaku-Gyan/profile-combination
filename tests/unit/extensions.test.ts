@@ -139,3 +139,19 @@ test("a missing relative location falls back only to a verified local child", as
   ])
     expect((await read(extra)).verified).toBe(false);
 });
+
+test("remove an external dependent before uninstalling a pack that can take its dependency", () => {
+  const all = inv(
+    ext("org.pack", { pack: ["org.member"] }),
+    ext("org.member"),
+    ext("org.user", { requires: ["org.member"] }),
+  );
+  const plan = operations(all, inv(), extensionValues(all, inv()), new Map());
+  expect(plan.actions.map((x) => x.id)).toEqual(["org.user", "org.pack", "org.member"]);
+});
+
+test("skip a circular uninstall with no safe starting point", () => {
+  const all = inv(ext("org.a", { requires: ["org.b"] }), ext("org.b", { requires: ["org.a"] }));
+  const plan = operations(all, inv(), extensionValues(all, inv()), new Map());
+  expect(plan.skipped.size).toBeGreaterThan(0);
+});

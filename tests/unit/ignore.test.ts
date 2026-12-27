@@ -77,7 +77,7 @@ test("preserve ignored children, comments, shared keys, language scopes and out 
   expect(await readFile(f.path("W"), "utf8")).toContain("// note");
   await f.put("Base", { ...root, "files.exclude": null });
   const snap = await snapshot(f.env),
-    batch = preview(snap, { force: true });
+    batch = preview(snap);
   expect(batch.errors.get("W")).toMatch(/ignored/);
   await expect(apply(snap, batch)).rejects.toThrow();
 });

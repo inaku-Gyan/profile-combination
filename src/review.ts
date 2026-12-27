@@ -2,7 +2,7 @@ import { sharedIgnore } from "./ignore.js";
 import { inheritance } from "./inheritance.js";
 import { setting, fingerprint } from "./graph.js";
 import { reader } from "./merge.js";
-import { describe, type Batch } from "./plan.js";
+import { describe, groupedProblems, type Batch } from "./plan.js";
 import { builtIn, profileIconId, role, scope } from "./profiles.js";
 import { eligible, type Snapshot } from "./snapshot.js";
 import { showKey } from "./units.js";
@@ -86,7 +86,7 @@ export function display(
         scope: enabled,
         explicit: scope({ ...p, config: { ...p.config, sources: [] } }),
         local,
-        issues: plan ? describe(plan).skips : [],
+        issues: plan ? groupedProblems(plan.ops.skipped) : [],
         eligible: eligible(item),
         affected: affected.has(p.id),
         role: roleName,
@@ -118,7 +118,7 @@ export function display(
         id: plan.item.p.id,
         name: plan.item.p.name,
         notes: plan.notes,
-        summary: describe(plan),
+        summary: describe(plan, snap.globalExtensions),
         newIgnores: plan.newIgnores.map((key) => ({ key, label: showKey(key) })),
         clearing: !plan.state,
         baseline:

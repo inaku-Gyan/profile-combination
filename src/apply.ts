@@ -181,7 +181,7 @@ export async function initialize(snap: Snapshot, id: string, include: unknown) {
       env.extensions && !base.extensionIssue && !p.sharedExtensions,
       "Cannot initialize shared or unreadable extensions.",
     );
-    installed = (await inventory(env.extensions, p.dir)) ?? new Map();
+    installed = (await inventory(env.extensions, p.dir, env.builtin)) ?? new Map();
     const values = filtered(extensionValues(installed, base.installed), ignore);
     const inputs = {
       installed,

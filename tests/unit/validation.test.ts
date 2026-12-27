@@ -199,7 +199,7 @@ test("validation and the write guard both reject controls nested in declarations
   });
   const { findings } = await validate(f.env);
   const errors = findings.filter((x) => x.category === "error").map((x) => x.profile);
-  const batch = preview(await snapshot(f.env), { force: true });
+  const batch = preview(await snapshot(f.env));
   for (const name of ["BadOverride", "BadIgnore", "BadRemove"]) {
     expect(errors).toContain(name);
     expect(batch.errors.has(name)).toBe(true);

@@ -66,12 +66,12 @@ test("undeclared categories stay unchanged until explicitly managed", async () =
   await f.installed("T", [id]);
   const env = { ...f.env, run: vi.fn(async () => f.installed("T", [])) };
   const snap = await snapshot(env),
-    batch = preview(snap, { force: true });
+    batch = preview(snap);
   expect(batch.errors.size).toBe(0);
   await apply(snap, batch);
   expect(env.run).not.toHaveBeenCalled();
   await f.put("T", { ...sources(), [ext]: { remove: [id] } });
-  await execute(env, { force: true });
+  await execute(env);
   expect(env.run).toHaveBeenCalledTimes(1);
 });
 test("global membership never becomes personal demand, but an existing personal requirement survives", async () => {
@@ -110,7 +110,7 @@ test("an invalid global list never authorizes changes to personal requirements",
   const file = join(f.extensions, "extensions.json");
   await writeFile(file, "bad");
   const snap = await snapshot(f.env);
-  await expect(apply(snap, preview(snap, { force: true }))).rejects.toThrow();
+  await expect(apply(snap, preview(snap))).rejects.toThrow();
   expect(await readFile(file, "utf8")).toBe("bad");
 });
 test("changing active sharing skips the entire shared category and keeps the other independent", async () => {

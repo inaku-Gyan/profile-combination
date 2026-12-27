@@ -270,7 +270,7 @@ export function planId(snap: Snapshot, batch: Batch) {
 
 // Shared by the webview and request files. Do not serialize settings values,
 // raw manifests, filesystem locations, bindings or the baseline.
-export function describe(plan: Plan) {
+export function describe(plan: Plan, global: ReadonlySet<string>) {
   const scopeEnabled = scope(plan.item.p);
   const profile = plan.item.p.name;
   const skips = groupedProblems(plan.ops.skipped);
@@ -281,48 +281,55 @@ export function describe(plan: Plan) {
     .map((r) => ({
       path: JSON.parse(r.key) as string[],
       action: r.defined === undefined ? "remove" : r.local === undefined ? "add" : "change",
-      source: profileName(r.provider),
+      source: r.choice === "inherit" ? profileName(r.provider) : profile,
       replacesLocal: r.localChange || (!plan.item.state?.tracksSettings && r.local !== undefined),
     }));
   function profileName(id?: string) {
     return plan.graph.order.find((n) => n.id === id)?.name ?? profile;
   }
   const installed = plan.item.installed;
-  const extensions = [...new Set([...installed.keys(), ...plan.ops.missing])].map((id) => {
-    const ext = installed.get(id);
-    const row = plan.rows.find((r) => r.key === id);
-    const remove = plan.ops.removals.includes(id);
-    const action = remove ? "uninstall" : ext ? "keep" : "install";
-    const source = plan.config.extensions.install.includes(id)
-      ? profile
-      : row?.provider
-        ? profileName(row.provider)
-        : undefined;
-    const via = plan.expansion?.reasons.get(id);
-    const reason = ext?.protected
-      ? "Protected by VS Code or Profile Combination"
-      : ext?.origin === "manual"
-        ? "Provided locally · unmanaged"
-        : !scopeEnabled.extensions
-          ? "Extensions are unmanaged"
-          : plan.item.ignore.has(id)
-            ? "Ignored locally"
-            : remove
-              ? plan.config.extensions.remove.includes(id)
-                ? "Removed by definition"
-                : "No longer required"
-              : (via
-                  ?.map((v) => (v.kind === "dependency" ? "Required by " : "Member of ") + v.parent)
-                  .join(", ") ?? (source ? "Defined in " + source : "Retained"));
-    return {
-      id,
-      action,
-      reason,
-      source,
-      via,
-      version: ext?.version ?? plan.expansion?.installs.find((e) => e.id === id)?.version,
-    };
-  });
+  const extensions = [...new Set([...installed.keys(), ...plan.ops.missing])]
+    .filter((id) => !global.has(id))
+    .map((id) => {
+      const ext = installed.get(id);
+      const row = plan.rows.find((r) => r.key === id);
+      const remove = plan.ops.removals.includes(id);
+      const action = remove ? "uninstall" : ext ? "keep" : "install";
+      const source = plan.config.extensions.install.includes(id)
+        ? profile
+        : row?.provider
+          ? profileName(row.provider)
+          : undefined;
+      const via = plan.expansion?.reasons.get(id);
+      const reason = ext?.protected
+        ? "Protected by VS Code or Profile Combination"
+        : ext?.origin === "manual"
+          ? "Provided locally · unmanaged"
+          : !scopeEnabled.extensions
+            ? "Extensions are unmanaged"
+            : plan.item.ignore.has(id)
+              ? "Ignored locally"
+              : remove
+                ? plan.config.extensions.remove.includes(id)
+                  ? "Removed by definition"
+                  : "No longer required"
+                : (via
+                    ?.map(
+                      (v) => (v.kind === "dependency" ? "Required by " : "Member of ") + v.parent,
+                    )
+                    .join(", ") ?? (source ? "Defined in " + source : "Retained"));
+      return {
+        id,
+        action,
+        replacesLocal:
+          action !== "keep" &&
+          (!!row?.localChange || (!plan.item.state?.tracksExtensions && !!ext)),
+        reason,
+        source,
+        via,
+        version: ext?.version ?? plan.expansion?.installs.find((e) => e.id === id)?.version,
+      };
+    });
   return {
     profile,
     scope: scopeEnabled,
