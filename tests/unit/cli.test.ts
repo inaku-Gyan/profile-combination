@@ -194,18 +194,28 @@ echo '{"status":"ok"}' > "$dir/response.json"`,
 });
 test.skipIf(!existsSync("/usr/bin/pwsh"))(
   "the generated PowerShell example calls a stand-in Windows launcher",
+  // Allow for a cold PowerShell start. Let execFile stop the child before Vitest times out.
+  { timeout: 20_000 },
   async () => {
     const f = await fixture({});
     const doc = guide(f.env.storage, f.user, "vscode", true);
     const script = doc.split("```powershell\n")[1]!.split("```")[0]!;
-    const stub = `function code {
-    if ($args[0] -ne '--open-url' -or $args[1] -notmatch '/request/') { throw 'Bad URI' }
-    [IO.File]::WriteAllText((Join-Path $dir 'response.json'), '{"status":"ok"}')
- }`;
+    const stub = `function Invoke-GuideTestLauncher {
+  if ($args[0] -ne '--open-url' -or $args[1] -notmatch '/request/') { throw 'Bad URI' }
+  $request = [IO.File]::ReadAllText((Join-Path $dir 'request.json'))
+  if ($request -ne '{"op":"validate"}') { throw 'Bad request' }
+  [IO.File]::WriteAllText((Join-Path $dir 'response.json'), '{"status":"ok"}')
+}
+# The test launcher writes synchronously. A wait means the guide missed the response.
+function Stop-UnexpectedGuideWait {
+  throw 'The guide did not find the response from the test launcher'
+}
+Set-Alias -Name code -Value Invoke-GuideTestLauncher
+Set-Alias -Name Start-Sleep -Value Stop-UnexpectedGuideWait`;
     const { stdout } = await invoke(
       "/usr/bin/pwsh",
       ["-NoProfile", "-NonInteractive", "-Command", stub + "\n" + script],
-      { timeout: 5000 },
+      { timeout: 15_000 },
     );
     expect(stdout).toContain('{"status":"ok"}');
   },
