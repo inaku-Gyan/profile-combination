@@ -139,29 +139,18 @@ function markConflicts(graph: Graph, snap: Snapshot, rows: Decision[]) {
     )
       continue;
     const resource = kind(key);
-    const origin = layers(graph, resource)
+    const parents = layers(graph, resource);
+    // Earlier edits are hidden by the winning value. A later source may
+    // have deleted its own value, revealing the winner during this sync.
+    const winner = parents.findIndex((p) => p.id === row.provider);
+    const origin = parents
+      .slice(Math.max(0, winner))
       .reverse()
       .find((p) => changed.get(p.id)?.some(related));
     if (!origin) continue;
     const path = pathFrom(graph, origin.id, resource);
     if (path) row.conflict = path;
   }
-}
-function definitions(snap: Snapshot) {
-  const defs = new Map<string, Definition>();
-  for (const [id, item] of snap.items) {
-    const { p, raw, state } = item;
-    const current = definition(p.config, raw, state);
-    // Repartitioning unchanged inherited settings cannot make them local overrides.
-    if (state && state.content === settingContent(raw)) {
-      for (const key of current.own.keys()) if (setting(key)) current.own.delete(key);
-      for (const [key, value] of regroup(state.definition.own, snap.catalog.rules))
-        if (setting(key) && managed(pathOf(key), snap.catalog.shared)) current.own.set(key, value);
-      current.exclude.settings = p.config.exclude.settings;
-    }
-    defs.set(id, current);
-  }
-  return defs;
 }
 function extensionProblem(graph: Graph, snap: Snapshot) {
   const p = graph.root;
@@ -290,7 +279,10 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
       batch.errors.set(p.id, reason(e));
     }
   }
-  const defs = definitions(snap);
+  // Targets contribute their reviewed definitions below, in dependency order.
+  const defs = new Map<string, Definition>();
+  for (const [id, item] of snap.items)
+    if (!eligible(item)) defs.set(id, definition(item.p.config, item.raw));
   const waiting = new Map<string, string[]>();
   for (const graph of graphs.sort((a, b) => a.order.length - b.order.length)) {
     const id = graph.root.id;

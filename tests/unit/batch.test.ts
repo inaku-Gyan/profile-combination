@@ -94,35 +94,43 @@ test("an unreadable profile with unknown scope blocks all writes", async () => {
   await expect(apply(s, b)).rejects.toThrow();
   expect(await f.get("Work")).toEqual(sources("Base"));
 });
-test.each(["before", "during", "new target", "global scope"])(
-  "any stale preview aborts before the first install (%s)",
-  async (when) => {
-    const f = await fixture({ Base: {}, Work: extendsBase, Study: sources("Base"), Other: {} });
-    await writeFile(path(f.profile("Base")), JSON.stringify(tools));
-    const run = vi.fn(async () => {});
-    const env = { ...f.env, run };
-    const panel = await Session.start(env);
-    const api = ui();
-    const change = async () => {
-      if (when === "global scope") await writeFile(path(f.extensions), JSON.stringify([globalExt]));
-      else if (when === "new target") await f.put("Other", sources("Base"));
-      else await f.put("Study", { ...sources("Base"), tabs: 2 });
-    };
-    if (when === "before") await change();
-    else
-      api.confirm.mockImplementationOnce(async () => {
-        await change();
-        return true;
-      });
-    await expect(panel.handle({ action: "apply" }, api)).rejects.toThrow(/changed/);
-    expect(api.confirm).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
-    expect(panel.view().canApply).toBe(false);
-    expect(run).not.toHaveBeenCalled();
-    expect(await f.get("Work")).toEqual(extendsBase);
-    expect(await f.get("Base")).toEqual({});
-    await expect(readFile(bindingPath(env))).rejects.toMatchObject({ code: "ENOENT" });
-  },
-);
+test.each([
+  "before",
+  "during",
+  "new target",
+  "global scope",
+  "invalid global rules",
+  "dirty editor",
+])("any stale preview aborts before the first install (%s)", async (when) => {
+  const f = await fixture({ Base: {}, Work: extendsBase, Study: sources("Base"), Other: {} });
+  await writeFile(path(f.profile("Base")), JSON.stringify(tools));
+  const run = vi.fn(async () => {});
+  let dirty = false;
+  const env = { ...f.env, run, dirty: (file: string) => dirty && file === f.path("Study") };
+  const panel = await Session.start(env);
+  const api = ui();
+  const change = async () => {
+    if (when === "global scope") await writeFile(path(f.extensions), JSON.stringify([globalExt]));
+    else if (when === "invalid global rules")
+      await f.put("Default", { "profileCombination.mergeRules": { font: "unknown" } });
+    else if (when === "dirty editor") dirty = true;
+    else if (when === "new target") await f.put("Other", sources("Base"));
+    else await f.put("Study", { ...sources("Base"), tabs: 2 });
+  };
+  if (when === "before") await change();
+  else
+    api.confirm.mockImplementationOnce(async () => {
+      await change();
+      return true;
+    });
+  await expect(panel.handle({ action: "apply" }, api)).rejects.toThrow(/changed|merge strategy/);
+  expect(api.confirm).toHaveBeenCalledTimes(when === "before" ? 0 : 1);
+  expect(panel.view().canApply).toBe(false);
+  expect(run).not.toHaveBeenCalled();
+  expect(await f.get("Work")).toEqual(extendsBase);
+  expect(await f.get("Base")).toEqual({});
+  await expect(readFile(bindingPath(env))).rejects.toMatchObject({ code: "ENOENT" });
+});
 test("first CLI failure stops the current target and every remaining independent branch", async () => {
   const f = await fixture({
     Base: {},

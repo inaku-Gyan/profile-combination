@@ -98,3 +98,35 @@ test("closed resource paths and later explicit sources mask an earlier change", 
   expect(b.conflicts).toEqual([]);
   expect(b.plans.find((p) => p.item.p.id === "B")?.rows[0]?.upstream).toBe(16);
 });
+
+test("adding a higher-priority source hides an edit from a lower-priority source", async () => {
+  const f = await initial({
+    Base: { font: 14 },
+    Other: { font: 20 },
+    Work: sources("Base"),
+  });
+  await f.put("Base", { ...(await f.get("Base")), font: 16 });
+  await f.put("Work", { ...(await f.get("Work")), ...sources("Base", "Other"), font: 18 });
+  const batch = preview(await snapshot(f.env));
+  expect(batch.plans[0]?.rows[0]).toMatchObject({
+    choice: undefined,
+    provider: "Other",
+    upstream: 20,
+    local: 18,
+  });
+  expect(batch.conflicts).toEqual([]);
+  expect((await validate(f.env)).findings).toEqual([]);
+});
+
+test("a later source dropping its own value can reveal a conflicting earlier value", async () => {
+  const f = await initial({
+    Base: { font: 14 },
+    Other: { font: 20 },
+    Work: sources("Base", "Other"),
+  });
+  await f.put("Other", { ...(await f.get("Other")), font: undefined });
+  await f.put("Work", { ...(await f.get("Work")), font: 18 });
+  const batch = preview(await snapshot(f.env));
+  expect(batch.plans[0]?.rows[0]?.upstream).toBe(14);
+  expect(batch.conflicts).toEqual([{ key: unit("font"), path: ["Other", "Work"] }]);
+});

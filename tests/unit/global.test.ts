@@ -161,3 +161,30 @@ test("a missing global inventory cannot erase a recorded personal requirement", 
   expect(decode(await f.get("Own"))?.definition.own.has(id)).toBe(true);
   expect(f.run).not.toHaveBeenCalled();
 });
+
+test("a remaining source keeps an inherited extension when a later source uninstalls it", async () => {
+  const f = await fixture({
+    Base: {},
+    Other: {},
+    Work: {
+      "profileCombination.sources": [source("Base", false, true), source("Other", false, true)],
+    },
+  });
+  const put = (name: string, list: unknown[]) =>
+    writeFile(join(f.profile(name), "extensions.json"), JSON.stringify(list));
+  await put("Base", [local]);
+  await put("Other", [local]);
+  const run = vi.fn(async () => put("Work", [local]));
+  const env = { ...f.env, run };
+  const before = await snapshot(env);
+  await apply(before, preview(before));
+  await put("Other", []);
+  const after = await snapshot(env);
+  const batch = preview(after);
+  expect(batch.pending).toBe(0);
+  expect(batch.plans[0]?.ops.actions).toEqual([]);
+  expect(batch.plans[0]?.rows[0]).toMatchObject({ key: id, provider: "Base", choice: "inherit" });
+  expect((await apply(after, batch)).every((r) => r.ok)).toBe(true);
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(preview(await snapshot(env)).pending).toBe(0);
+});

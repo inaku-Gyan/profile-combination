@@ -33,19 +33,9 @@ export interface Contribution {
   fresh: Set<string>;
   waiting?: Map<string, string>;
 }
-export function definition(config: Config, values: Units, baseline?: Baseline): Definition {
-  const own: Units = new Map();
-  const mask = new Set(excluded(config.exclude));
-  const current = digests(values);
-  for (const [key, value] of values) {
-    if (!baseline || baseline.definition.own.has(key) || baseline.result[key] !== current[key]) {
-      own.set(key, value);
-    }
-  }
-  // A direct deletion on a read-only intermediate masks stale inherited data
-  // for this preview. Only a confirmed choice persists the exclusion.
-  if (baseline) for (const key of Object.keys(baseline.result)) if (!values.has(key)) mask.add(key);
-  return { sources: config.sources, exclude: asExclusions(mask), own };
+export function definition(config: Config, values: Units): Definition {
+  // A pure source contributes its current entries. Only explicit exclusions mask earlier sources.
+  return { sources: config.sources, exclude: config.exclude, own: new Map(values) };
 }
 export const kind = (key: string): Resource => (setting(key) ? "settings" : "extensions");
 export function combine(
@@ -58,6 +48,7 @@ export function combine(
   const waiting = new Map<string, string>();
   function supplied(key: string, id: string) {
     for (const k of waiting.keys()) if (within(k, key)) waiting.delete(k);
+    if (setting(key)) for (const k of by.keys()) if (within(k, key)) by.delete(k);
     by.set(key, id);
   }
   const values: Units = new Map();
