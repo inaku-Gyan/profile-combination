@@ -1,3 +1,4 @@
+import type { SettingsReview } from "./profileSettings.js";
 import { sharedIgnore } from "./ignore.js";
 import { inheritance } from "./inheritance.js";
 import { setting, fingerprint } from "./graph.js";
@@ -17,6 +18,7 @@ export function display(
   missing = new Map<string, string[]>(),
   checks = new Map<string, RebuildStatus>(),
   initial?: Initialization,
+  settingsReview?: SettingsReview,
 ) {
   const name = (id: string) => snap.items.get(id)?.p.name ?? id;
   const affected = new Set(batch.conflicts.flatMap((c) => c.path));
@@ -24,6 +26,7 @@ export function display(
     (p) => !p.ops.skipped.size && (batch.planId || !p.ops.missing.length),
   );
   return {
+    settingsReview,
     initial: initial
       ? { id: initial.id, include: initial.include, definition: initial.definition }
       : undefined,

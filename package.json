@@ -69,8 +69,44 @@
         "command": "profileCombination.showCliGuide",
         "category": "Profile Combination",
         "title": "Show CLI Guide"
+      },
+      {
+        "command": "profileCombination.confirmSettings",
+        "category": "Profile Combination",
+        "title": "Confirm Settings Changes",
+        "icon": "$(check)"
+      },
+      {
+        "command": "profileCombination.cancelSettings",
+        "category": "Profile Combination",
+        "title": "Cancel Settings Changes",
+        "icon": "$(close)"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "profileCombination.confirmSettings",
+          "when": "false"
+        },
+        {
+          "command": "profileCombination.cancelSettings",
+          "when": "false"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "profileCombination.confirmSettings",
+          "when": "resourceScheme == profile-combination-diff",
+          "group": "navigation@1"
+        },
+        {
+          "command": "profileCombination.cancelSettings",
+          "when": "resourceScheme == profile-combination-diff",
+          "group": "navigation@2"
+        }
+      ]
+    },
     "configuration": {
       "title": "Profile Combination",
       "properties": {

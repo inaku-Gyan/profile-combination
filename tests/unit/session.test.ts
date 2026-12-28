@@ -193,3 +193,119 @@ test("changing an upstream decision from explicit null to absent invalidates dow
   expect(row().choice).toBeUndefined();
   expect(session.view().canApply).toBe(false);
 });
+
+test("settings validation only reads managed values and the native diff shows exactly the pending operation", async () => {
+  const f = await fixture({
+    Base: { ...root, x: null, y: true, untouched: 2 },
+    Work: {
+      ...sources("Base"),
+      extra: 1,
+      y: false,
+      untouched: 3,
+      [settings]: { ignore: ["untouched"] },
+    },
+  });
+  const before = await f.get("Work");
+  const s = await Session.start(f.env);
+  const reviewSettings = vi.fn(async () => false);
+  const interaction = { ...ui, reviewSettings };
+  await s.handle({ action: "validateSettings", id: "Work" }, interaction);
+  expect(
+    s
+      .view()
+      .settingsReview?.rows.map((row) => [row.label, row.local, row.defined])
+      .sort(),
+  ).toEqual([
+    ["extra", 1, undefined],
+    ["x", undefined, null],
+    ["y", false, true],
+  ]);
+  expect(reviewSettings).not.toHaveBeenCalled();
+  await s.handle({ action: "applySettings", id: "Work" }, interaction);
+  expect(reviewSettings).toHaveBeenCalledWith({
+    profile: "Work",
+    mode: "apply",
+    left: { extra: 1, y: false },
+    right: { x: null, y: true },
+    warnings: [],
+  });
+  expect(await f.get("Work")).toEqual(before);
+  reviewSettings.mockResolvedValueOnce(true);
+  await s.handle({ action: "applySettings", id: "Work" }, interaction);
+  expect(await f.get("Work")).toMatchObject({ x: null, y: true, untouched: 3 });
+  expect((await f.get("Work")).extra).toBeUndefined();
+});
+test("scoped import resolves conflicts before showing only local rules and rejects post-review drift", async () => {
+  const f = await fixture({
+    Work: { x: 2, [settings]: { override: { x: 1 }, ignore: ["protected"] }, protected: true },
+  });
+  const s = await Session.start(f.env);
+  const req = { action: "importSettings", id: "Work" };
+  const reviewSettings = vi.fn(async () => false);
+  await s.handle(req, { ...ui, reviewSettings });
+  expect(reviewSettings).not.toHaveBeenCalled();
+  expect(s.view().settingsReview).toMatchObject({
+    id: "Work",
+    kind: "import",
+    rows: [{ label: "x", local: 2, defined: 1 }],
+  });
+  await expect(s.handle({ ...req, choices: {} }, ui)).rejects.toThrow(/conflict/);
+  const chosen = { ...req, choices: { [unit("x")]: "override" } };
+  await s.handle(chosen, { ...ui, reviewSettings });
+  expect(reviewSettings).toHaveBeenCalledWith({
+    profile: "Work",
+    mode: "import",
+    warnings: [],
+    left: { [settings]: { override: { x: 1 }, ignore: ["protected"] } },
+    right: { [settings]: { override: { x: 2 }, ignore: ["protected"] } },
+  });
+  expect((await f.get("Work"))[stateKey]).toBeUndefined();
+  await expect(
+    s.handle(chosen, {
+      ...ui,
+      reviewSettings: async () => {
+        await f.put("Work", { ...(await f.get("Work")), x: 5 });
+        return true;
+      },
+    }),
+  ).rejects.toThrow(/changed since preview/);
+  expect((await f.get("Work"))[settings]).toEqual({ override: { x: 1 }, ignore: ["protected"] });
+});
+test("extension apply runs without an extra confirmation and verifies dependencies and removals for this target only", async () => {
+  const ext = "profileCombination.extensions";
+  const f = await fixture({
+    Work: { [ext]: { install: ["dev.tool"] }, tab: 22 },
+    Other: { [ext]: { install: ["other.tool"] } },
+  });
+  await f.installed("Work", ["dev.extra"]);
+  const installed = new Set(["dev.extra"]);
+  const confirm = vi.fn(async () => false);
+  const lookup = vi.fn(async (id: string) => ({
+    id,
+    version: "1",
+    verified: true,
+    origin: "gallery" as const,
+    folder: id + "-1",
+    applicationScoped: false,
+    protected: false,
+    requires: [],
+    pack: [],
+  }));
+  const run = vi.fn(async (profile: { id: string }, op: { id: string; install?: unknown }) => {
+    if (op.install) installed.add(op.id);
+    else installed.delete(op.id);
+    await f.installed(profile.id, [...installed]);
+  });
+  const s = await Session.start({ ...f.env, run, probe: () => lookup });
+  await s.handle({ action: "applyExtensions", id: "Work", filter: "dev.tool" }, { ...ui, confirm });
+  expect(s.view().results.filter((result) => !result.ok)).toEqual([]);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(lookup.mock.calls).toEqual([["dev.tool"]]);
+  expect(run.mock.calls.map(([p, op]) => [p.id, op.id])).toEqual([
+    ["Work", "dev.tool"],
+    ["Work", "dev.extra"],
+  ]);
+  expect((await f.get("Work")).tab).toBe(22);
+  expect(decode(await f.get("Work"))?.tracksSettings).toBe(false);
+  expect((await f.get("Other"))[stateKey]).toBeUndefined();
+});

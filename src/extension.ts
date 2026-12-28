@@ -9,6 +9,7 @@ import type { Direction } from "./merge.js";
 import { ValidationCommand } from "./diagnostics.js";
 import { builtinIds, desktopProbe } from "./marketplace.js";
 import { desktopRunner } from "./extensions.js";
+import { reviewSettings } from "./settingsDiff.js";
 import { Session, type Interaction } from "./session.js";
 import type { Environment } from "./snapshot.js";
 
@@ -258,6 +259,8 @@ export function activate(context: vscode.ExtensionContext) {
         };
         const ui: Interaction = {
           ...interaction,
+          reviewSettings: (diff) =>
+            panel === current ? reviewSettings(diff, current) : Promise.resolve(false),
           activity(label) {
             activity = label;
             void send({ activity });
@@ -375,6 +378,7 @@ export function activate(context: vscode.ExtensionContext) {
     return {
       handler,
       ready: () => ready,
+      reviewSettings: (diff: Parameters<typeof reviewSettings>[0]) => reviewSettings(diff, panel!),
       session: () => session,
       environment: () => desktop(context),
     };

@@ -7,6 +7,13 @@ import {
   saveConfig,
   type Result,
 } from "./apply.js";
+import {
+  settingsPlan,
+  settingsDiff,
+  compareSettings,
+  type SettingsDiff,
+  type SettingsReview,
+} from "./profileSettings.js";
 import { check, object } from "./config.js";
 import { type Direction, type Selection } from "./merge.js";
 import { prepare, preview, type Batch, type PreviewCheck } from "./plan.js";
@@ -20,6 +27,7 @@ export interface Interaction {
   confirm: (title: string, detail: string, label?: string) => Promise<boolean>;
   open: (path: string, exists: boolean) => Promise<void>;
   activity?: (label: string) => void;
+  reviewSettings?: (diff: SettingsDiff) => Promise<boolean>;
 }
 
 export class Session {
@@ -32,6 +40,7 @@ export class Session {
   private missing = new Map<string, string[]>();
   private checks = new Map<string, RebuildStatus>();
   private sentListings = false;
+  private settingsReview: SettingsReview | undefined;
   private initial: Initialization | undefined;
   private invalidated = false;
   private results: Result[] = [];
@@ -48,6 +57,7 @@ export class Session {
   private reset(snap: Snapshot) {
     this.snap = snap;
     this.initial = undefined;
+    this.settingsReview = undefined;
     this.invalidated = false;
     this.force = false;
     this.decisions.clear();
@@ -84,6 +94,7 @@ export class Session {
       this.missing,
       this.checks,
       this.initial,
+      this.settingsReview,
     );
   }
   async panelMessage(forceListings = false) {
@@ -211,6 +222,44 @@ export class Session {
       return;
     }
     check(item, "Unknown profile.");
+    if (action === "validateSettings") {
+      const current = await snapshot(snap.env, "manage");
+      this.settingsReview = compareSettings(settingsPlan(current, id, "apply"));
+      return;
+    }
+    if (action === "applySettings" || action === "importSettings" || action === "applyExtensions") {
+      let batch: Batch;
+      if (action === "applyExtensions") {
+        ui.activity?.("Checking the full extension list for " + item.p.name + "…");
+        batch = await prepare(snap, undefined, { id, resource: "extensions" });
+        check(!batch.errors.size, batch.errors.get(id) ?? "Cannot resolve extensions.");
+      } else {
+        const mode = action === "applySettings" ? "apply" : "import";
+        if (message.choices !== undefined)
+          check(
+            this.settingsReview?.kind === "import" && this.settingsReview.id === id,
+            "Review the current conflicts first.",
+          );
+        batch = settingsPlan(snap, id, mode, message.choices);
+        if (batch.pending) {
+          this.settingsReview = compareSettings(batch);
+          return;
+        }
+        check(ui.reviewSettings, "Open the settings diff in VS Code to continue.");
+        const diff = await settingsDiff(snap, batch);
+        ui.activity?.(
+          "Review the settings diff. Use the check mark in the editor title to confirm, or close the diff to cancel.",
+        );
+        if (!(await ui.reviewSettings(diff))) return;
+      }
+      check(this.snap === snap, "The profile changed. Review again.");
+      const results = await apply(snap, batch, false, ui.activity);
+      this.reset(await snapshot(snap.env, "manage"));
+      this.results = results.length
+        ? results
+        : [{ name: item.p.name, ok: true, message: "Already up to date." }];
+      return;
+    }
     if (action === "save" || action === "rebind") {
       if (
         action === "rebind" &&
@@ -220,13 +269,25 @@ export class Session {
         ))
       )
         return;
-      await saveConfig(snap, id, message.config, action === "rebind", message.empty);
+      const part = message.part;
+      check(
+        part === undefined || part === "metadata" || part === "settings" || part === "extensions",
+        "Unknown profile section.",
+      );
+      await saveConfig(snap, id, message.config, action === "rebind", message.empty, part);
       this.reset(await snapshot(snap.env, "manage"));
       this.results = [
         {
           ok: true,
           name: item.p.name,
-          message: "Configuration saved. Apply definitions to update current settings.",
+          message:
+            part === "metadata"
+              ? "Metadata saved."
+              : part === "settings"
+                ? "Settings rules saved."
+                : part === "extensions"
+                  ? "Extension rules saved."
+                  : "Configuration saved. Apply definitions to update current settings.",
         },
       ];
       return;

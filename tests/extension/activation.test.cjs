@@ -425,3 +425,36 @@ suite("Desktop extension CLI", () => {
     assert.equal(JSON.parse(await readFile(baseFile, "utf8"))[0].identifier.id, id);
   });
 });
+
+suite("Profile settings review", () => {
+  test("native readonly JSON diff is tied to the active review and closes on confirm or cancel", async () => {
+    const api = await vscode.extensions.getExtension("inaku-Gyan.profile-combination")?.activate();
+    await vscode.commands.executeCommand("profileCombination.manage");
+    const tabs = vscode.window.tabGroups;
+    for (const action of ["close", "cancelSettings", "confirmSettings"]) {
+      const result = api.reviewSettings({
+        profile: "Synthetic",
+        mode: action === "close" ? "import" : "apply",
+        left: { font: 12 },
+        right: { font: 14 },
+        warnings: [],
+      });
+      const lookup = () => tabs.activeTabGroup.activeTab?.input;
+      for (let i = 0; i < 100 && !(lookup() instanceof vscode.TabInputTextDiff); i++)
+        await new Promise((r) => setTimeout(r, 50));
+      const input = lookup();
+      assert.ok(input instanceof vscode.TabInputTextDiff);
+      const left = await vscode.workspace.openTextDocument(input.original);
+      const right = await vscode.workspace.openTextDocument(input.modified);
+      assert.equal(input.original.scheme, "profile-combination-diff");
+      assert.equal(right.languageId, "json");
+      assert.deepEqual(JSON.parse(left.getText()), { font: 12 });
+      assert.deepEqual(JSON.parse(right.getText()), { font: 14 });
+      assert.equal(vscode.workspace.fs.isWritableFileSystem(input.modified.scheme), undefined);
+      if (action === "close")
+        await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+      else await vscode.commands.executeCommand("profileCombination." + action);
+      assert.equal(await result, action === "confirmSettings");
+    }
+  });
+});
