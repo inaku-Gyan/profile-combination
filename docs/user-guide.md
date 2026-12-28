@@ -291,10 +291,16 @@ This build uses **v4** sync state. The published 1.0.0 release wrote **v3**. If 
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The saved definitions                         | Preview **Apply definitions**. Review settings, installations and removals across all targets. Confirm to apply the definitions and write v4 for each successful target. Skipped targets keep their old state. |
 | The current settings and installed extensions | Review **Import current settings** as a [first import](#keep-existing-settings). Older data cannot identify your local edits. Check which values will become overrides before confirming.                      |
-| Both, because they already agree              | Choose **Rebuild Sync State** on the **Inheritance tree** for older targets, or open one target to rebuild just its state. Review the names and skipped profiles before confirming.                            |
+| Both, because they already agree              | On the **Inheritance tree**, choose **Rebuild** for the matching profiles. To rebuild just one, open its details and choose **Rebuild Sync State**. Check the names before confirming.                         |
 
-![The inheritance tree keeps the links visible and offers Rebuild Sync State for three profiles with v3 state](images/rebuild-state.png)
+The manager checks managed settings and installed extensions offline, including required dependencies and pack members. The tree shows how many older profiles match their definitions. Rebuild only replaces `profileCombination.state` for those profiles. Definitions, ordinary settings, installed extensions and local source bindings stay untouched.
 
-Rebuild checks the managed settings and installed extensions offline, including required dependencies and pack members. It only replaces `profileCombination.state`. Definitions, ordinary settings, installed extensions and local source bindings stay untouched. For example, if the definition calls for a missing extension, rebuild reports its ID and skips that target. Use Apply to install it.
+![Two profiles can rebuild their sync state. Slidev needs attention because an extension is missing.](images/rebuild-state.png)
 
-If the state string is damaged, open the affected target to try a **single** rebuild. If its content differs, review the reported paths and extension IDs and resolve the differences first. For a newer state version, update Profile Combination. For an oversized state, malformed settings file or unresolved source, fix the reported problem before continuing. Run **Validate Configuration** again to check the result.
+Choose **Review differences** to see which settings differ and which extensions are missing or extra. In this example, Slidev inherits `ms-vscode.remote-explorer` from Vue. Choose **Preview Apply** to review the installation, or **Preview Import** to keep local changes. A first import keeps the requirement for the missing extension. To stop inheriting it, choose **Edit definition** and add its ID under **Extensions → Remove & block inheritance**.
+
+![Slidev shows the missing extension, its source and shortcuts to both previews.](images/rebuild-differences.png)
+
+Both previews focus on the selected profile and include **all managed targets**. Review the whole batch before confirming. Opening a preview leaves your profiles unchanged.
+
+If the manager cannot read an extension list or verify a dependency, fix the reported problem and refresh. If the state string is damaged, you can rebuild that profile individually once its managed content matches the definition. Apply and Import remain blocked while the state is damaged. For a newer state version, update Profile Combination. For an oversized state, malformed settings file or unresolved source, fix the reported problem before continuing. Run **Validate Configuration** again to check the result.
