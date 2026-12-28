@@ -176,6 +176,7 @@ export interface Operations {
   skipped: Map<string, string>;
   missing: string[];
   removals: string[];
+  pendingRemovals?: string[];
 }
 // Apply to All Profiles can leave a gallery registration behind. A broken
 // manifest in an existing directory may still hide a local dependency.
@@ -218,7 +219,8 @@ export function operations(
   );
   // A missing package can still reveal a dependency on an apparent extra.
   // Delay all removal decisions until the Marketplace checks have finished.
-  if (missing.length !== installs.length) return { actions, skipped, missing, removals: [] };
+  if (missing.length !== installs.length)
+    return { actions, skipped, missing, removals: [], pendingRemovals: [...remove] };
   const removals = [...remove];
   // Both manifests may survive a scope change, with different dependencies.
   const all = new Map(installed);

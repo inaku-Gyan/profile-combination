@@ -541,49 +541,47 @@ button.picked {
 .state-label {
   color: var(--warn);
 }
-.check-panel {
-  padding: 16px 18px;
-  margin-top: 18px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--panel);
-}
-.check-panel .elapsed {
-  color: var(--subtle);
+.checks .line {
   font-variant-numeric: tabular-nums;
+  gap: 12px;
 }
-.check-bar {
-  margin: 14px 0;
-  background: var(--line);
-  overflow: hidden;
+.elapsed {
+  color: var(--subtle);
 }
-.check-bar::before {
+.check-status {
+  flex: none;
+}
+.check-status.checking {
+  color: var(--highlight);
+  background: var(--tint);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.check-status.checking::before {
   content: "";
-  display: block;
-  height: 3px;
-  width: 36%;
-  background: var(--vscode-progressBar-background, var(--highlight));
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-left-color: transparent;
+  border-radius: 50%;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .check-bar::before {
-    animation: checking 1.6s ease-in-out infinite alternate;
+  .check-status.checking::before {
+    animation: checking 0.9s linear infinite;
   }
   @keyframes checking {
     to {
-      transform: translateX(177%);
+      transform: rotate(360deg);
     }
   }
 }
-.check-ids {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-family: var(--vscode-editor-font-family, monospace);
+.extension-group[hidden],
+.extension-group [hidden] {
+  display: none;
 }
-.check-ids span {
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: var(--vscode-textCodeBlock-background, var(--tint));
+main > .heading .filter {
+  width: 245px;
 }
 .activity {
   padding: 10px 28px;
@@ -757,8 +755,11 @@ button.picked {
     grid-template-columns: 1fr;
     gap: 6px;
   }
-  .footer {
+  .footer:not(.checks) {
     position: static;
+  }
+  .checks .line {
+    gap: 6px;
   }
   .decisions button {
     padding: 5px 7px;

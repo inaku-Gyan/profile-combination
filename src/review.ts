@@ -132,6 +132,7 @@ export function display(
           plan.state &&
           (!plan.item.state || fingerprint(plan.state) !== fingerprint(plan.item.state)),
         missing: plan.ops.missing,
+        pendingRemovals: plan.ops.pendingRemovals ?? [],
         removed: plan.ops.actions.map((op) => op.id),
         chain: plan.graph.order.map((p) => ({
           name: p.name,

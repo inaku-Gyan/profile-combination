@@ -273,6 +273,7 @@ export function activate(context: vscode.ExtensionContext) {
               controller && {
                 signal: controller.signal,
                 progress: (progress) => void send({ progress }),
+                partial: (partial) => void send({ partial }),
               },
             );
           if (controller?.signal.aborted || panel !== current) return;

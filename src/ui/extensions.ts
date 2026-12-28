@@ -5,7 +5,7 @@ import { button, details, div, el, icon, note } from "./dom.js";
 type Profile = View["profiles"][number];
 
 export function extensionBrowser(listings: Listings, open: (id: string) => void) {
-  function entry(id: string, missing = false) {
+  function entry(id: string, badge?: HTMLElement) {
     const { name, icon: src } = listings[id.toLowerCase()] ?? {};
     const label = name ? name + " · " + id : id;
     const b = button("", () => open(id), "extension", "Open extension details · " + label);
@@ -22,7 +22,7 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
     if (name) description.append(el("strong", "", name));
     description.append(el("code", "", id));
     b.append(image, description);
-    if (missing) b.append(el("span", "warning tag", "Pending apply"));
+    if (badge) b.append(badge);
     b.append(icon("external"));
     return b;
   }
@@ -40,7 +40,8 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
         ),
       );
     }
-    for (const id of ids) node.append(entry(id, !!missingIn));
+    for (const id of ids)
+      node.append(entry(id, missingIn ? el("span", "warning tag", "Pending apply") : undefined));
     return node;
   }
 

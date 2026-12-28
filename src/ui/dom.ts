@@ -112,9 +112,11 @@ const expanded = new Map<string, boolean>();
 export function details(id: string, label: string, size: number, show = false) {
   const node = el("details");
   node.open = expanded.get(id) ?? show;
-  node.append(el("summary", "", icon("chevron"), label, count(size)));
+  const summary = el("summary", "", icon("chevron"), label, count(size));
+  summary.dataset.group = id;
+  node.append(summary);
   node.ontoggle = () => {
-    if (node.isConnected) expanded.set(id, node.open);
+    if (node.isConnected && node.dataset.beforeFilter === undefined) expanded.set(id, node.open);
   };
   return node;
 }

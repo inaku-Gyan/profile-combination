@@ -244,9 +244,10 @@ export interface CheckProgress {
   active: string[];
 }
 
-export interface PreviewCheck {
+export interface PreviewCheck<T = Batch> {
   signal: AbortSignal;
   progress: (progress: CheckProgress) => void;
+  partial?: (draft: T) => void;
 }
 
 // Only explicit Apply requests reach the network. Recompute when a new
@@ -264,6 +265,8 @@ export async function prepare(snap: Snapshot, checkPreview?: PreviewCheck) {
         .flatMap((p) => p.ops.missing.filter((id) => !probes.has(id))),
     );
     if (!missing.size) break;
+    // Let the user start reading the local diff before the first lookup.
+    if (!probes.size) checkPreview?.partial?.(batch);
     lookup ??= snap.env.probe?.(signal);
     const pending = [...missing];
     const active = new Set<string>();
@@ -285,15 +288,21 @@ export async function prepare(snap: Snapshot, checkPreview?: PreviewCheck) {
         }
         signal?.throwIfAborted();
         active.delete(id);
+        // A slow sibling should not hold back completed rows or the
+        // profiles whose dependency graphs are now fully known.
+        if (checkPreview?.partial) {
+          batch = preview(snap, { probes });
+          checkPreview.partial(batch);
+        }
         if (!pending.length) report();
       }
     }
     await Promise.all(Array.from({ length: Math.min(3, pending.length) }, worker));
     signal?.throwIfAborted();
-    batch = preview(snap, { probes });
+    if (!checkPreview?.partial) batch = preview(snap, { probes });
   }
-  batch.planId = planId(snap, batch);
-  return batch;
+  // Never attach a planId to a draft that was already sent to the UI.
+  return { ...batch, planId: planId(snap, batch) };
 }
 
 export function planId(snap: Snapshot, batch: Batch) {

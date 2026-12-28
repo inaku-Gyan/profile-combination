@@ -3,6 +3,7 @@ import type { Config, Reference, Source } from "./config.js";
 import type { Listings } from "./listings.js";
 import type { CheckProgress } from "./plan.js";
 import { previewProgress } from "./ui/checks.js";
+import { applyExtensions, applyFilter, readingPosition } from "./ui/apply.js";
 import { extensionBrowser } from "./ui/extensions.js";
 import { stateNotice } from "./ui/rebuild.js";
 import { treePage } from "./ui/tree.js";
@@ -41,6 +42,7 @@ let previewTarget: string | undefined;
 let busy = false;
 let previewSequence = 0;
 let checking: ReturnType<typeof previewProgress> | undefined;
+const search = applyFilter();
 let error = "";
 let focusId = "";
 let dirty = false;
@@ -60,20 +62,29 @@ function inspect(action: "validate" | "guide" | "json" | "extension", id?: strin
 }
 function endPreview(cancel: boolean) {
   if (!checking) return;
-  if (cancel) api.postMessage({ action: "cancelPreview", previewId: checking.id });
+  if (cancel && !checking.stopped)
+    api.postMessage({ action: "cancelPreview", previewId: checking.id });
+  state = checking.previous;
   checking.dispose();
   checking = undefined;
 }
+function stopChecks() {
+  if (!checking || checking.stopped) return;
+  api.postMessage({ action: "cancelPreview", previewId: checking.id });
+  checking.stop();
+  render();
+}
 function startPreview() {
+  if (mode !== "apply") search.clear();
   endPreview(true);
   mode = "apply";
   error = "";
-  checking = previewProgress(++previewSequence, () => setMode("manage"));
+  checking = previewProgress(++previewSequence, state, stopChecks, startPreview);
   render(true);
   api.postMessage({ action: "mode", mode, previewId: checking.id });
 }
 function send(action: string, data: Record<string, unknown> = {}) {
-  if (busy) return;
+  if (busy || (checking && action === "apply")) return;
   if (action === "refresh" && mode === "apply") return startPreview();
   busy = true;
   app.setAttribute("aria-busy", "true");
@@ -168,7 +179,8 @@ function sidebar() {
     const node = button(
       "",
       () => {
-        if (mode === "manage" || checking) select(p);
+        if (mode === "manage") select(p);
+        else if (checking && !checking.received) previewTarget = p.id;
         else focusTarget(p.id);
       },
       "name" + (active ? " active" : ""),
@@ -899,6 +911,8 @@ function applyDetails(part: HTMLElement, plan: Plan) {
       alertBox("Skipped · This profile will keep its settings, extensions and baseline."),
     );
     for (const issue of summary.skips) {
+      if (issue.ids.length === 1 && summary.extensions.some((entry) => entry.id === issue.ids[0]))
+        continue;
       const group = details(plan.id + issue.reason, "Affected items", issue.ids.length);
       for (const id of issue.ids) group.append(el("code", "chip", id));
       part.append(note(issue.reason), group);
@@ -906,7 +920,7 @@ function applyDetails(part: HTMLElement, plan: Plan) {
   } else {
     if (!summary.scope.settings && !summary.scope.extensions)
       part.append(note("No managed resources."));
-    if (plan.baseline) part.append(note("The comparison baseline will be updated."));
+    if (plan.baseline && !checking) part.append(note("The comparison baseline will be updated."));
     const remove =
       summary.settings.filter((s) => s.action === "remove").length + plan.removed.length;
     if (summary.clearsSettings || summary.clearsExtensions)
@@ -933,51 +947,29 @@ function applyDetails(part: HTMLElement, plan: Plan) {
     );
     for (const change of summary.settings) {
       const row = plan.rows.find((r) => r.key === JSON.stringify(change.path))!;
-      group.append(
+      const item = div(
+        "change",
+        div("line", el("strong", "grow", row.label), tag(change.action)),
         div(
-          "change",
-          div("line", el("strong", "grow", row.label), tag(change.action)),
-          div(
-            "columns",
-            div("grow", note("Current"), value(row.local, row.key)),
-            div("grow", note("Definition · " + change.source), value(row.defined, row.key)),
-          ),
-          ...(change.replacesLocal ? [note("Replaces a local change.")] : []),
+          "columns",
+          div("grow", note("Current"), value(row.local, row.key)),
+          div("grow", note("Definition · " + change.source), value(row.defined, row.key)),
         ),
+        ...(change.replacesLocal ? [note("Replaces a local change.")] : []),
       );
+      item.dataset.anchor = JSON.stringify([plan.id, change.path]);
+      group.append(item);
     }
     part.append(group);
   }
-  for (const [action, label] of [
-    ["install", "Install"],
-    ["uninstall", "Uninstall"],
-    ["keep", "Keep"],
-  ] as const) {
-    const entries = summary.extensions.filter((e) => e.action === action);
-    if (!entries.length) continue;
-    const group = details(
-      plan.id + action,
-      (skipped ? "Skipped · " : "") + label,
-      entries.length,
-      action !== "keep",
-    );
-    group.classList.add("extension-group");
-    for (const entry of entries)
-      group.append(
-        div(
-          "change",
-          extensions.entry(entry.id),
-          note([entry.version, entry.reason].filter(Boolean).join(" · ")),
-          ...(entry.replacesLocal ? [tag("Replaces a local change")] : []),
-        ),
-      );
-    part.append(group);
-  }
+  applyExtensions(part, plan, extensions, checking);
   if (!skipped && !summary.settings.length && !plan.missing.length && !plan.removed.length)
     part.append(note("No setting or extension changes."));
 }
 
 function changes(plan: Plan) {
+  const pending =
+    checking && plan.summary.extensions.some((e) => e.action === "install" && !e.version);
   const part = el(
     "section",
     "plan",
@@ -992,14 +984,19 @@ function changes(plan: Plan) {
           ? "Root"
           : plan.summary.skips.length
             ? "Skipped"
-            : state.mode === "apply"
-              ? "Apply"
-              : "Import",
+            : pending
+              ? checking?.stopped
+                ? "Not checked"
+                : "Checking"
+              : state.mode === "apply"
+                ? "Apply"
+                : "Import",
       ),
     ),
     chain(plan),
   );
   part.id = "target-" + plan.id;
+  part.querySelector("h2")!.dataset.anchor = plan.id;
   if (state.mode === "apply" && !plan.clearing) {
     applyDetails(part, plan);
     return part;
@@ -1068,7 +1065,9 @@ function review() {
   const pane = el("main");
   const applying = state.mode === "apply";
   pane.append(
-    el("h2", "", applying ? "Apply definitions" : "Import current settings"),
+    applying
+      ? div("line heading", el("h2", "", "Apply definitions"), search.label)
+      : el("h2", "", "Import current settings"),
     note(
       applying
         ? "Apply replaces unimported changes across managed profiles on this desktop. Edit definitions or import current settings first to keep them."
@@ -1082,6 +1081,15 @@ function review() {
         ]
       : []),
   );
+  if (applying) {
+    if (checking && !checking.stopped)
+      pane.append(
+        note(
+          "VS Code may download missing extensions into a temporary folder to check dependencies. Your profiles stay unchanged during preview.",
+        ),
+      );
+    pane.append(search.caption);
+  }
   for (const warning of state.warnings) pane.append(alertBox(warning));
   if (state.invalidated)
     pane.append(alertBox("This preview is no longer valid. Refresh to review the latest changes."));
@@ -1112,6 +1120,11 @@ function review() {
       ),
     );
   for (const plan of state.plans) pane.append(changes(plan));
+  if (applying) search.attach(pane);
+  if (checking) {
+    pane.append(checking.footer);
+    return pane;
+  }
   if (state.plans.length) {
     pane.append(
       note(
@@ -1123,7 +1136,7 @@ function review() {
       () => send("apply", { mode: state.mode }),
       "primary",
     );
-    apply.disabled = !state.canApply;
+    apply.disabled = !state.canApply || (applying && !state.prepared);
     const status =
       state.invalidated || state.errors.length
         ? "Blocked"
@@ -1134,7 +1147,15 @@ function review() {
             (state.ready < state.plans.length
               ? " · " + (state.plans.length - state.ready) + " skipped"
               : "");
-    pane.append(div("footer", text(status), apply));
+    if (applying && !state.prepared && !state.errors.length)
+      pane.append(
+        div(
+          "footer",
+          text("Refresh to check the current plan."),
+          button("Check again", startPreview),
+        ),
+      );
+    else pane.append(div("footer", text(status), apply));
   }
   return pane;
 }
@@ -1182,9 +1203,11 @@ function render(reset = false) {
     editing = false;
   }
   const main = app.querySelector("main");
+  const restore = !reset && mode === "apply" && readingPosition(main);
   const lastPosition = main?.scrollTop ?? 0;
   const sidePosition = app.querySelector("aside")?.scrollTop ?? 0;
   const focus = document.activeElement?.getAttribute("aria-label");
+  const group = document.activeElement?.getAttribute("data-group");
   const feedback = div("feedback");
   feedback.id = "feedback";
   feedback.setAttribute("role", "alert");
@@ -1199,7 +1222,7 @@ function render(reset = false) {
   }
   const side = sidebar();
   let page: HTMLElement;
-  if (checking) page = checking.page;
+  if (checking && !checking.received) page = checking.loading;
   else if (mode !== "manage") page = review();
   else if (!treeOpen && candidate) page = onboard(candidate);
   else if (!treeOpen && profile) {
@@ -1227,7 +1250,8 @@ function render(reset = false) {
   app.append(div("layout", side, page));
   side.scrollTop = sidePosition;
   if (!reset) page.scrollTop = lastPosition;
-  if (previewTarget && !checking && mode !== "manage") {
+  if (restore) restore(page);
+  if (previewTarget && (!checking || checking.received) && mode !== "manage") {
     focusTarget(previewTarget);
     previewTarget = undefined;
   } else if (focusId) {
@@ -1241,6 +1265,9 @@ function render(reset = false) {
       title.focus({ preventScroll: true });
     }
     side.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+  } else if (group) {
+    for (const node of page.querySelectorAll<HTMLElement>("summary[data-group]"))
+      if (node.dataset.group === group) node.focus({ preventScroll: true });
   } else if (focus) {
     for (const node of app.querySelectorAll<HTMLElement>("[aria-label]"))
       if (node.getAttribute("aria-label") === focus) {
@@ -1258,6 +1285,7 @@ window.addEventListener(
       listings?: Listings;
       mode?: Mode;
       previewId?: number;
+      partial?: View;
       progress?: CheckProgress;
       activity?: string;
     }>,
@@ -1268,11 +1296,22 @@ window.addEventListener(
       return;
     }
     if (message.previewId !== undefined) {
-      if (!checking || checking.id !== message.previewId) return;
+      if (!checking || checking.stopped || checking.id !== message.previewId) return;
       if (message.progress) return checking.update(message.progress);
+      if (message.partial) {
+        const first = !checking.received;
+        checking.received = true;
+        state = message.partial;
+        render(first);
+        return;
+      }
       if (message.error) mode = "manage";
     }
-    const reset = !!checking || !!message.mode || !!requestedMode || (!!message.view && dirty);
+    const reset =
+      (!!checking && !checking.received) ||
+      !!message.mode ||
+      !!requestedMode ||
+      (!!message.view && dirty);
     endPreview(false);
     busy = false;
     app.inert = false;

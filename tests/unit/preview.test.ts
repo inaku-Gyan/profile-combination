@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { ExtensionContext } from "vscode";
 import { expect, test, vi } from "vite-plus/test";
 import { activate } from "../../src/extension.js";
+import { Session, type View } from "../../src/session.js";
 import { extensionId } from "../../src/config.js";
 import { fixture } from "./fixtures.js";
 
@@ -125,6 +126,13 @@ test.each([true, false])(
 test("Cancel stops queued probes and a late response cannot replace the import view", async () => {
   const { first, finish, signal, api } = await start(["org.a", "org.b", "org.c", "org.d"]);
   const post = first.webview.postMessage;
+  expect(post.mock.calls.map(([message]) => message.partial).filter(Boolean)).toEqual([
+    expect.objectContaining({
+      canApply: false,
+      prepared: false,
+      plans: [expect.objectContaining({ missing: ["org.a", "org.b", "org.c", "org.d"] })],
+    }),
+  ]);
   expect(post).toHaveBeenLastCalledWith({
     previewId: 1,
     progress: { checked: 0, total: 4, active: ["org.a", "org.b", "org.c"] },
@@ -138,6 +146,119 @@ test("Cancel stops queued probes and a late response cannot replace the import v
   expect(host.probe).toHaveBeenCalledTimes(3);
   expect(post).not.toHaveBeenCalled();
   expect(api.session()?.view().mode).toBe("import");
+});
+
+const ui = { open: async () => {}, confirm: async () => true };
+
+test("local changes and pending removals appear before probes, ready rows resolve while siblings wait", async () => {
+  const key = "profileCombination.extensions";
+  const f = await fixture({
+    Work: {
+      font: 14,
+      "profileCombination.settings": { override: { font: 16 } },
+      [key]: { install: ["org.fast"] },
+    },
+    Slow: { [key]: { install: ["org.slow"] } },
+    Failure: { [key]: { install: ["org.fail"] } },
+  });
+  await f.installed("Work", ["org.extra", "org.helper"]);
+  const slow = deferred(),
+    started = deferred(),
+    ready = deferred();
+  const run = vi.fn();
+  const probe = vi.fn(async (id: string) => {
+    if (id === "org.slow") await slow.promise;
+    if (id === "org.fail") throw new Error("Timed out");
+    return {
+      id,
+      version: "1",
+      origin: "gallery" as const,
+      verified: true,
+      protected: false,
+      pack: [],
+      requires: id === "org.fast" ? ["org.helper"] : [],
+    };
+  });
+  const updates: View[] = [];
+  const session = await Session.start({ ...f.env, run, probe: () => probe });
+  const pending = session.handle({ action: "mode", mode: "apply" }, ui, {
+    signal: new AbortController().signal,
+    progress: () => {},
+    partial(view) {
+      if (!updates.length) {
+        expect(probe).not.toHaveBeenCalled();
+        started.resolve();
+      }
+      updates.push(view);
+      if (view.plans.find((p) => p.id === "Failure")?.summary.skips.length) ready.resolve();
+    },
+  });
+  await started.promise;
+  const first = updates[0]!.plans.find((p) => p.id === "Work")!;
+  expect(first.summary.settings).toMatchObject([{ path: ["font"], action: "change" }]);
+  expect(first.pendingRemovals).toEqual(["org.extra", "org.helper"]);
+  expect(first.removed).toEqual([]);
+  expect(first.summary.clearsExtensions).toBe(false);
+  await ready.promise;
+  const latest = updates.at(-1)!;
+  expect(updates.every((view) => !view.canApply && !view.prepared)).toBe(true);
+  expect(latest.plans.find((p) => p.id === "Work")).toMatchObject({
+    pendingRemovals: [],
+    removed: ["org.extra"],
+    summary: {
+      extensions: expect.arrayContaining([
+        expect.objectContaining({
+          id: "org.helper",
+          action: "keep",
+          reason: "Required by org.fast",
+        }),
+        expect.objectContaining({ id: "org.fast", action: "install", version: "1" }),
+      ]),
+    },
+  });
+  expect(latest.plans.find((p) => p.id === "Failure")?.summary.skips).toEqual([
+    { ids: ["org.fail"], reason: "Timed out" },
+  ]);
+  expect(latest.plans.find((p) => p.id === "Slow")?.missing).toEqual(["org.slow"]);
+  await expect(session.handle({ action: "apply", mode: "apply" }, ui)).rejects.toThrow(/preview/);
+  slow.resolve();
+  await pending;
+  expect(session.view()).toMatchObject({ ready: 2, canApply: true, prepared: true });
+  expect(run).not.toHaveBeenCalled();
+  expect((await f.get("Work")).font).toBe(14);
+});
+
+test("stopping a fresh check leaves no way to submit the last completed plan", async () => {
+  const f = await fixture({ Work: { "profileCombination.extensions": { install: ["org.tool"] } } });
+  const run = vi.fn();
+  const session = await Session.start(
+    {
+      ...f.env,
+      run,
+      probe: () => async (id) => ({
+        id,
+        version: "1",
+        origin: "gallery",
+        verified: true,
+        protected: false,
+        pack: [],
+        requires: [],
+      }),
+    },
+    "apply",
+  );
+  expect(session.view().canApply).toBe(true);
+  const controller = new AbortController();
+  await expect(
+    session.handle({ action: "mode", mode: "apply" }, ui, {
+      signal: controller.signal,
+      progress: () => {},
+      partial: () => controller.abort(),
+    }),
+  ).rejects.toThrow(/abort/i);
+  expect(session.view().canApply).toBe(false);
+  await expect(session.handle({ action: "apply", mode: "apply" }, ui)).rejects.toThrow(/preview/);
+  expect(run).not.toHaveBeenCalled();
 });
 
 test("restarting preview reports new dependencies and ignores an older late failure", async () => {

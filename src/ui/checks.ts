@@ -1,40 +1,59 @@
 import type { CheckProgress } from "../plan.js";
-import { button, div, el, note, text } from "./dom.js";
+import type { View } from "../review.js";
+import { button, div, el } from "./dom.js";
 
-export function previewProgress(id: number, cancel: () => void) {
+export function previewProgress(id: number, previous: View, stop: () => void, retry: () => void) {
   const started = Date.now();
   const elapsed = el("span", "elapsed", "0s");
   const timer = window.setInterval(() => {
     elapsed.textContent = Math.floor((Date.now() - started) / 1000) + "s";
   }, 1000);
-  const status = el("strong", "grow", "Reading local profiles…");
+  const status = el("span", "", "Reading local profiles…");
   status.setAttribute("role", "status");
-  const active = div("check-ids");
-  const page = el(
-    "main",
-    "",
-    el("h2", "", "Apply definitions"),
-    note("Preparing a read-only preview. No changes have been made to your profiles."),
-    div(
-      "check-panel",
-      div("line", status, elapsed, button("Cancel preview", cancel)),
-      div("check-bar"),
-      active,
-      note(
-        "VS Code may download missing extensions into an isolated directory to verify dependencies.",
-      ),
-    ),
-  );
+  const controls = div("line", status, elapsed, button("Stop checks", stop));
+  const submit = button("Apply definitions", () => {}, "primary");
+  submit.disabled = true;
+  const footer = div("footer checks", controls, submit);
+  const loading = el("main", "", el("h2", "", "Apply definitions"), footer);
+  let active = new Set<string>();
+  let stopped = false;
+  function updateRow(row: HTMLElement) {
+    const running = !stopped && active.has(row.dataset.checkId!);
+    row.classList.toggle("checking", running);
+    row.textContent = stopped ? "Not checked" : running ? "Checking…" : "Queued";
+  }
   return {
     id,
-    page,
+    previous,
+    loading,
+    footer,
+    received: false,
+    get stopped() {
+      return stopped;
+    },
+    stop() {
+      stopped = true;
+      window.clearInterval(timer);
+      status.textContent = "Checks stopped. Review only.";
+      status.removeAttribute("title");
+      controls.replaceChildren(status, button("Check again", retry));
+    },
+    row(key: string) {
+      const row = el("span", "tag check-status");
+      row.dataset.checkId = key;
+      updateRow(row);
+      return row;
+    },
     update(check: CheckProgress) {
       status.textContent =
         check.total === check.checked
           ? "Resolving dependencies…"
-          : `Marketplace checks · ${check.checked} of ${check.total} complete`;
-      active.replaceChildren(...check.active.map((name) => text(name)));
+          : "Checking " + check.checked + "/" + check.total;
+      status.title = check.active.join(", ");
+      active = new Set(check.active);
+      document.querySelectorAll<HTMLElement>("[data-check-id]").forEach(updateRow);
     },
     dispose: () => window.clearInterval(timer),
   };
 }
+export type PreviewProgress = ReturnType<typeof previewProgress>;

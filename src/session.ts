@@ -12,7 +12,7 @@ import { type Direction, type Selection } from "./merge.js";
 import { prepare, preview, type Batch, type PreviewCheck } from "./plan.js";
 import { builtIn } from "./profiles.js";
 import { fileOf, snapshot, type Environment, type Snapshot } from "./snapshot.js";
-import { confirmation, display } from "./review.js";
+import { confirmation, display, type View } from "./review.js";
 import { rebuild, rebuildChecks, type RebuildStatus } from "./rebuild.js";
 import { listings } from "./listings.js";
 export type { View } from "./review.js";
@@ -91,18 +91,35 @@ export class Session {
     this.sentListings = true;
     return { view: this.view(), listings: metadata };
   }
-  async handle(message: unknown, ui: Interaction, checkPreview?: PreviewCheck): Promise<void> {
+  async handle(
+    message: unknown,
+    ui: Interaction,
+    checkPreview?: PreviewCheck<View>,
+  ): Promise<void> {
     check(object(message) && typeof message.action === "string", "Invalid request.");
     const { action, id } = message;
     const snap = this.snap;
     if (action === "mode" || action === "refresh") {
       const next = action === "mode" ? message.mode : this.mode;
       check(next === "apply" || next === "import", "Unknown preview mode.");
+      // A stopped preview must not authorize submitting an older batch.
+      if (checkPreview && this.mode === "apply") this.invalidated = true;
       const fresh = await snapshot(snap.env, "manage");
-      // Keep the previous session intact while a read-only check is in flight.
+      // Never replace the session with a provisional plan.
       const checked =
         next === "apply" && message.mode === "apply"
-          ? await prepare(fresh, checkPreview)
+          ? await prepare(
+              fresh,
+              checkPreview && {
+                signal: checkPreview.signal,
+                progress: checkPreview.progress,
+                partial: (batch) =>
+                  checkPreview.partial?.({
+                    ...display(fresh, batch, [], false),
+                    canApply: false,
+                  }),
+              },
+            )
           : undefined;
       checkPreview?.signal.throwIfAborted();
       this.results = [];
