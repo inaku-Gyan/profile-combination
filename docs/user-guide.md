@@ -50,7 +50,13 @@ A settings operation checks this target, the sources that supply its settings an
 
 ### Edit extension rules
 
-Use **Add by ID** to enter a `publisher.extension` ID, including one that is missing. Use **Move to** on a row to select **Install**, **Remove** or **Ignore**. **Clear local rule** lets the sources and the installation list determine the group again. Choose **Save rules** to save the draft. This leaves installed extensions unchanged.
+1. Check the boxes beside one or more extensions, even across groups. Press Space on a focused checkbox to toggle it. The checkbox beside a group name selects or clears all matching rows in that group. A dash means some are selected. Click an extension’s name or icon to open its details.
+2. In the toolbar, choose **Move to** and select **Install**, **Remove**, **Ignore** or **Clear local rules**. The menu shows how many rules each action will change. For example, if two of five selected extensions already have an explicit install rule, **Install (3)** adds the other three. Clearing a rule lets sources and actual installations determine the group again.
+3. Review the draft and choose **Save rules**. Moving clears the selection and keeps your filters and reading position. Saving rules leaves installed extensions unchanged.
+
+**Move to** includes selected rows hidden by search or **Differences**. You can search several times to build a selection. The toolbar shows the total selected and how many the filters hide. Use **×** beside the menu to clear the entire selection. Switching tabs or collapsing groups keeps it. Switching profiles, refreshing, saving or discarding extension rules clears it.
+
+Use **Add by ID** to enter a `publisher.extension` ID, including one that is missing. This edits just that ID and keeps your selection. On a root profile you can only add or clear ignore rules.
 
 | Group       | Meaning                                                                                    |
 | ----------- | ------------------------------------------------------------------------------------------ |
@@ -60,11 +66,11 @@ Use **Add by ID** to enter a `publisher.extension` ID, including one that is mis
 | **Ignore**  | Keep the local state, including an absent extension.                                       |
 | **Extra**   | The managed installation has no remaining requirement. Applying removes it.                |
 
-Dependencies and pack members appear with the tool that brings them in. **Awaiting checks** holds possible extras while a missing package could still require them. The collapsed **Protected** list includes globally provided and manually installed extensions. Clearing an inactive local rule leaves the protected installation untouched.
+Dependencies and pack members appear with the tool that brings them in. Choosing **Install** for a dependency gives it its own requirement, even if it already appears under **Install**. **Awaiting checks** holds possible extras while a missing package could still require them. You can select these rows. The **Protected** list is read-only and includes globally provided and manually installed extensions. Clearing an inactive local rule leaves the protected installation untouched.
 
-![Work’s Extensions tab shows missing requirements, an installed removal, an ignored tool and an extension awaiting dependency checks.](images/profile-extensions.png)
+![Work’s Extensions tab with Python Debugger and Data Viewer checked in different groups. The toolbar shows Move to (2).](images/profile-extensions.png)
 
-**Apply all extensions** runs the [installation and removal checks](#extension-requirements) and immediately installs and uninstalls tools in the selected profile when safe. There is no second prompt. Searching by name or ID, selecting **Differences** or collapsing a group only changes what you see. The action covers the full managed extension list, leaving settings and other profiles unchanged.
+**Apply all extensions** covers the full managed extension list, including unchecked rows and those hidden by filters or collapsed groups. It runs the [installation and removal checks](#extension-requirements) and immediately installs and uninstalls tools in the selected profile when safe. There is no second prompt. Settings and other profiles stay unchanged.
 
 ## Choose what to manage
 
@@ -353,7 +359,7 @@ The manager checks managed settings and installed extensions offline, including 
 
 ![Two profiles can rebuild their sync state. Slidev needs attention because an extension is missing.](images/rebuild-state.png)
 
-Choose **Review differences** to see which settings differ and which extensions are missing or extra. In this example, Slidev inherits `ms-vscode.remote-explorer` from Vue. Choose **Preview Apply** to review the installation, or **Preview Import** to keep local changes. A first import keeps the requirement for the missing extension. To stop inheriting it, open **Extensions**, choose **Move to → Remove** on that row and select **Save rules**.
+Choose **Review differences** to see which settings differ and which extensions are missing or extra. In this example, Slidev inherits `ms-vscode.remote-explorer` from Vue. Choose **Preview Apply** to review the installation, or **Preview Import** to keep local changes. A first import keeps the requirement for the missing extension. To stop inheriting it, open **Extensions**, check **Remote Explorer**, choose **Move to → Remove** in the toolbar and select **Save rules**.
 
 ![Slidev shows the missing extension, its source and shortcuts to both previews.](images/rebuild-differences.png)
 
