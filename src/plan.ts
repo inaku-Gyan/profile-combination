@@ -118,20 +118,22 @@ function build(
   }
   defs.set(p.id, def);
   const global = snap.items.get(builtIn)!.installed;
+  const unreadable = enabled.extensions
+    ? [
+        p,
+        ...layers(graph, "extensions").filter((node) => node.config.root || node.sharedSettings),
+      ].find((node) => snap.items.get(node.id)?.extensionIssue)
+    : undefined;
+  // An unreadable manifest is not evidence of an empty installation.
   const ops =
-    batch.mode === "apply"
+    batch.mode === "apply" && !unreadable
       ? operations(item.installed, global, current, final, expanded.installs)
       : emptyOps();
-  if (enabled.extensions) {
-    const unreadable = [
-      p,
-      ...layers(graph, "extensions").filter((node) => node.config.root || node.sharedSettings),
-    ].filter((node) => snap.items.get(node.id)?.extensionIssue);
-    for (const node of unreadable) {
-      const msg = node.name + " · " + snap.items.get(node.id)!.extensionIssue;
-      if (batch.mode === "import") batch.errors.set(p.id, msg);
-      else ops.skipped.set("extensions.json", msg);
-    }
+  if (unreadable) {
+    const issue = snap.items.get(unreadable.id)!.extensionIssue;
+    const msg = unreadable.id === p.id ? issue : unreadable.name + " · " + issue;
+    if (batch.mode === "import") batch.errors.set(p.id, msg);
+    else ops.skipped.set("extensions.json", msg);
   }
   const contradictions = new Map([...initial.contradictions, ...expanded.contradictions]);
   if (contradictions.size) {
@@ -315,6 +317,13 @@ export function planId(snap: Snapshot, batch: Batch) {
   });
 }
 
+export function extensionOrigin(plan: Plan, id: string, row = plan.rows.find((r) => r.key === id)) {
+  const source = plan.config.extensions.install.includes(id)
+    ? plan.item.p.name
+    : plan.graph.order.find((p) => p.id === row?.provider)?.name;
+  return { source, via: plan.expansion?.reasons.get(id) };
+}
+
 // Shared by the webview and request files. Do not serialize settings values,
 // raw manifests, filesystem locations, bindings or the baseline.
 export function describe(plan: Plan, global: ReadonlySet<string>) {
@@ -342,12 +351,7 @@ export function describe(plan: Plan, global: ReadonlySet<string>) {
       const row = plan.rows.find((r) => r.key === id);
       const remove = plan.ops.removals.includes(id);
       const action = remove ? "uninstall" : ext ? "keep" : "install";
-      const source = plan.config.extensions.install.includes(id)
-        ? profile
-        : row?.provider
-          ? profileName(row.provider)
-          : undefined;
-      const via = plan.expansion?.reasons.get(id);
+      const { source, via } = extensionOrigin(plan, id, row);
       const reason = ext?.protected
         ? "Protected by VS Code or Profile Combination"
         : ext?.origin === "manual"

@@ -516,8 +516,27 @@ button.picked {
 .state-notice .grow {
   flex-basis: min(100%, 320px);
 }
-.state-notice button {
+.state-notice button:not(.primary) {
   background: var(--panel);
+}
+.state-notice .tools,
+.state-review {
+  margin-top: 9px;
+}
+.state-review {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+.state-differences {
+  max-height: 25vh;
+  overflow: auto;
+  margin-block: 6px;
+}
+.state-differences code {
+  font-family: var(--vscode-editor-font-family, monospace);
+}
+.plan:has(h2:focus) {
+  border-color: var(--accent);
 }
 .state-label {
   color: var(--warn);

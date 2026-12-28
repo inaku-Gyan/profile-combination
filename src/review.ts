@@ -4,7 +4,8 @@ import { setting, fingerprint } from "./graph.js";
 import { reader } from "./merge.js";
 import { describe, groupedProblems, type Batch } from "./plan.js";
 import { builtIn, profileIconId, role, scope } from "./profiles.js";
-import { canRebuild, eligible, type Snapshot } from "./snapshot.js";
+import { eligible, type Snapshot } from "./snapshot.js";
+import type { RebuildStatus } from "./rebuild.js";
 import { showKey } from "./units.js";
 import type { Initialization, Result } from "./apply.js";
 
@@ -14,6 +15,7 @@ export function display(
   results: Result[],
   invalidated: boolean,
   missing = new Map<string, string[]>(),
+  checks = new Map<string, RebuildStatus>(),
   initial?: Initialization,
 ) {
   const name = (id: string) => snap.items.get(id)?.p.name ?? id;
@@ -78,7 +80,7 @@ export function display(
         sharedExtensions: p.sharedExtensions,
         problems: p.problems,
         stateIssue: item.stateIssue,
-        canRebuild: canRebuild(item),
+        rebuild: checks.get(p.id),
         config: p.config,
         sharedIgnore: sharedIgnore(snap.catalog, p),
         ignoredInstalled: [...item.installed.keys()].filter(

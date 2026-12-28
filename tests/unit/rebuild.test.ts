@@ -27,6 +27,94 @@ const all = { action: "rebuildAll" };
 const single = (id: string) => ({ action: "rebuild", id });
 const ui = { open: vi.fn(), confirm: async () => true };
 
+test("the manager explains a missing inherited extension before any click or Marketplace check", async () => {
+  const id = "ms-vscode.remote-explorer";
+  const f = await fixture({
+    Vue: { ...legacy, "profileCombination.extensions": { install: [id] } },
+    Slidev: { ...legacy, "profileCombination.sources": [source("Vue", false, true)] },
+    Python: { ...legacy, "profileCombination.settings": { override: {} } },
+  });
+  await f.installed("Vue", [id]);
+  const run = vi.fn(),
+    probe = vi.fn();
+  const s = await Session.start({ ...f.env, run, probe });
+  const status = () => s.view().profiles.find((p) => p.id === "Slidev")!.rebuild;
+  expect(
+    s
+      .view()
+      .profiles.filter((p) => p.rebuild?.kind === "ready")
+      .map((p) => p.name),
+  ).toEqual(["Vue", "Python"]);
+  expect(status()).toMatchObject({
+    kind: "different",
+    missing: [{ id, source: "Vue" }],
+    canApply: true,
+    canImport: true,
+  });
+  await s.handle({ action: "mode", mode: "import" }, ui);
+  expect(status()).toMatchObject({ kind: "different", missing: [{ id, source: "Vue" }] });
+  await f.installed("Slidev", [id]);
+  await s.handle({ action: "refresh" }, ui);
+  expect(status()).toEqual({ kind: "ready" });
+  expect((await f.get("Slidev"))[stateKey]).toBe(legacy[stateKey]);
+  for (const call of [run, probe]) expect(call).not.toHaveBeenCalled();
+});
+
+test("offer only actionable previews for differences, keeping the checks independent by resource", async () => {
+  const f = await fixture({
+    Tool: { ...legacy, "profileCombination.extensions": { install: ["org.tool"] } },
+    Font: { ...legacy, "profileCombination.settings": { override: { font: 16 } }, font: 18 },
+  });
+  const s = await Session.start(f.env);
+  const status = (id: string) => s.view().profiles.find((p) => p.id === id)!.rebuild;
+  expect(status("Tool")).toMatchObject({
+    kind: "different",
+    missing: [{ id: "org.tool", source: "Tool" }],
+    canApply: false,
+    canImport: true,
+  });
+  expect(status("Font")).toEqual({
+    kind: "different",
+    settings: ["font"],
+    missing: [],
+    extra: [],
+    canApply: true,
+    canImport: true,
+  });
+  await writeFile(join(f.profile("Tool"), "extensions.json"), "{");
+  await s.handle({ action: "refresh" }, ui);
+  expect(status("Tool")).toMatchObject({ kind: "blocked" });
+  // An unavailable installation list skips Tool on Apply, but blocks the whole Import.
+  expect(status("Font")).toMatchObject({ canApply: true, canImport: false });
+});
+
+test("unreadable inventories never masquerade as missing extensions or enable a rebuild", async () => {
+  const f = await fixture({
+    Source: root,
+    Target: {
+      ...legacy,
+      "profileCombination.sources": [source("Source", false, true)],
+      "profileCombination.extensions": { install: ["org.tool"] },
+    },
+  });
+  for (const name of ["Target", "Source"]) {
+    await writeFile(join(f.profile(name), "extensions.json"), "{");
+    const s = await Session.start({ ...f.env, run: vi.fn(), probe: vi.fn() });
+    const target = s.view().profiles.find((p) => p.id === "Target")!;
+    expect(target.missing).toEqual([]);
+    expect(s.view().plans.find((p) => p.id === "Target")?.summary.extensions).toEqual([]);
+    expect(target.rebuild).toMatchObject({
+      kind: "blocked",
+      message: expect.stringContaining("Cannot parse"),
+    });
+    const confirm = vi.fn(ui.confirm);
+    await s.handle(single("Target"), { ...ui, confirm });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(s.view().results[0]?.message).not.toContain("Missing");
+    await f.installed(name, []);
+  }
+});
+
 test("batch rebuild is offline and writes only the state of matching older targets after confirmation", async () => {
   const f = await fixture({
     Base: { ...root, font: 14 },
@@ -46,6 +134,12 @@ test("batch rebuild is offline and writes only the state of matching older targe
   const run = vi.fn(),
     probe = vi.fn();
   const s = await Session.start({ ...f.env, run, probe });
+  expect(s.view().profiles.find((p) => p.id === "Changed")?.rebuild).toMatchObject({
+    kind: "different",
+    settings: ["font"],
+    canApply: false,
+    canImport: false,
+  });
   const before = await Promise.all(f.entries.map((e) => readFile(f.path(e.name), "utf8")));
   const confirm = vi.fn(async (_title: string, detail: string) => {
     expect(detail).toMatch(/Vue.*v3/);
@@ -76,7 +170,11 @@ test("batch rebuild is offline and writes only the state of matching older targe
       .results.filter((r) => r.ok)
       .map((r) => r.name),
   ).toEqual(["Vue", "Slidev"]);
-  expect(s.view().results.find((r) => r.name === "Changed")?.message).toContain("font");
+  expect(s.view().results).toHaveLength(2);
+  expect(s.view().profiles.find((p) => p.id === "Changed")?.rebuild).toMatchObject({
+    kind: "different",
+    settings: ["font"],
+  });
   expect(run).not.toHaveBeenCalled();
   expect(probe).not.toHaveBeenCalled();
   await expect(readFile(bindingPath(f.env))).rejects.toMatchObject({ code: "ENOENT" });
@@ -94,12 +192,19 @@ test("single repair accepts damaged content only when managed values agree and k
   await f.put("Work", { ...original, ...corrupt, x: 2 });
   const confirm = vi.fn(ui.confirm);
   const s = await Session.start(f.env);
+  expect(s.view().profiles.find((p) => p.id === "Work")?.rebuild).toMatchObject({
+    kind: "different",
+    settings: ["x"],
+    canApply: false,
+    canImport: false,
+  });
   await s.handle(single("Work"), { ...ui, confirm });
   expect(s.view().results[0]?.message).toContain("x");
   expect(confirm).not.toHaveBeenCalled();
   expect((await f.get("Work"))[stateKey]).toBe(corrupt[stateKey]);
   await f.put("Work", { ...original, ...corrupt });
   await s.handle({ action: "refresh" }, ui);
+  expect(s.view().profiles.find((p) => p.id === "Work")?.rebuild).toEqual({ kind: "ready" });
   await s.handle(single("Work"), { ...ui, confirm });
   expect(confirm, JSON.stringify(s.view().results)).toHaveBeenCalledOnce();
   expect(await f.get("Work")).toEqual(original);
@@ -121,12 +226,31 @@ test("a missing pack member, extra extension or unverifiable required manifest c
   await writeFile(join(f.extensions, "org.broken-1", "package.json"), "{");
   await writeFile(
     join(f.extensions, "org.tool-1", "package.json"),
-    JSON.stringify({ publisher: "org", name: "tool", version: "1", extensionPack: ["org.child"] }),
+    JSON.stringify({
+      publisher: "org",
+      name: "tool",
+      version: "1",
+      extensionPack: ["org.child"],
+      extensionDependencies: ["org.dep"],
+    }),
   );
   const run = vi.fn(),
     probe = vi.fn(),
     confirm = vi.fn(ui.confirm);
   const s = await Session.start({ ...f.env, run, probe });
+  const byId = (id: string) => s.view().profiles.find((p) => p.id === id)!.rebuild;
+  expect(byId("W")).toMatchObject({
+    kind: "different",
+    missing: [
+      { id: "org.dep", via: [{ kind: "dependency", parent: "org.tool" }] },
+      { id: "org.child", via: [{ kind: "member", parent: "org.tool" }] },
+    ],
+  });
+  expect(byId("Extra")).toMatchObject({ kind: "different", extra: ["org.extra"] });
+  expect(byId("Broken")).toMatchObject({
+    kind: "blocked",
+    message: expect.stringContaining("org.broken"),
+  });
   await s.handle(all, { ...ui, confirm });
   const report = s
     .view()

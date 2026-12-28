@@ -30,13 +30,13 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
   function group(key: string, label: string, ids: string[], show = false, missingIn?: string) {
     const node = details(key, label, ids.length, show);
     node.classList.add("extension-group");
-    if (missingIn) {
+    if (label === "Missing" || missingIn) {
       node.classList.add("missing");
       node.append(
         note(
-          "Preview Apply definitions to verify Marketplace availability for " +
-            missingIn +
-            ". Opening details does not switch profiles.",
+          (missingIn
+            ? "Preview Apply definitions to verify Marketplace availability for " + missingIn + ". "
+            : "") + "Opening details does not switch profiles.",
         ),
       );
     }
@@ -51,6 +51,7 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
     input.placeholder = "Filter by name or ID";
     input.setAttribute("aria-label", "Filter extensions by name or ID");
     const list = div("groups");
+    const preview = !p.rebuild || (p.rebuild.kind === "different" && p.rebuild.canApply);
     const groups = [
       ["Missing", p.missing, true],
       [
@@ -73,10 +74,20 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
         if (!matches.length) continue;
         const key = JSON.stringify([p.id, label, !!query]);
         list.append(
-          group(key, label, matches, show || !!query, label === "Missing" ? p.name : undefined),
+          group(
+            key,
+            label,
+            matches,
+            show || !!query,
+            label === "Missing" && preview ? p.name : undefined,
+          ),
         );
       }
-      if (!list.childElementCount)
+      if (p.extensionIssue)
+        list.prepend(
+          note("The installed extension list is unavailable. Check the profile and refresh."),
+        );
+      else if (!list.childElementCount)
         list.append(note(query ? "No matching extensions." : "No extensions to show."));
     }
     area.append(

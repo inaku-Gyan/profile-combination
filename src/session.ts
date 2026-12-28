@@ -13,7 +13,7 @@ import { prepare, preview, type Batch, type PreviewCheck } from "./plan.js";
 import { builtIn } from "./profiles.js";
 import { fileOf, snapshot, type Environment, type Snapshot } from "./snapshot.js";
 import { confirmation, display } from "./review.js";
-import { rebuild } from "./rebuild.js";
+import { rebuild, rebuildChecks, type RebuildStatus } from "./rebuild.js";
 import { listings } from "./listings.js";
 export type { View } from "./review.js";
 export interface Interaction {
@@ -30,6 +30,7 @@ export class Session {
   private ignores = new Map<string, Set<string>>();
   private batch!: Batch;
   private missing = new Map<string, string[]>();
+  private checks = new Map<string, RebuildStatus>();
   private sentListings = false;
   private initial: Initialization | undefined;
   private invalidated = false;
@@ -54,6 +55,7 @@ export class Session {
     this.recalculate();
     const initial = this.mode === "apply" ? this.batch : preview(snap);
     this.missing = new Map(initial.plans.map((plan) => [plan.item.p.id, plan.ops.missing]));
+    this.checks = rebuildChecks(snap, initial, this.mode === "import" ? this.batch : undefined);
     this.sentListings = false;
   }
   private recalculate() {
@@ -80,6 +82,7 @@ export class Session {
       this.results,
       this.invalidated,
       this.missing,
+      this.checks,
       this.initial,
     );
   }

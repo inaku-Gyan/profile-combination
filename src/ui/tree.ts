@@ -13,6 +13,7 @@ import {
   svg,
 } from "./dom.js";
 import { levels, type Filter } from "./layers.js";
+import { stateOverview } from "./rebuild.js";
 
 type Profile = View["profiles"][number];
 type Box = { x: number; y: number; bottom: number; width: number };
@@ -115,38 +116,7 @@ export function treePage(
     div("line heading", el("h2", "", "Inheritance tree"), options),
     note(treeHint(state)),
   );
-  const older = state.profiles.filter((p) => p.stateIssue?.kind === "legacy" && p.canRebuild);
-  if (older.length) {
-    const versions = new Set(
-      older.map((p) => (p.stateIssue?.kind === "legacy" ? "v" + p.stateIssue.version : "")),
-    );
-    const title = older.length === 1 ? "1 profile has" : older.length + " profiles have";
-    page.append(
-      div(
-        "line alert state-notice",
-        div(
-          "grow",
-          el("strong", "", title + " older sync state (" + [...versions].join(", ") + ")."),
-          div(
-            "",
-            "Apply definitions to update settings and extensions. Rebuild sync state only for profiles that already match.",
-          ),
-        ),
-        button("Rebuild Sync State", rebuild),
-      ),
-    );
-  }
-  for (const p of profiles.values()) {
-    const issue = p.stateIssue;
-    if (issue && !(issue.kind === "legacy" && p.canRebuild))
-      page.append(
-        div(
-          "line alert state-notice",
-          div("grow", el("strong", "", p.name + " · "), issue.message),
-          button("Review", () => select(p), "", "Review " + p.name),
-        ),
-      );
-  }
+  page.append(...stateOverview(state.profiles, select, rebuild));
   for (const issue of tree.issues) page.append(alertBox(issue));
   const canvas = div("tree-canvas");
   function highlight(id: string) {

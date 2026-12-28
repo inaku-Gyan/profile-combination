@@ -1,9 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import { sizeWarning, type Result } from "./apply.js";
 import { check, parseSettings, patch, reason } from "./config.js";
-import { compareForRebuild, type Plan } from "./plan.js";
+import { compareForRebuild, extensionOrigin, preview, type Batch, type Plan } from "./plan.js";
 import { builtIn, writable } from "./profiles.js";
-import { canRebuild, fileOf, snapshot, stamp, type Snapshot } from "./snapshot.js";
+import { fileOf, rebuildCandidate, snapshot, stamp, type Snapshot } from "./snapshot.js";
 import { decode, encode, stateKey, stateVersion } from "./state.js";
 import { settingContent, settingsEdits } from "./units.js";
 import { locked, replace, verify } from "./writes.js";
@@ -15,32 +15,56 @@ interface Replacement {
   label: string;
 }
 
-// No probes or CLI calls. A missing package can hide other dependencies, so
-// zero scheduled actions alone does not establish that the lists match.
-function replacement(plan: Plan) {
+interface Differences {
+  kind: "different";
+  settings: string[];
+  missing: ({ id: string } & ReturnType<typeof extensionOrigin>)[];
+  extra: string[];
+}
+type Blocked = { kind: "blocked"; message: string };
+export type RebuildStatus =
+  | { kind: "ready" }
+  | Blocked
+  | (Differences & { canApply: boolean; canImport: boolean });
+
+// Check the same offline plan for the manager, confirmation and locked recheck.
+// Only the write path needs the replacement text.
+function inspect(comparison: Pick<Batch, "plans" | "errors">, id: string) {
+  try {
+    const issue = comparison.errors.get(builtIn) ?? comparison.errors.get(id);
+    const plan = comparison.plans.find((q) => q.item.p.id === id);
+    check(plan && !issue, issue ?? "Cannot resolve the profile definition.");
+    return compareContent(plan);
+  } catch (error) {
+    return { kind: "blocked", message: reason(error) } as const;
+  }
+}
+
+function compareContent(
+  plan: Plan,
+): Differences | { kind: "ready"; change: Replacement; inputs: string[] } {
   const { item, actual, state, ops } = plan;
   const { p } = item;
   writable(p);
   check(state && p.text && item.stateIssue, "No sync state to rebuild.");
-  const differences: string[] = [];
-  const edits = settingsEdits(p.data, item.raw, actual);
-  if (edits.length)
-    differences.push("Settings differ · " + edits.map((e) => e.path.join(" › ")).join(", "));
-  if (ops.missing.length) differences.push("Missing extensions · " + ops.missing.join(", "));
-  if (ops.removals.length) differences.push("Extra extensions · " + ops.removals.join(", "));
+  if (!ops.missing.length && !ops.removals.length)
+    check(!ops.skipped.size, [...new Set(ops.skipped.values())].join(" "));
+  // Missing or unreadable packages can hide dependencies. Zero scheduled
+  // operations alone cannot establish a match.
   for (const id of plan.expansion?.ids ?? []) {
     const ext = item.installed.get(id);
-    if (ext?.origin === "gallery" && !ext.verified)
-      differences.push("Cannot verify dependencies of " + id + ".");
+    check(ext?.origin !== "gallery" || ext.verified, "Cannot verify dependencies of " + id + ".");
   }
-  if (ops.skipped.size && !ops.missing.length && !ops.removals.length)
-    differences.push(...new Set(ops.skipped.values()));
-  check(
-    !differences.length,
-    differences.join(" · ") + "\nReview the definition and current content.",
-  );
+  const settings = settingsEdits(p.data, item.raw, actual).map((e) => e.path.join(" › "));
+  if (settings.length || ops.missing.length || ops.removals.length)
+    return {
+      kind: "different",
+      settings,
+      missing: ops.missing.map((id) => ({ id, ...extensionOrigin(plan, id) })),
+      extra: ops.removals,
+    };
   check(settingContent(item.raw) === state.content, "Cannot verify the current settings.");
-  check(!ops.actions.length && !ops.skipped.size, "Cannot verify the extension list.");
+  check(!ops.actions.length, "Cannot verify the extension list.");
   const text = patch(p.text, [{ path: [stateKey], value: encode(state, actual) }]);
   const saved = parseSettings(text);
   check(
@@ -52,32 +76,71 @@ function replacement(plan: Plan) {
   const label = [`${p.name} · ${version} → v${stateVersion}`, sizeWarning(text)]
     .filter(Boolean)
     .join(" · ");
-  return { id: p.id, name: p.name, text, label };
+  return {
+    kind: "ready",
+    change: { id: p.id, name: p.name, text, label },
+    inputs: plan.graph.order.map((parent) => parent.id),
+  };
+}
+
+export function rebuildChecks(snap: Snapshot, apply: Batch, imports?: Batch) {
+  const checks = new Map<string, RebuildStatus>();
+  for (const item of snap.items.values()) {
+    if (!rebuildCandidate(item)) continue;
+    const id = item.p.id;
+    const legacy = item.stateIssue?.kind === "legacy";
+    const result = inspect(legacy ? apply : compareForRebuild(snap, id), id);
+    if (result.kind === "different") {
+      const plan = apply.plans.find((p) => p.item.p.id === id);
+      if (legacy) imports ??= preview(snap, { mode: "import" });
+      checks.set(id, {
+        ...result,
+        canApply:
+          legacy &&
+          !apply.errors.size &&
+          !!plan &&
+          !plan.ops.skipped.size &&
+          (!result.missing.length || !!snap.env.probe),
+        canImport: legacy && !!imports && !imports.errors.size,
+      });
+    } else checks.set(id, result.kind === "ready" ? { kind: "ready" } : result);
+  }
+  return checks;
+}
+
+function explanation(result: Blocked | Differences) {
+  if (result.kind === "blocked") return result.message;
+  return [
+    result.settings.length && "Settings differ · " + result.settings.join(", "),
+    result.missing.length && "Missing extensions · " + result.missing.map((e) => e.id).join(", "),
+    result.extra.length && "Extra extensions · " + result.extra.join(", "),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function review(snap: Snapshot, id: string | undefined) {
   const single = id !== undefined;
   const candidates = [...snap.items.values()].filter(
-    (item) => canRebuild(item) && (single ? item.p.id === id : item.stateIssue?.kind === "legacy"),
+    (item) =>
+      rebuildCandidate(item) && (single ? item.p.id === id : item.stateIssue?.kind === "legacy"),
   );
   check(candidates.length, "No eligible sync state to rebuild. Refresh and check the profile.");
-  const { plans, errors } = compareForRebuild(snap, id);
+  const comparison = compareForRebuild(snap, id);
   const ready: Replacement[] = [];
   const skipped: Result[] = [];
   const inputs = new Set<string>();
   for (const { p } of candidates) {
-    try {
-      const issue = errors.get(builtIn) ?? errors.get(p.id);
-      const plan = plans.find((q) => q.item.p.id === p.id);
-      check(plan && !issue, issue ?? "Cannot resolve the profile definition.");
-      ready.push(replacement(plan));
-      for (const parent of plan.graph.order) inputs.add(parent.id);
-    } catch (error) {
+    const result = inspect(comparison, p.id);
+    if (result.kind === "ready") {
+      ready.push(result.change);
+      for (const parent of result.inputs) inputs.add(parent);
+    } else {
       skipped.push({
         name: p.name,
         ok: false,
         status: "skipped",
-        message: "Not rebuilt · " + reason(error),
+        message: "Needs attention · " + explanation(result),
       });
     }
   }
@@ -94,10 +157,13 @@ export async function rebuild(
   const detail = [
     "Only profileCombination.state will change. Definitions, settings, extensions and bindings stay as they are.",
     ...ready.map((r) => r.label),
-    ...skipped.map((r) => r.name + " · " + r.message),
+    ...(skipped.length
+      ? ["Outside this rebuild", ...skipped.map((r) => r.name + " · " + r.message)]
+      : []),
     "State can contain readable settings and sync across devices.",
   ].join("\n");
-  if (!(await confirm("Rebuild sync state for matching profiles?", detail, "Rebuild Sync State")))
+  const count = ready.length === 1 ? "1 profile" : ready.length + " profiles";
+  if (!(await confirm("Rebuild sync state for " + count + "?", detail, "Rebuild Sync State")))
     return;
   const { env } = snap;
   return locked(env, async () => {
@@ -107,7 +173,9 @@ export async function rebuild(
       isDeepStrictEqual(ready, review(current, id).ready),
       "The rebuild plan changed. Refresh first.",
     );
-    const results = [...skipped];
+    // Excluded profiles stay visible in the tree. Report only the work the
+    // user confirmed, so an excluded profile never looks like a failed write.
+    const results: Result[] = [];
     let failed = false;
     for (const change of ready) {
       const { id, name, text } = change;

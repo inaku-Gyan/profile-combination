@@ -4,6 +4,7 @@ import type { Listings } from "./listings.js";
 import type { CheckProgress } from "./plan.js";
 import { previewProgress } from "./ui/checks.js";
 import { extensionBrowser } from "./ui/extensions.js";
+import { stateNotice } from "./ui/rebuild.js";
 import { treePage } from "./ui/tree.js";
 import type { Filter } from "./ui/layers.js";
 import type { View } from "./session.js";
@@ -36,6 +37,7 @@ let selected = "";
 type Mode = "manage" | View["mode"];
 let mode: Mode = "manage";
 let requestedMode: Mode | undefined;
+let previewTarget: string | undefined;
 let busy = false;
 let previewSequence = 0;
 let checking: ReturnType<typeof previewProgress> | undefined;
@@ -78,16 +80,20 @@ function send(action: string, data: Record<string, unknown> = {}) {
   app.inert = true;
   api.postMessage({ action, ...data });
 }
-function setMode(next: Mode) {
+function setMode(next: Mode, target?: string) {
   if (next === mode) return;
   if (dirty) {
     warn("Save or discard your profile edits before reviewing changes.");
     return;
   }
+  previewTarget = target;
   if (next === "apply") return startPreview();
   const wasChecking = !!checking;
   endPreview(true);
-  if (next === "import" && (wasChecking || next !== state.mode)) {
+  if (
+    next === "import" &&
+    (wasChecking || next !== state.mode || (target && (state.force || state.invalidated)))
+  ) {
     if (wasChecking) mode = "manage";
     requestedMode = next;
     send("mode", { mode: next });
@@ -120,12 +126,21 @@ function select(p: Candidate) {
     return;
   }
   endPreview(true);
+  previewTarget = undefined;
   selected = p.id;
   treeOpen = false;
   mode = "manage";
   editing = false;
   error = "";
   render(true);
+}
+function focusTarget(id: string) {
+  const part = document.getElementById("target-" + id);
+  if (!part) return;
+  const heading = part.querySelector("h2") ?? part;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+  part.scrollIntoView({ block: "start" });
 }
 function roleLabel(p: Candidate | Profile) {
   if (!("config" in p)) return p.shared ? "Shared" : "Unmanaged";
@@ -154,7 +169,7 @@ function sidebar() {
       "",
       () => {
         if (mode === "manage" || checking) select(p);
-        else document.getElementById("target-" + p.id)?.scrollIntoView({ block: "start" });
+        else focusTarget(p.id);
       },
       "name" + (active ? " active" : ""),
       [p.name, label, status].filter(Boolean).join(" · "),
@@ -536,21 +551,25 @@ function sharedRules(p: Profile) {
 function manage(p: Profile) {
   const heading = profileTitle(p);
   const panel = el("main", "", heading);
-  for (const msg of p.problems) panel.append(alertBox(msg));
-  for (const problem of p.ruleIssues) panel.append(alertBox(problem));
-  if (p.stateIssue) {
-    const notice = div("line alert state-notice", div("grow", p.stateIssue.message));
-    if (p.canRebuild && !editing)
-      notice.append(button("Rebuild Sync State", () => send("rebuild", { id: p.id })));
-    panel.append(notice);
-  }
+  const blocked = p.rebuild?.kind === "blocked" ? p.rebuild.message : undefined;
+  for (const problem of [...p.problems, ...p.ruleIssues])
+    if (editing || problem !== blocked) panel.append(alertBox(problem));
+  if (p.stateIssue && !editing)
+    panel.append(
+      stateNotice(p, {
+        rebuild: () => send("rebuild", { id: p.id }),
+        preview: (direction) => setMode(direction, p.id),
+        validate: () => inspect("validate"),
+        refresh: () => send("refresh"),
+      }),
+    );
   if (
     p.blocked &&
     p.blocked !== p.stateIssue?.message &&
     !p.ruleIssues.length &&
     !p.problems.length
   ) {
-    panel.append(alertBox(p.blocked));
+    if (editing || blocked !== p.blocked) panel.append(alertBox(p.blocked));
     if (!editing && p.blocked.includes("Rebind"))
       panel.append(button("Review binding", () => send("rebind", { id: p.id, config: p.config })));
   }
@@ -563,6 +582,7 @@ function manage(p: Profile) {
       ),
     );
     for (const issue of p.issues) {
+      if (issue.reason === blocked) continue;
       const group = details("issue-" + p.id + issue.reason, issue.reason, issue.ids.length);
       for (const id of issue.ids) group.append(el("code", "chip", id));
       panel.append(group);
@@ -598,7 +618,7 @@ function manage(p: Profile) {
           editing = true;
           render(true);
         },
-        "primary",
+        p.rebuild?.kind === "different" && p.rebuild.canApply ? "" : "primary",
       ),
     );
   }
@@ -1019,7 +1039,15 @@ function changes(plan: Plan) {
   for (const key of ["review", "new", "unchanged"] as const) {
     const rows = plan.rows.filter((r) => r.group === key);
     if (!rows.length) continue;
-    const parent = key === "review" ? part : details(plan.id + key, groups[key], rows.length);
+    const parent =
+      key === "review"
+        ? part
+        : details(
+            plan.id + key,
+            groups[key],
+            rows.length,
+            key === "new" && previewTarget === plan.id,
+          );
     for (const row of rows) parent.append(decision(plan, row));
     if (parent !== part) part.append(parent);
   }
@@ -1199,7 +1227,10 @@ function render(reset = false) {
   app.append(div("layout", side, page));
   side.scrollTop = sidePosition;
   if (!reset) page.scrollTop = lastPosition;
-  if (focusId) {
+  if (previewTarget && !checking && mode !== "manage") {
+    focusTarget(previewTarget);
+    previewTarget = undefined;
+  } else if (focusId) {
     for (const b of app.querySelectorAll<HTMLButtonElement>("button[data-choice]"))
       if (b.dataset.choice === focusId) b.focus({ preventScroll: true });
     focusId = "";
@@ -1247,6 +1278,7 @@ window.addEventListener(
     app.inert = false;
     app.removeAttribute("aria-busy");
     error = message.error ?? "";
+    if (message.error || message.mode) previewTarget = undefined;
     if (requestedMode && message.view) {
       mode = requestedMode;
       window.scrollTo(0, 0);

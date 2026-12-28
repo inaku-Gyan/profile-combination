@@ -54,7 +54,7 @@ export function fileOf(p: Profile) {
 export function eligible(item: Local) {
   return role(item.p) === "target";
 }
-export function canRebuild(item: Local) {
+export function rebuildCandidate(item: Local) {
   const enabled = scope(item.p);
   return (
     eligible(item) &&
