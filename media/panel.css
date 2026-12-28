@@ -522,6 +522,55 @@ button.picked {
 .state-label {
   color: var(--warn);
 }
+.check-panel {
+  padding: 16px 18px;
+  margin-top: 18px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+}
+.check-panel .elapsed {
+  color: var(--subtle);
+  font-variant-numeric: tabular-nums;
+}
+.check-bar {
+  margin: 14px 0;
+  background: var(--line);
+  overflow: hidden;
+}
+.check-bar::before {
+  content: "";
+  display: block;
+  height: 3px;
+  width: 36%;
+  background: var(--vscode-progressBar-background, var(--highlight));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .check-bar::before {
+    animation: checking 1.6s ease-in-out infinite alternate;
+  }
+  @keyframes checking {
+    to {
+      transform: translateX(177%);
+    }
+  }
+}
+.check-ids {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-family: var(--vscode-editor-font-family, monospace);
+}
+.check-ids span {
+  padding: 2px 6px;
+  border-radius: 3px;
+  background: var(--vscode-textCodeBlock-background, var(--tint));
+}
+.activity {
+  padding: 10px 28px;
+  background: var(--tint);
+  border-left: 3px solid var(--highlight);
+}
 .results .success,
 .feedback .alert,
 .results .alert {

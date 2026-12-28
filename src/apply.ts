@@ -547,10 +547,16 @@ export function skippedResults(batch: Batch): Result[] {
     }));
 }
 
-export async function apply(snap: Snapshot, batch: Batch, recheck = false): Promise<Result[]> {
+export async function apply(
+  snap: Snapshot,
+  batch: Batch,
+  recheck = false,
+  activity?: (label: string) => void,
+): Promise<Result[]> {
   return locked(snap.env, async () => {
     if (batch.planId) check(batch.planId === planId(snap, batch), "Review the changed plan first.");
     if (recheck && batch.mode === "apply") {
+      activity?.("Rechecking the confirmed plan and extension requirements…");
       const current = await snapshot(snap.env);
       verifyBatch(snap, current);
       const fresh = await prepare(current);
@@ -570,6 +576,7 @@ export async function apply(snap: Snapshot, batch: Batch, recheck = false): Prom
         continue;
       }
       try {
+        activity?.(name + " · " + label);
         verifyBatch(expected, await snapshot(snap.env));
         await step.run();
         report.push({ name, status: "completed", ok: true, message: "Completed · " + label });

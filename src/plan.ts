@@ -236,9 +236,22 @@ function buildBatch(snap: Snapshot, request: Request, repairId?: string): Batch 
   return batch;
 }
 
+export interface CheckProgress {
+  checked: number;
+  total: number;
+  active: string[];
+}
+
+export interface PreviewCheck {
+  signal: AbortSignal;
+  progress: (progress: CheckProgress) => void;
+}
+
 // Only explicit Apply requests reach the network. Recompute when a new
 // manifest reveals further dependencies. Share probe results across targets.
-export async function prepare(snap: Snapshot) {
+export async function prepare(snap: Snapshot, checkPreview?: PreviewCheck) {
+  const signal = checkPreview?.signal;
+  signal?.throwIfAborted();
   const probes = new Map<string, Installed | string>();
   let batch = preview(snap);
   let lookup: ReturnType<NonNullable<Snapshot["env"]["probe"]>> | undefined;
@@ -249,19 +262,32 @@ export async function prepare(snap: Snapshot) {
         .flatMap((p) => p.ops.missing.filter((id) => !probes.has(id))),
     );
     if (!missing.size) break;
-    lookup ??= snap.env.probe?.();
+    lookup ??= snap.env.probe?.(signal);
     const pending = [...missing];
+    const active = new Set<string>();
+    const total = probes.size + missing.size;
+    function report() {
+      checkPreview?.progress({ checked: probes.size, total, active: [...active] });
+    }
     async function worker() {
       for (let id = pending.shift(); id; id = pending.shift()) {
+        signal?.throwIfAborted();
+        active.add(id);
+        report();
         try {
           check(lookup, "Marketplace preflight unavailable. Check the desktop CLI.");
           probes.set(id, await lookup(id));
         } catch (e) {
+          signal?.throwIfAborted();
           probes.set(id, reason(e));
         }
+        signal?.throwIfAborted();
+        active.delete(id);
+        if (!pending.length) report();
       }
     }
     await Promise.all(Array.from({ length: Math.min(3, pending.length) }, worker));
+    signal?.throwIfAborted();
     batch = preview(snap, { probes });
   }
   batch.planId = planId(snap, batch);

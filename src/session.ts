@@ -9,7 +9,7 @@ import {
 } from "./apply.js";
 import { check, object } from "./config.js";
 import { type Direction, type Selection } from "./merge.js";
-import { prepare, preview, type Batch } from "./plan.js";
+import { prepare, preview, type Batch, type PreviewCheck } from "./plan.js";
 import { builtIn } from "./profiles.js";
 import { fileOf, snapshot, type Environment, type Snapshot } from "./snapshot.js";
 import { confirmation, display } from "./review.js";
@@ -19,6 +19,7 @@ export type { View } from "./review.js";
 export interface Interaction {
   confirm: (title: string, detail: string, label?: string) => Promise<boolean>;
   open: (path: string, exists: boolean) => Promise<void>;
+  activity?: (label: string) => void;
 }
 
 export class Session {
@@ -87,24 +88,27 @@ export class Session {
     this.sentListings = true;
     return { view: this.view(), listings: metadata };
   }
-  async handle(message: unknown, ui: Interaction): Promise<void> {
+  async handle(message: unknown, ui: Interaction, checkPreview?: PreviewCheck): Promise<void> {
     check(object(message) && typeof message.action === "string", "Invalid request.");
     const { action, id } = message;
     const snap = this.snap;
-    if (action !== "json") this.results = [];
-    if (action === "refresh") {
-      this.reset(await snapshot(snap.env, "manage"));
-      if (message.mode === "apply" && this.mode === "apply") this.batch = await prepare(this.snap);
-      return;
-    }
-    if (action === "mode") {
-      check(message.mode === "apply" || message.mode === "import", "Unknown preview mode.");
+    if (action === "mode" || action === "refresh") {
+      const next = action === "mode" ? message.mode : this.mode;
+      check(next === "apply" || next === "import", "Unknown preview mode.");
       const fresh = await snapshot(snap.env, "manage");
-      this.mode = message.mode;
+      // Keep the previous session intact while a read-only check is in flight.
+      const checked =
+        next === "apply" && message.mode === "apply"
+          ? await prepare(fresh, checkPreview)
+          : undefined;
+      checkPreview?.signal.throwIfAborted();
+      this.results = [];
+      this.mode = next;
       this.reset(fresh);
-      if (this.mode === "apply") this.batch = await prepare(fresh);
+      if (checked) this.batch = checked;
       return;
     }
+    if (action !== "json") this.results = [];
     if (action === "force") {
       check(
         this.mode === "import" && typeof message.enabled === "boolean",
@@ -145,7 +149,7 @@ export class Session {
           )
         ) {
           check(this.batch === batch, "The preview changed. Review it again.");
-          this.results = await apply(snap, batch, !!batch.planId);
+          this.results = await apply(snap, batch, !!batch.planId, ui.activity);
           this.reset(await snapshot(snap.env, "manage"));
         }
       } catch (error) {

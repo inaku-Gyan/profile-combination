@@ -213,6 +213,8 @@ Changing this target to `"install": []` with no extension source produces a [war
 
 Browsing, validation and import work offline. When a package is missing, an Apply preview or execution may contact the Marketplace and download packages into isolated temporary directories. It checks compatibility, package identity, dependencies and installation scope. Preview leaves your profiles and installations untouched. Execution may download the packages again.
 
+During [Marketplace checks](images/check-extensions.png), the manager shows the active extension IDs, elapsed time and completed count. The total can grow as checks reveal dependencies. Choose **Cancel preview**, switch tabs or close the manager to stop checking. **Refresh** starts a new check. After you confirm Apply, the manager shows the current step and runs the changes to completion unless a check or operation fails.
+
 If a required package cannot be verified, an uninstall might remove a retained member, or a tool only installs globally, Apply skips **that entire target**, including its settings and baseline. Other targets can continue. Descendants still use the skipped target’s definition when it can be resolved. A configuration error, ambiguous identity or stale preview instead stops the batch before writing.
 
 After writes start, an unexpected failure stops subsequent steps. Review completed, failed, skipped and unexecuted steps. Completed changes remain in place. Validate and preview again before retrying.

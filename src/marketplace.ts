@@ -39,7 +39,7 @@ export async function builtinIds(appRoot: string) {
   return ids;
 }
 
-async function replacements(appRoot: string) {
+async function replacements(appRoot: string, signal?: AbortSignal) {
   const product: unknown = JSON.parse((await readOptional(join(appRoot, "product.json"))) ?? "{}");
   check(
     object(product) && object(product.extensionsGallery),
@@ -52,9 +52,10 @@ async function replacements(appRoot: string) {
   );
   // Match the CLI connection policy for this request only. Never change
   // the shared extension host's networking defaults.
+  const timeout = AbortSignal.timeout(20000);
   const options = {
     autoSelectFamilyAttemptTimeout: galleryConnectMs,
-    signal: AbortSignal.timeout(20000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   };
   const response = await new Promise<IncomingMessage>((resolve, reject) => {
     get(url, options, resolve).on("error", reject);
@@ -85,14 +86,15 @@ async function replacements(appRoot: string) {
 
 // A CLI install can reuse an extracted directory shared by other profiles.
 // Compare its contents to the isolated gallery copy before allowing reuse.
-async function contents(dir: string, root = true): Promise<string> {
+async function contents(dir: string, signal?: AbortSignal, root = true): Promise<string> {
   await checkDir(dir);
   const hash = createHash("sha256");
   for (const file of (await readdir(dir)).sort()) {
+    signal?.throwIfAborted();
     const path = join(dir, file);
     const stat = await lstat(path);
     hash.update(JSON.stringify(file));
-    if (stat.isDirectory()) hash.update(await contents(path, false));
+    if (stat.isDirectory()) hash.update(await contents(path, signal, false));
     else {
       check(stat.isFile() && stat.nlink === 1, "Unsafe file in the shared extension folder.");
       if (root && file === "package.json") {
@@ -102,7 +104,7 @@ async function contents(dir: string, root = true): Promise<string> {
         hash.update(fingerprint(m));
       } else {
         const data = createHash("sha256");
-        for await (const chunk of createReadStream(path)) data.update(chunk);
+        for await (const chunk of createReadStream(path, { signal })) data.update(chunk);
         hash.update(data.digest());
       }
     }
@@ -110,16 +112,23 @@ async function contents(dir: string, root = true): Promise<string> {
   return hash.digest("hex");
 }
 
-export function desktopProbe(dir: string, appRoot: string, executable: string): Probe {
+export function desktopProbe(
+  dir: string,
+  appRoot: string,
+  executable: string,
+  signal?: AbortSignal,
+): Probe {
   let control: Promise<Set<string>> | undefined;
   return async (id) => {
+    signal?.throwIfAborted();
     check(isExtension(id), "Invalid Marketplace ID.");
     check(
       !process.env.VSCODE_PORTABLE && !existsSync(join(dirname(executable), "data")),
       "Cannot isolate Marketplace checks in portable mode.",
     );
-    control ??= replacements(appRoot);
+    control ??= replacements(appRoot, signal);
     const blocked = await control.catch(() => {
+      signal?.throwIfAborted();
       throw new Error(
         "Cannot verify the Marketplace control list. Check your connection and try again.",
       );
@@ -128,6 +137,7 @@ export function desktopProbe(dir: string, appRoot: string, executable: string): 
       !blocked.has(id),
       "Marketplace installation blocked or redirected. Review the declared extension ID.",
     );
+    signal?.throwIfAborted();
     const temp = await mkdtemp(join(tmpdir(), "profile-combination-probe-"));
     try {
       const data = join(temp, "data"),
@@ -155,7 +165,9 @@ export function desktopProbe(dir: string, appRoot: string, executable: string): 
         "--verbose",
         ...installArguments(id),
       ];
+      signal?.throwIfAborted();
       const { stdout, stderr } = await exec(executable, args, {
+        signal,
         cwd: temp,
         env: {
           ...cliEnvironment(),
@@ -174,6 +186,7 @@ export function desktopProbe(dir: string, appRoot: string, executable: string): 
         windowsHide: true,
         maxBuffer: 4 * 1024 * 1024,
       }).catch((error: unknown) => {
+        signal?.throwIfAborted();
         if (
           object(error) &&
           (error.killed ||
@@ -215,7 +228,8 @@ export function desktopProbe(dir: string, appRoot: string, executable: string): 
       });
       if (present)
         check(
-          (await contents(existing)) === (await contents(join(isolated, item.folder))),
+          (await contents(existing, signal)) ===
+            (await contents(join(isolated, item.folder), signal)),
           "The existing shared package differs from the Marketplace copy. Check its source.",
         );
       return item;

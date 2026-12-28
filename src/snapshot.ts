@@ -22,7 +22,7 @@ export interface Environment {
   extensions?: string | undefined;
   application?: string[] | undefined;
   run?: Runner | undefined;
-  probe?: (() => Probe) | undefined;
+  probe?: ((signal?: AbortSignal) => Probe) | undefined;
   builtin?: ReadonlySet<string> | undefined;
   buffer?: (path: string) => string | undefined;
   dirty?: (path: string) => boolean;

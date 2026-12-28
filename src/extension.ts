@@ -87,7 +87,7 @@ async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
     application: [...all].filter((k) => !profile.has(k)),
     builtin: await builtinIds(vscode.env.appRoot),
     probe: extensions
-      ? () => desktopProbe(extensions, vscode.env.appRoot, process.execPath)
+      ? (signal) => desktopProbe(extensions, vscode.env.appRoot, process.execPath, signal)
       : undefined,
     run: extensions
       ? desktopRunner(user, extensions, vscode.env.appRoot, process.execPath)
@@ -172,17 +172,29 @@ export function activate(context: vscode.ExtensionContext) {
   let validation: ValidationCommand | undefined;
   let mode = "manage";
   let busy = false;
+  let activity = "";
   let ready = false;
+  let preview: AbortController | undefined;
+  function cancelPreview() {
+    preview?.abort();
+    preview = undefined;
+  }
   async function open(view: "manage" | Direction) {
-    if (busy) return;
     if (panel && view === "manage") {
       panel.reveal();
+      return;
+    }
+    if (busy) {
+      if (activity) void vscode.window.showInformationMessage("Profile Combination · " + activity);
       return;
     }
     busy = true;
     try {
       const env = await desktop(context);
-      session = await Session.start(env, view === "manage" ? undefined : view);
+      // Open the panel before starting any Marketplace checks, including
+      // when the user chose Review after running the command directly.
+      session = await Session.start(env, view === "import" ? view : undefined);
+      cancelPreview();
       mode = view;
       if (panel) {
         panel.reveal();
@@ -206,6 +218,8 @@ export function activate(context: vscode.ExtensionContext) {
       current.iconPath = vscode.Uri.joinPath(root, "media", "icon.png");
       panel = current;
       current.onDidDispose(() => {
+        cancelPreview();
+        ready = false;
         panel = undefined;
         session = undefined;
       });
@@ -223,22 +237,59 @@ export function activate(context: vscode.ExtensionContext) {
           return;
         }
         if (busy) return;
-        busy = true;
+        if (object(message) && message.action === "cancelPreview") {
+          cancelPreview();
+          return;
+        }
+        const checking =
+          object(message) &&
+          message.mode === "apply" &&
+          (message.action === "mode" || message.action === "refresh");
+        if (preview && object(message) && message.action === "apply") return;
+        cancelPreview();
+        const controller = checking ? new AbortController() : undefined;
+        const previewId = checking ? message.previewId : undefined;
+        preview = controller;
+        busy = !checking;
+        const active = session;
+        const send = async (data: object) => {
+          if (panel === current && !controller?.signal.aborted)
+            await current.webview.postMessage({ ...data, previewId });
+        };
+        const ui: Interaction = {
+          ...interaction,
+          activity(label) {
+            activity = label;
+            void send({ activity });
+          },
+        };
         try {
           const initial = object(message) && message.action === "ready";
           if (initial) ready = true;
-          if (!initial) await session.handle(message, interaction);
-          await current.webview.postMessage({
-            ...(await session.panelMessage(initial)),
+          if (!initial)
+            await active.handle(
+              message,
+              ui,
+              controller && {
+                signal: controller.signal,
+                progress: (progress) => void send({ progress }),
+              },
+            );
+          if (controller?.signal.aborted || panel !== current) return;
+          await send({
+            ...(await active.panelMessage(initial)),
             mode: initial ? mode : undefined,
           });
         } catch (error) {
-          await current.webview.postMessage({
+          await send({
             error: reason(error),
-            view: object(message) && message.action === "apply" ? session?.view() : undefined,
+            view: object(message) && message.action === "apply" ? active.view() : undefined,
           });
         } finally {
-          busy = false;
+          if (!controller) {
+            activity = "";
+            busy = false;
+          } else if (preview === controller) preview = undefined;
         }
       });
       current.webview.html = html(current.webview, root);

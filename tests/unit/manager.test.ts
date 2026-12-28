@@ -273,9 +273,12 @@ test("only explicit Apply preview probes the Marketplace and cancellation or cha
   });
   expect(s.view().canApply).toBe(true);
   await expect(s.handle({ action: "force", enabled: true }, ui)).rejects.toThrow();
-  await s.handle({ action: "apply" }, { ...ui, confirm: async () => false });
+  const activity = vi.fn();
+  await s.handle({ action: "apply" }, { ...ui, activity, confirm: async () => false });
+  expect(activity).not.toHaveBeenCalled();
   version = "2";
-  await expect(s.handle({ action: "apply" }, ui)).rejects.toThrow(/changed/);
+  await expect(s.handle({ action: "apply" }, { ...ui, activity })).rejects.toThrow(/changed/);
+  expect(activity).toHaveBeenCalledWith(expect.stringContaining("Rechecking"));
   expect(s.view().invalidated).toBe(true);
   expect(run).not.toHaveBeenCalled();
 });

@@ -1,0 +1,172 @@
+import { join } from "node:path";
+import type { ExtensionContext } from "vscode";
+import { expect, test, vi } from "vite-plus/test";
+import { activate } from "../../src/extension.js";
+import { extensionId } from "../../src/config.js";
+import { fixture } from "./fixtures.js";
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => (resolve = done));
+  return { promise, resolve };
+}
+
+function panel() {
+  let close!: () => void;
+  let send!: (message: unknown) => Promise<void>;
+  const post = vi.fn();
+  return {
+    webview: {
+      asWebviewUri: String,
+      postMessage: post,
+      onDidReceiveMessage: (listener: typeof send) => (send = listener),
+    },
+    onDidDispose: (listener: typeof close) => (close = listener),
+    send: (message: unknown) => send(message),
+    dispose: () => close(),
+    reveal: vi.fn(),
+  };
+}
+const host = vi.hoisted(() => ({
+  create: vi.fn<() => ReturnType<typeof panel>>(),
+  probe: vi.fn(),
+  signal: vi.fn<(signal: AbortSignal) => void>(),
+  run: vi.fn(),
+  commands: new Map<string, () => Promise<unknown>>(),
+}));
+vi.mock("vscode", () => ({
+  ExtensionMode: { Test: 3 },
+  UIKind: { Desktop: 1 },
+  ViewColumn: { Active: 1 },
+  env: { uiKind: 1, appRoot: "test-app" },
+  Uri: { parse: String, joinPath: (...args: string[]) => args.join("/") },
+  window: {
+    createWebviewPanel: host.create,
+    registerUriHandler: vi.fn(),
+    showErrorMessage: vi.fn(),
+  },
+  commands: {
+    registerCommand: (id: string, run: () => Promise<unknown>) => host.commands.set(id, run),
+  },
+  workspace: {
+    textDocuments: [],
+    registerTextDocumentContentProvider: vi.fn(),
+    fs: { readFile: async () => Buffer.from('{"properties":{"font":{}}}') },
+  },
+}));
+vi.mock("../../src/marketplace.js", () => ({
+  builtinIds: async () => new Set(),
+  desktopProbe: (_dir: string, _root: string, _exe: string, signal: AbortSignal) => {
+    host.signal(signal);
+    return host.probe;
+  },
+}));
+vi.mock(import("../../src/extensions.js"), async (actual) => ({
+  ...(await actual()),
+  desktopRunner: () => host.run,
+}));
+
+async function start(ids = ["org.tool"]) {
+  vi.clearAllMocks();
+  const doc = { "profileCombination.extensions": { install: ids } };
+  const f = await fixture({ Vue: doc });
+  host.create.mockImplementation(panel);
+  const probe = deferred();
+  const started = deferred();
+  host.probe.mockImplementation(async () => {
+    started.resolve();
+    await probe.promise;
+    throw new Error("Offline");
+  });
+  const api = activate({
+    extensionMode: 3,
+    subscriptions: [],
+    extensionUri: "test",
+    extensionPath: join(f.extensions, extensionId + "-1.0.0"),
+    globalStorageUri: { scheme: "file", fsPath: join(f.user, "globalStorage", extensionId) },
+  } as unknown as ExtensionContext)!;
+  const open = host.commands.get("profileCombination.manage")!;
+  await open();
+  const first = host.create.mock.results[0]!.value as ReturnType<typeof panel>;
+  await first.send({ action: "ready" });
+  const checking = first.send({ action: "mode", mode: "apply", previewId: 1 });
+  await started.promise;
+  const signal = host.signal.mock.calls[0]![0];
+  async function finish() {
+    probe.resolve();
+    await checking;
+    expect(host.run).not.toHaveBeenCalled();
+    expect(await f.get("Vue")).toEqual(doc);
+  }
+  return { open, first, finish, signal, api };
+}
+
+test.each([true, false])(
+  "Manage Profiles reopens when closing an Apply preview (probe finished: %s)",
+  async (finished) => {
+    const { open, first, finish, signal } = await start();
+    if (finished) {
+      await finish();
+    }
+    first.dispose();
+    await open();
+    expect(host.create).toHaveBeenCalledTimes(2);
+    expect(signal.aborted).toBe(!finished);
+    const next = host.create.mock.results[1]!.value as ReturnType<typeof panel>;
+    await next.send({ action: "ready" });
+    expect(next.webview.postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ mode: "manage" }),
+    );
+    await finish();
+    expect(next.webview.postMessage).toHaveBeenCalledOnce();
+  },
+);
+
+test("Cancel stops queued probes and a late response cannot replace the import view", async () => {
+  const { first, finish, signal, api } = await start(["org.a", "org.b", "org.c", "org.d"]);
+  const post = first.webview.postMessage;
+  expect(post).toHaveBeenLastCalledWith({
+    previewId: 1,
+    progress: { checked: 0, total: 4, active: ["org.a", "org.b", "org.c"] },
+  });
+  await first.send({ action: "cancelPreview", previewId: 1 });
+  expect(signal.aborted).toBe(true);
+  await first.send({ action: "mode", mode: "import" });
+  expect(api.session()?.view().mode).toBe("import");
+  post.mockClear();
+  await finish();
+  expect(host.probe).toHaveBeenCalledTimes(3);
+  expect(post).not.toHaveBeenCalled();
+  expect(api.session()?.view().mode).toBe("import");
+});
+
+test("restarting preview reports new dependencies and ignores an older late failure", async () => {
+  const { first, finish, signal, api } = await start();
+  host.probe.mockImplementation(async (id: string) => ({
+    id,
+    version: "1",
+    origin: "gallery",
+    verified: true,
+    protected: false,
+    pack: [],
+    requires: id === "org.tool" ? ["org.dep"] : [],
+  }));
+  const post = first.webview.postMessage;
+  post.mockClear();
+  await first.send({ action: "refresh", mode: "apply", previewId: 2 });
+  expect(signal.aborted).toBe(true);
+  expect(post).toHaveBeenCalledWith({
+    previewId: 2,
+    progress: { checked: 1, total: 2, active: ["org.dep"] },
+  });
+  expect(post).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      previewId: 2,
+      view: expect.objectContaining({ mode: "apply", prepared: true, canApply: true }),
+    }),
+  );
+  post.mockClear();
+  await finish();
+  expect(post).not.toHaveBeenCalled();
+  expect(api.session()?.view().prepared).toBe(true);
+});

@@ -1,6 +1,8 @@
 /// <reference lib="dom" />
 import type { Config, Reference, Source } from "./config.js";
 import type { Listings } from "./listings.js";
+import type { CheckProgress } from "./plan.js";
+import { previewProgress } from "./ui/checks.js";
 import { extensionBrowser } from "./ui/extensions.js";
 import { treePage } from "./ui/tree.js";
 import type { Filter } from "./ui/layers.js";
@@ -35,6 +37,8 @@ type Mode = "manage" | View["mode"];
 let mode: Mode = "manage";
 let requestedMode: Mode | undefined;
 let busy = false;
+let previewSequence = 0;
+let checking: ReturnType<typeof previewProgress> | undefined;
 let error = "";
 let focusId = "";
 let dirty = false;
@@ -52,19 +56,26 @@ let extensions = extensionBrowser({}, openExtension);
 function inspect(action: "validate" | "guide" | "json" | "extension", id?: string) {
   api.postMessage({ action, id });
 }
+function endPreview(cancel: boolean) {
+  if (!checking) return;
+  if (cancel) api.postMessage({ action: "cancelPreview", previewId: checking.id });
+  checking.dispose();
+  checking = undefined;
+}
+function startPreview() {
+  endPreview(true);
+  mode = "apply";
+  error = "";
+  checking = previewProgress(++previewSequence, () => setMode("manage"));
+  render(true);
+  api.postMessage({ action: "mode", mode, previewId: checking.id });
+}
 function send(action: string, data: Record<string, unknown> = {}) {
   if (busy) return;
+  if (action === "refresh" && mode === "apply") return startPreview();
   busy = true;
   app.setAttribute("aria-busy", "true");
   app.inert = true;
-  if (action === "mode" && data.mode === "apply")
-    app
-      .querySelector("#feedback")
-      ?.replaceChildren(
-        note(
-          "Checking the installation plan. Missing extensions may download into an isolated directory…",
-        ),
-      );
   api.postMessage({ action, ...data });
 }
 function setMode(next: Mode) {
@@ -73,7 +84,11 @@ function setMode(next: Mode) {
     warn("Save or discard your profile edits before reviewing changes.");
     return;
   }
-  if (next === "apply" || (next === "import" && next !== state.mode)) {
+  if (next === "apply") return startPreview();
+  const wasChecking = !!checking;
+  endPreview(true);
+  if (next === "import" && (wasChecking || next !== state.mode)) {
+    if (wasChecking) mode = "manage";
     requestedMode = next;
     send("mode", { mode: next });
     return;
@@ -104,6 +119,7 @@ function select(p: Candidate) {
     warn("Save or discard your edits before switching profiles.");
     return;
   }
+  endPreview(true);
   selected = p.id;
   treeOpen = false;
   mode = "manage";
@@ -137,7 +153,7 @@ function sidebar() {
     const node = button(
       "",
       () => {
-        if (mode === "manage") select(p);
+        if (mode === "manage" || checking) select(p);
         else document.getElementById("target-" + p.id)?.scrollIntoView({ block: "start" });
       },
       "name" + (active ? " active" : ""),
@@ -1146,7 +1162,7 @@ function render(reset = false) {
   feedback.setAttribute("role", "alert");
   if (error) feedback.append(alertBox(error));
   app.replaceChildren(header(), feedback);
-  if (state.results.length) {
+  if (!checking && state.results.length) {
     const results = div("results");
     results.setAttribute("role", "status");
     for (const r of state.results)
@@ -1155,7 +1171,8 @@ function render(reset = false) {
   }
   const side = sidebar();
   let page: HTMLElement;
-  if (mode !== "manage") page = review();
+  if (checking) page = checking.page;
+  else if (mode !== "manage") page = review();
   else if (!treeOpen && candidate) page = onboard(candidate);
   else if (!treeOpen && profile) {
     if (!dirty) {
@@ -1209,10 +1226,23 @@ window.addEventListener(
       view?: View;
       listings?: Listings;
       mode?: Mode;
+      previewId?: number;
+      progress?: CheckProgress;
+      activity?: string;
     }>,
   ) => {
     const message = event.data;
-    const reset = !!message.mode || !!requestedMode || (!!message.view && dirty);
+    if (message.activity) {
+      app.querySelector("#feedback")?.replaceChildren(div("activity", message.activity));
+      return;
+    }
+    if (message.previewId !== undefined) {
+      if (!checking || checking.id !== message.previewId) return;
+      if (message.progress) return checking.update(message.progress);
+      if (message.error) mode = "manage";
+    }
+    const reset = !!checking || !!message.mode || !!requestedMode || (!!message.view && dirty);
+    endPreview(false);
     busy = false;
     app.inert = false;
     app.removeAttribute("aria-busy");
@@ -1242,6 +1272,7 @@ window.addEventListener(
       enrollment = undefined;
       dirty = false;
     }
+    if (message.mode === "apply" && message.view && !message.view.prepared) return startPreview();
     if (state) render(reset);
     else if (error) app.replaceChildren(alertBox(error));
     if (error || state?.results.length) window.scrollTo(0, 0);
