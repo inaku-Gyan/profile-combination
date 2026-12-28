@@ -18,7 +18,7 @@ import {
 import { effectiveIgnore, filtered, ruleIssues } from "./ignore.js";
 import { redundant } from "./requirements.js";
 import { extensionValues, inventory, operations, type Operation } from "./extensions.js";
-import { fingerprint, trace, type Bindings, type Graph } from "./graph.js";
+import { fingerprint, trace, type Bindings, type Graph, type Resource } from "./graph.js";
 import { builtIn, readOptional, writable, role } from "./profiles.js";
 import { bindingPath, fileOf, snapshot, stamp, type Snapshot } from "./snapshot.js";
 import { decode, encode, stateKey } from "./state.js";
@@ -72,7 +72,7 @@ function ownedBy(key: string, id: string) {
 function directBindings(previous: Bindings, graph: Graph): Bindings {
   const id = graph.root.id;
   return Object.fromEntries([
-    ...Object.entries(previous).filter(([key]) => !ownedBy(key, id)),
+    ...Object.entries(previous).filter(([key]) => graph.resource || !ownedBy(key, id)),
     ...Object.entries(graph.bindings).filter(([key]) => ownedBy(key, id)),
   ]);
 }
@@ -184,18 +184,34 @@ export async function enroll(snap: Snapshot, id: string, kind: unknown, initial?
   });
 }
 
+export type Section = Resource | "metadata";
+function sectionConfig(snap: Snapshot, id: string, value: unknown, part?: Section) {
+  if (!part) return config(value);
+  const saved = snap.items.get(id)?.p.config;
+  check(saved && object(value), "Missing profile configuration.");
+  if (part === "metadata")
+    return config({ ...saved, id: value.id, root: value.root, sources: value.sources });
+  check(
+    (part === "settings" || part === "extensions") && object(value[part]),
+    "Invalid profile section.",
+  );
+  return config({ ...saved, [part]: value[part] });
+}
 export async function saveConfig(
   snap: Snapshot,
   id: string,
   value: unknown,
   rebind = false,
   empty?: unknown,
+  part?: Section,
 ) {
-  const next = config(value);
+  const next = sectionConfig(snap, id, value, part);
+  const resource = part === "metadata" ? undefined : part;
+  check(!resource || !rebind, "Only metadata can rebind sources.");
   const { env } = snap;
   await locked(env, async () => {
     const current = await snapshot(env);
-    verify(snap, current, [id]);
+    verify(snap, current, [id], resource);
     const { p, stateIssue } = current.items.get(id)!;
     check(
       !stateIssue || stateIssue.kind === "legacy" || stateIssue.kind === "corrupt",
@@ -206,22 +222,29 @@ export async function saveConfig(
       !next.id || ![...current.items.values()].some((i) => i.p !== p && i.p.config.id === next.id),
       "Custom ID is already in use.",
     );
-    const invalid = ruleIssues(current.catalog, { ...p, config: next }, current.globalExtensions);
+    check(part !== "extensions" || !p.sharedExtensions, "Extensions are shared with Default.");
+    const invalid = ruleIssues(
+      current.catalog,
+      { ...p, config: next },
+      current.globalExtensions,
+    ).filter((i) => !resource || i.name.endsWith(resource));
     check(!invalid.length, invalid.map((issue) => issue.message).join(" "));
     const before = p.config;
     p.config = next;
     const bindings = { ...snap.bindings };
     if (rebind) for (const key of Object.keys(bindings)) if (ownedBy(key, id)) delete bindings[key];
-    const graph = trace(current.catalog, p, bindings);
+    const graph = trace(current.catalog, p, bindings, resource);
     verify(
       snap,
       current,
       graph.order.map((parent) => parent.id),
+      resource,
     );
     let edits = configEdits(before, next);
     if (empty !== undefined) {
       selection(empty);
       for (const k of resourceNames) {
+        if (part && part !== k) continue;
         const key = prefix + k;
         const positive = k === "settings" ? "override" : "install";
         if (
@@ -266,7 +289,29 @@ export interface Result {
   status?: "completed" | "failed" | "skipped" | "notRun";
   message: string;
 }
-function verifyBatch(expected: Snapshot, now: Snapshot) {
+function verifyBatch(expected: Snapshot, now: Snapshot, graph?: Graph) {
+  if (graph?.resource) {
+    const ids = graph.order.map((p) => p.id);
+    verify(expected, now, ids, graph.resource);
+    const current = trace(
+      now.catalog,
+      now.items.get(graph.root.id)!.p,
+      now.bindings,
+      graph.resource,
+    );
+    check(
+      isDeepStrictEqual(graph.bindings, current.bindings),
+      "The profile sources changed. Refresh first.",
+    );
+    for (const id of new Set([builtIn, ...ids])) {
+      const item = now.items.get(id)!;
+      check(
+        !item.issues.some((i) => i.name.endsWith(graph.resource!)),
+        "Cannot verify " + item.p.name + ".",
+      );
+    }
+    return;
+  }
   check(
     expected.items.size === now.items.size,
     "The managed profile scope changed. Refresh the preview.",
@@ -282,7 +327,8 @@ function checkedText(snap: Snapshot, plan: Plan, mode: Batch["mode"]) {
   writable(p);
   const edits: Edit[] = [];
   if (state) {
-    if (mode === "apply") edits.push(...settingsEdits(p.data, item.raw, actual));
+    if (mode === "apply" && plan.graph.resource !== "extensions")
+      edits.push(...settingsEdits(p.data, item.raw, actual));
     edits.push(...configEdits(p.config, next));
     if (!item.state || fingerprint(item.state) !== fingerprint(state))
       edits.push({ path: [stateKey], value: encode(state, actual) });
@@ -297,7 +343,11 @@ function checkedText(snap: Snapshot, plan: Plan, mode: Batch["mode"]) {
   const candidate = parseSettings(text);
   const { rules, shared } = snap.catalog;
   const config = fromSettings(candidate);
-  const issues = ruleIssues(snap.catalog, { ...p, data: candidate, config }, snap.globalExtensions);
+  const issues = ruleIssues(
+    snap.catalog,
+    { ...p, data: candidate, config },
+    snap.globalExtensions,
+  ).filter((i) => !plan.graph.resource || i.name.endsWith(plan.graph.resource));
   check(!issues.length, issues.map((i) => i.message).join(" "));
   check(
     fingerprint(config) === fingerprint(next),
@@ -316,11 +366,12 @@ function checkedText(snap: Snapshot, plan: Plan, mode: Batch["mode"]) {
     state
       ? saved &&
           fingerprint(saved) === fingerprint(state) &&
-          settingContent(
-            state.tracksSettings
-              ? filtered(settings(candidate, rules, shared), item.ignore)
-              : new Map(),
-          ) === state.content
+          (plan.graph.resource === "extensions" ||
+            settingContent(
+              state.tracksSettings
+                ? filtered(settings(candidate, rules, shared), item.ignore)
+                : new Map(),
+            ) === state.content)
       : !saved,
     "The settings edit does not match the reviewed result for " + p.name + ".",
   );
@@ -338,20 +389,39 @@ export async function preflight(snap: Snapshot, batch: Batch) {
   check(!batch.pending, "Resolve all conflicts first.");
   check(!batch.errors.size, "No safe operations. Fix reported problems first.");
   const now = await snapshot(snap.env);
-  verifyBatch(snap, now);
+  if (batch.target) {
+    const [plan] = batch.plans;
+    check(
+      batch.plans.length === 1 &&
+        plan?.item.p.id === batch.target.id &&
+        plan.graph.resource === batch.target.resource &&
+        !batch.force,
+      "Invalid profile operation.",
+    );
+  } else
+    check(
+      batch.plans.every((p) => !p.graph.resource),
+      "Incomplete profile batch.",
+    );
+  verifyBatch(snap, now, batch.plans[0]?.graph);
   const ids = new Set(batch.plans.map((plan) => plan.item.p.id));
-  for (const { p, state, stateIssue } of now.items.values()) {
-    if (
-      role(p) === "target" ||
-      (p.config.root && (state || stateIssue?.kind === "legacy") && batch.mode === "apply")
-    )
-      check(ids.has(p.id), "Incomplete profile batch.");
-  }
+  if (!batch.target)
+    for (const { p, state, stateIssue } of now.items.values()) {
+      if (
+        role(p) === "target" ||
+        (p.config.root && (state || stateIssue?.kind === "legacy") && batch.mode === "apply")
+      )
+        check(ids.has(p.id), "Incomplete profile batch.");
+    }
   const texts = new Map<string, string>();
   for (const plan of batch.plans) {
     const { p, ignore } = plan.item;
     if (plan.ops.skipped.size) continue;
     const installs = plan.expansion?.installs ?? [];
+    check(
+      plan.graph.resource !== "settings" || !(installs.length + plan.ops.actions.length),
+      "Unexpected extension operation.",
+    );
     check(
       installs.length === plan.ops.missing.length &&
         installs.every(
@@ -458,7 +528,7 @@ async function changeExtension(expected: Snapshot, plan: Plan, op: Operation) {
     );
   }
   expected.items.set(id, updated);
-  verifyBatch(expected, after);
+  verifyBatch(expected, after, plan.graph);
 }
 
 interface Step {
@@ -482,7 +552,8 @@ function steps(expected: Snapshot, batch: Batch, texts: Map<string, string>) {
           saved &&
             saved.p.text === text &&
             !saved.p.problems.length &&
-            stamp({ ...before, p: { ...before.p, text } }) === stamp(saved),
+            stamp({ ...before, p: { ...before.p, text } }, batch.target?.resource) ===
+              stamp(saved, batch.target?.resource),
           "Could not verify the written settings.",
         );
         expected.items.set(id, saved);
@@ -558,8 +629,8 @@ export async function apply(
     if (recheck && batch.mode === "apply") {
       activity?.("Rechecking the confirmed plan and extension requirements…");
       const current = await snapshot(snap.env);
-      verifyBatch(snap, current);
-      const fresh = await prepare(current);
+      verifyBatch(snap, current, batch.plans[0]?.graph);
+      const fresh = await prepare(current, undefined, batch.target);
       check(
         fresh.planId === batch.planId,
         "The plan changed after preview. Refresh and review again.",
@@ -577,7 +648,7 @@ export async function apply(
       }
       try {
         activity?.(name + " · " + label);
-        verifyBatch(expected, await snapshot(snap.env));
+        verifyBatch(expected, await snapshot(snap.env), batch.plans[0]?.graph);
         await step.run();
         report.push({ name, status: "completed", ok: true, message: "Completed · " + label });
       } catch (error) {

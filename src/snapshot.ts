@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { check, object, reason } from "./config.js";
 import { extensionValues, inventory, type Inventory, type Runner } from "./extensions.js";
 import { effectiveIgnore, filtered, ruleIssues, type RuleIssue } from "./ignore.js";
-import { fingerprint, setting, type Bindings, type Units } from "./graph.js";
+import { fingerprint, setting, type Bindings, type Resource, type Units } from "./graph.js";
 import {
   builtIn,
   discover,
@@ -62,7 +62,7 @@ export function rebuildCandidate(item: Local) {
     (item.stateIssue?.kind === "legacy" || item.stateIssue?.kind === "corrupt")
   );
 }
-export function stamp(item: Local) {
+export function stamp(item: Local, resource?: Resource) {
   return fingerprint([
     item.p.name,
     item.p.dir,
@@ -70,8 +70,7 @@ export function stamp(item: Local) {
     item.p.sharedExtensions,
     item.p.problems,
     item.p.text,
-    item.extensionIssue,
-    [...item.installed],
+    ...(resource === "settings" ? [] : [item.extensionIssue, [...item.installed]]),
   ]);
 }
 

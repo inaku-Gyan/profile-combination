@@ -1,7 +1,16 @@
 import { type Expansion, type Probes } from "./requirements.js";
 import { check, reason, type Config } from "./config.js";
 import { operations, type Installed, type Operations } from "./extensions.js";
-import { fingerprint, layers, trace, type Conflict, type Graph, type Units } from "./graph.js";
+import {
+  fingerprint,
+  layers,
+  setting,
+  trace,
+  type Conflict,
+  type Graph,
+  type Resource,
+  type Units,
+} from "./graph.js";
 import { filtered } from "./ignore.js";
 import {
   compare,
@@ -29,7 +38,9 @@ export interface Plan {
   notes: string[];
   newIgnores: string[];
 }
+export type Target = { id: string; resource: Resource };
 export interface Batch {
+  target?: Target;
   planId?: string;
   mode: Direction;
   force: boolean;
@@ -41,6 +52,7 @@ export interface Batch {
   invalidDependencies: Map<string, Map<string, string>>;
 }
 export interface Request {
+  target?: Target | undefined;
   mode?: Direction;
   probes?: Probes;
   force?: boolean;
@@ -118,15 +130,16 @@ function build(
   }
   defs.set(p.id, def);
   const global = snap.items.get(builtIn)!.installed;
-  const unreadable = enabled.extensions
-    ? [
-        p,
-        ...layers(graph, "extensions").filter((node) => node.config.root || node.sharedSettings),
-      ].find((node) => snap.items.get(node.id)?.extensionIssue)
-    : undefined;
+  const unreadable =
+    graph.resource !== "settings" && enabled.extensions
+      ? [
+          p,
+          ...layers(graph, "extensions").filter((node) => node.config.root || node.sharedSettings),
+        ].find((node) => snap.items.get(node.id)?.extensionIssue)
+      : undefined;
   // An unreadable manifest is not evidence of an empty installation.
   const ops =
-    batch.mode === "apply" && !unreadable
+    batch.mode === "apply" && !unreadable && graph.resource !== "settings"
       ? operations(item.installed, global, current, final, expanded.installs)
       : emptyOps();
   if (unreadable) {
@@ -195,6 +208,45 @@ function buildBatch(snap: Snapshot, request: Request, repairId?: string): Batch 
       "Forced import uses current values across all managed targets. Older inherited values may become local overrides.",
     );
   const defs = new Map<string, Definition>();
+  if (request.target) {
+    const { id, resource } = request.target;
+    batch.target = request.target;
+    try {
+      const item = snap.items.get(id);
+      check(
+        !batch.force && item && eligible(item) && scope(item.p)[resource],
+        "Select a managed target and save its resource rules first.",
+      );
+      check(
+        resource === "settings" || batch.mode === "apply",
+        "Only settings can be imported separately.",
+      );
+      const graph = trace(snap.catalog, item.p, snap.bindings, resource);
+      for (const profile of new Set([snap.items.get(builtIn)!.p, ...graph.order])) {
+        const local = snap.items.get(profile.id)!;
+        const issues = [
+          ...profile.problems,
+          ...local.issues.filter((i) => i.name.endsWith(resource)).map((i) => i.message),
+          local.stateIssue?.kind !== "legacy" && local.stateIssue?.message,
+          profile.id === builtIn && resource === "extensions" && local.extensionIssue,
+        ].filter(Boolean);
+        check(!issues.length, profile.name + " · " + issues.join(" "));
+        // An upstream target contributes its saved rules, never a pending local import.
+        if (profile.id !== id) {
+          const saved = definition(snap, local);
+          if (resource === "extensions" && profile.sharedExtensions) {
+            saved.own = new Map([...local.raw].filter(([key]) => !setting(key)));
+            saved.remove = new Set();
+          }
+          defs.set(profile.id, saved);
+        }
+      }
+      batch.plans.push(build(snap, graph, defs, request, batch));
+    } catch (e) {
+      batch.errors.set(id, reason(e));
+    }
+    return batch;
+  }
   const graphs: Graph[] = [];
   for (const [id, item] of snap.items) {
     const { p, stateIssue } = item;
@@ -252,11 +304,11 @@ export interface PreviewCheck<T = Batch> {
 
 // Only explicit Apply requests reach the network. Recompute when a new
 // manifest reveals further dependencies. Share probe results across targets.
-export async function prepare(snap: Snapshot, checkPreview?: PreviewCheck) {
+export async function prepare(snap: Snapshot, checkPreview?: PreviewCheck, target?: Target) {
   const signal = checkPreview?.signal;
   signal?.throwIfAborted();
   const probes = new Map<string, Installed | string>();
-  let batch = preview(snap);
+  let batch = preview(snap, { target });
   let lookup: ReturnType<NonNullable<Snapshot["env"]["probe"]>> | undefined;
   while (!batch.errors.size) {
     const missing = new Set(
@@ -291,7 +343,7 @@ export async function prepare(snap: Snapshot, checkPreview?: PreviewCheck) {
         // A slow sibling should not hold back completed rows or the
         // profiles whose dependency graphs are now fully known.
         if (checkPreview?.partial) {
-          batch = preview(snap, { probes });
+          batch = preview(snap, { probes, target });
           checkPreview.partial(batch);
         }
         if (!pending.length) report();
@@ -299,18 +351,23 @@ export async function prepare(snap: Snapshot, checkPreview?: PreviewCheck) {
     }
     await Promise.all(Array.from({ length: Math.min(3, pending.length) }, worker));
     signal?.throwIfAborted();
-    if (!checkPreview?.partial) batch = preview(snap, { probes });
+    if (!checkPreview?.partial) batch = preview(snap, { probes, target });
   }
   // Never attach a planId to a draft that was already sent to the UI.
   return { ...batch, planId: planId(snap, batch) };
 }
 
 export function planId(snap: Snapshot, batch: Batch) {
+  const included =
+    batch.target && new Set([builtIn, ...(batch.plans[0]?.graph.order.map((p) => p.id) ?? [])]);
   return fingerprint({
+    target: batch.target,
     user: snap.env.user,
     extensions: snap.env.extensions,
     bindings: snap.bindings,
-    inputs: [...snap.items].map(([id, item]) => [id, stamp(item)]),
+    inputs: [...snap.items]
+      .filter(([id]) => !included || included.has(id))
+      .map(([id, item]) => [id, stamp(item, batch.target?.resource)]),
     errors: [...batch.errors],
     profiles: batch.plans.map((p) => ({
       id: p.item.p.id,

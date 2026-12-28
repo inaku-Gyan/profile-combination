@@ -2,7 +2,7 @@ import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { check } from "./config.js";
-import { fingerprint } from "./graph.js";
+import { fingerprint, type Resource } from "./graph.js";
 import { builtIn, checkDir, readOptional } from "./profiles.js";
 import { stamp, type Environment, type Snapshot } from "./snapshot.js";
 
@@ -45,7 +45,7 @@ export async function locked<T>(env: Environment, work: () => Promise<T>) {
     await unlink(path);
   }
 }
-export function verify(expected: Snapshot, now: Snapshot, ids: string[]) {
+export function verify(expected: Snapshot, now: Snapshot, ids: string[], resource?: Resource) {
   check(
     fingerprint(expected.bindings) === fingerprint(now.bindings),
     "Profile bindings changed. Refresh first.",
@@ -54,7 +54,7 @@ export function verify(expected: Snapshot, now: Snapshot, ids: string[]) {
     const a = expected.items.get(id),
       b = now.items.get(id);
     check(
-      a && b && stamp(a) === stamp(b) && !b.p.problems.length,
+      a && b && stamp(a, resource) === stamp(b, resource) && !b.p.problems.length,
       (a?.p.name ?? id) + " changed since preview. Refresh first.",
     );
   }

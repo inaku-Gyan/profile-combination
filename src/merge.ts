@@ -8,6 +8,7 @@ import {
   pathFrom,
   setting,
   type Graph,
+  type Resource,
   type Units,
 } from "./graph.js";
 import { builtIn, role, scope } from "./profiles.js";
@@ -207,6 +208,32 @@ function baseline(
   };
 }
 
+// A partial sync must not acknowledge any changes to the other resource,
+// even when its rules, ignore set, or installed values have changed.
+function preserveOther(state: State, old: State | undefined, resource: Resource) {
+  const selected = (key: string) => setting(key) === (resource === "settings");
+  for (const name of ["actual", "upstream", "own"] as const) {
+    state[name] = Object.fromEntries([
+      ...Object.entries(state[name]).filter(([key]) => selected(key)),
+      ...Object.entries(old?.[name] ?? {}).filter(([key]) => !selected(key)),
+    ]);
+  }
+  for (const name of ["ignore", "remove"] as const)
+    state[name] = [
+      ...state[name].filter(selected),
+      ...(old?.[name] ?? []).filter((key) => !selected(key)),
+    ].sort();
+  if (resource === "settings") {
+    state.globalExtensions = old?.globalExtensions ?? [];
+    state.tracksExtensions = old?.tracksExtensions ?? false;
+  } else {
+    state.content = old?.content ?? settingContent(new Map());
+    state.tracksSettings = old?.tracksSettings ?? false;
+    state.tracksDefaultSettings = old?.tracksDefaultSettings ?? false;
+    state.shared = old?.shared ?? [];
+  }
+}
+
 export function compare(
   snap: Snapshot,
   graph: Graph,
@@ -220,6 +247,7 @@ export function compare(
     item = snap.items.get(p.id)!;
   const { state: old, ignore } = item;
   const enabled = scope(p);
+  if (graph.resource) enabled[graph.resource === "settings" ? "extensions" : "settings"] = false;
   const { rules, shared } = snap.catalog;
   const { globalExtensions: global } = snap;
   const usesDefaultSettings = layers(graph, "settings").some(
@@ -436,6 +464,13 @@ export function compare(
     mode === "apply" || force,
     tracksDefaultSettings,
   );
+  if (graph.resource) {
+    preserveOther(state, old, graph.resource);
+    if (mode === "import") {
+      if (graph.resource === "settings") config.extensions = p.config.extensions;
+      else config.settings = p.config.settings;
+    }
+  }
   // A profile sharing Default's extensions can still contribute those as a source.
   if (p.sharedExtensions) for (const [id, v] of item.raw) if (!setting(id)) def.own.set(id, v);
   return { rows, def, config, final, actual, state, current, expanded, initial };

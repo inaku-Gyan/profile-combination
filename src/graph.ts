@@ -36,6 +36,7 @@ export function differences(previous: Digests, current: Digests) {
 export type Edge = { source: Source; profile: Profile };
 export type Graph = {
   root: Profile;
+  resource?: Resource;
   parents: Map<string, Edge[]>;
   order: Profile[];
   bindings: Bindings;
@@ -55,7 +56,12 @@ export function resolveSource(catalog: Catalog, owner: Profile, source: Source, 
   return profile;
 }
 
-export function trace(catalog: Catalog, root: Profile, saved: Bindings = {}): Graph {
+export function trace(
+  catalog: Catalog,
+  root: Profile,
+  saved: Bindings = {},
+  resource?: Resource,
+): Graph {
   const parents = new Map<string, Edge[]>();
   const path: Profile[] = [];
   const order: Profile[] = [];
@@ -71,6 +77,8 @@ export function trace(catalog: Catalog, root: Profile, saved: Bindings = {}): Gr
     const list: Edge[] = [];
     parents.set(p.id, list);
     for (const source of p.config.sources) {
+      if (resource && (!source[resource] || (resource === "extensions" && p.sharedExtensions)))
+        continue;
       const profile = resolveSource(catalog, p, source, saved);
       check(
         !list.some((e) => e.profile === profile),
@@ -84,7 +92,7 @@ export function trace(catalog: Catalog, root: Profile, saved: Bindings = {}): Gr
     order.push(p);
   }
   visit(root);
-  return { root, parents, order, bindings };
+  return { root, parents, order, bindings, ...(resource && { resource }) };
 }
 
 // Postorder preserves the source order without replaying diamond ancestors.
@@ -99,7 +107,7 @@ export function layers(graph: Graph, resource: Resource) {
         if (edge.source[resource]) visit(edge.profile);
     if (p !== graph.root) result.push(p);
   }
-  visit(graph.root);
+  if (!graph.resource || resource === graph.resource) visit(graph.root);
   return result;
 }
 
