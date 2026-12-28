@@ -1,5 +1,7 @@
 # Profile 详情合并与分区操作讨论
 
+Status: Archived
+
 目标是在所选 Profile 页内直接编辑元数据、Settings、Extensions，取消独立的 Edit definition 页面。界面采用现有设置编辑器和可折叠的扩展清单。用户要求先查看 UI/UX 设计并确认，之后才能实现正式功能。
 
 ## Q1 扩展的批量应用覆盖哪些目标？
