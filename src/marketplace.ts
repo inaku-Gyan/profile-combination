@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, createReadStream } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, lstat, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage } from "node:http";
 import { get } from "node:https";
@@ -15,8 +14,8 @@ import {
   installArguments,
   inventory,
 } from "./extensions.js";
-import { fingerprint } from "./graph.js";
-import { checkDir, readOptional } from "./profiles.js";
+import { verifySharedPackage } from "./packageCheck.js";
+import { readOptional } from "./profiles.js";
 import type { Probe } from "./requirements.js";
 
 const exec = promisify(execFile);
@@ -82,34 +81,6 @@ async function replacements(appRoot: string, signal?: AbortSignal) {
       )
       .map(([key]) => key.toLowerCase()),
   );
-}
-
-// A CLI install can reuse an extracted directory shared by other profiles.
-// Compare its contents to the isolated gallery copy before allowing reuse.
-async function contents(dir: string, signal?: AbortSignal, root = true): Promise<string> {
-  await checkDir(dir);
-  const hash = createHash("sha256");
-  for (const file of (await readdir(dir)).sort()) {
-    signal?.throwIfAborted();
-    const path = join(dir, file);
-    const stat = await lstat(path);
-    hash.update(JSON.stringify(file));
-    if (stat.isDirectory()) hash.update(await contents(path, signal, false));
-    else {
-      check(stat.isFile() && stat.nlink === 1, "Unsafe file in the shared extension folder.");
-      if (root && file === "package.json") {
-        const m: unknown = JSON.parse((await readOptional(path)) ?? "");
-        check(object(m), "Invalid local manifest.");
-        delete m.__metadata;
-        hash.update(fingerprint(m));
-      } else {
-        const data = createHash("sha256");
-        for await (const chunk of createReadStream(path, { signal })) data.update(chunk);
-        hash.update(data.digest());
-      }
-    }
-  }
-  return hash.digest("hex");
 }
 
 export function desktopProbe(
@@ -226,12 +197,7 @@ export function desktopProbe(
         if (e.code === "ENOENT") return;
         throw e;
       });
-      if (present)
-        check(
-          (await contents(existing, signal)) ===
-            (await contents(join(isolated, item.folder), signal)),
-          "The existing shared package differs from the Marketplace copy. Check its source.",
-        );
+      if (present) await verifySharedPackage(existing, join(isolated, item.folder), item, signal);
       return item;
     } finally {
       await rm(temp, { recursive: true, force: true, maxRetries: 3 });

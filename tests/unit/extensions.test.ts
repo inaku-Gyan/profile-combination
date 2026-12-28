@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vite-plus/test";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   cliArguments,
@@ -110,6 +110,53 @@ test("local CLI passes names as one argument, rejects shared, reserved and empty
     p.name = name;
     expect(run).toThrow();
   }
+});
+test("only a confirmed missing folder superseded by the same global Marketplace extension is stale", async () => {
+  const f = await fixture({ Vue: sources() });
+  const id = "oxc.oxc-vscode";
+  const uuid = "12345678-1234-4123-8123-123456789abc";
+  const stale = {
+    identifier: { id, uuid },
+    version: "1.63.0",
+    relativeLocation: id + "-1.63.0",
+    metadata: { id: uuid, source: "gallery", isApplicationScoped: false },
+  };
+  const file = join(f.profile("Vue"), "extensions.json");
+  const shared = ext(id, { version: "1.64.2", uuid, protected: true, applicationScoped: true });
+  const candidate = ext("antfu.vite");
+  async function plan(overrides: Partial<Installed> = {}) {
+    const installed = (await inventory(f.extensions, f.profile("Vue")))!;
+    installed.set(candidate.id, candidate);
+    const global = inv({ ...shared, ...overrides });
+    return operations(installed, global, extensionValues(installed, global), new Map());
+  }
+  await writeFile(file, JSON.stringify([stale]));
+  expect((await plan()).actions).toEqual([{ id: candidate.id }]);
+  expect((await plan({ requires: [candidate.id] })).skipped.get(candidate.id)).toContain(
+    "Required by " + id,
+  );
+  for (const change of [
+    { applicationScoped: false },
+    { origin: "manual" as const },
+    { verified: false },
+    { uuid: "" },
+    { uuid: "00000000-0000-4000-8000-111111111111" },
+  ]) {
+    const result = await plan(change);
+    expect(result.actions).toEqual([]);
+    expect(result.skipped.get(candidate.id)).toMatch(/oxc\.oxc-vscode.*1\.63\.0.*missing/i);
+  }
+  for (const change of [
+    { metadata: { id: uuid, source: "vsix" } },
+    { identifier: { id, uuid: "inconsistent" } },
+    { relativeLocation: "../wrong" },
+  ]) {
+    await writeFile(file, JSON.stringify([{ ...stale, ...change }]));
+    expect((await plan()).actions).toEqual([]);
+  }
+  await writeFile(file, JSON.stringify([stale]));
+  await mkdir(join(f.extensions, stale.relativeLocation));
+  expect((await plan()).skipped.get(candidate.id)).toMatch(/1\.63\.0.*Missing package.json/);
 });
 
 test("a missing relative location falls back only to a verified local child", async () => {

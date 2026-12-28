@@ -18,6 +18,7 @@ export interface Installed {
   requires: string[];
   verified: boolean;
   problem?: string;
+  missingDirectory?: true;
   folder?: string;
   uuid?: string;
   platform?: string;
@@ -64,11 +65,22 @@ async function readInstalled(root: string, row: unknown): Promise<Installed> {
   if (meta.pinned) item.pinned = true;
   if (meta.isPreReleaseVersion) item.preRelease = true;
   try {
+    check(
+      !item.uuid || row.identifier.uuid === undefined || row.identifier.uuid === item.uuid,
+      "Conflicting Marketplace identities.",
+    );
     const folder = localFolder(root, row);
     item.folder = folder;
     const location = join(root, folder);
     await checkDir(root);
-    await checkDir(location);
+    try {
+      await checkDir(location);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      item.missingDirectory = true;
+      item.problem = "Extension directory missing.";
+      return item;
+    }
     const text = await readOptional(join(location, "package.json"));
     check(text, "Missing package.json.");
     const m: unknown = JSON.parse(text);
@@ -165,6 +177,28 @@ export interface Operations {
   missing: string[];
   removals: string[];
 }
+// Apply to All Profiles can leave a gallery registration behind. A broken
+// manifest in an existing directory may still hide a local dependency.
+function superseded(local: Installed, shared: Installed) {
+  return (
+    local.missingDirectory &&
+    !local.protected &&
+    local.origin === "gallery" &&
+    shared.applicationScoped &&
+    shared.verified &&
+    shared.origin === "gallery" &&
+    local.id === shared.id &&
+    local.version !== shared.version &&
+    local.uuid &&
+    /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(local.uuid) &&
+    local.uuid === shared.uuid
+  );
+}
+
+function unverified(item: Installed) {
+  return item.version + " · " + (item.problem ?? "Manifest could not be verified.");
+}
+
 export function operations(
   installed: Inventory,
   global: Inventory,
@@ -194,10 +228,16 @@ export function operations(
     const local = installed.get(id);
     all.set(
       id,
-      local
+      local && !superseded(local, shared)
         ? {
             ...shared,
             verified: local.verified && shared.verified,
+            problem: [
+              !local.verified && "Profile " + unverified(local),
+              !shared.verified && "Default " + unverified(shared),
+            ]
+              .filter(Boolean)
+              .join(" "),
             requires: [...local.requires, ...shared.requires],
             pack: [...local.pack, ...shared.pack],
           }
