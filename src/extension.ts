@@ -253,7 +253,7 @@ export function activate(context: vscode.ExtensionContext) {
     try {
       const outcome = await operate(await desktop(context), { op });
       const label = op === "apply" ? "Apply Definitions" : "Import Current Settings";
-      if (outcome.status === "conflict") await open(op);
+      if (outcome.status === "conflict" || outcome.code === "importReviewRequired") await open(op);
       else if (outcome.status !== "ok") {
         const problem =
           outcome.message ??

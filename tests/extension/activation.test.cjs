@@ -219,6 +219,47 @@ suite("Desktop profiles", () => {
   });
 });
 
+suite("Sync state upgrades", () => {
+  test("an older baseline redirects Import to the manager and allows direct Apply", async () => {
+    const { readFile, writeFile } = require("node:fs/promises");
+    const { join } = require("node:path");
+    const { deflateRawSync, inflateRawSync } = require("node:zlib");
+    const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
+    assert.ok(extension);
+    const api = await extension.activate();
+    const env = await api.environment();
+    assert.match(env.user, /isolated-[^/\\]+[/\\]user-data[/\\]User$/);
+    const path = join(env.user, "profiles", "bb22", "settings.json");
+    const saved = await readFile(path, "utf8");
+    const key = "profileCombination.state";
+    const old = { v: 3, r: [], i: [], m: [], g: [], t: false, d: false, s: [], c: "a".repeat(43) };
+    const data = {
+      [key]: deflateRawSync(JSON.stringify(old)).toString("base64"),
+      "profileCombination.settings": { override: { "editor.fontSize": 18 } },
+      "editor.fontSize": 19,
+    };
+    try {
+      await writeFile(path, JSON.stringify(data));
+      const result = await vscode.commands.executeCommand("profileCombination.import");
+      assert.ok(
+        result &&
+          typeof result === "object" &&
+          "code" in result &&
+          result.code === "importReviewRequired",
+      );
+      assert.equal(api.session().view().mode, "import");
+      assert.match(api.session().view().warnings.join(), /v3.*first import/i);
+      assert.equal(await readFile(path, "utf8"), JSON.stringify(data));
+      await vscode.commands.executeCommand("profileCombination.apply");
+      const next = JSON.parse(await readFile(path, "utf8"));
+      assert.equal(next["editor.fontSize"], 18);
+      assert.equal(JSON.parse(inflateRawSync(Buffer.from(next[key], "base64")).toString()).v, 4);
+    } finally {
+      await writeFile(path, saved);
+    }
+  });
+});
+
 suite("Resource rules in a desktop host", () => {
   test("the host separates application keys and preserves ignored settings through apply and import", async () => {
     const { readFile, writeFile } = require("node:fs/promises");

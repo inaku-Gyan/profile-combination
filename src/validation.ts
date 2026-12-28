@@ -213,7 +213,12 @@ function readiness(snap: Snapshot, report: ReportIssue) {
     if (batch.invalidDependencies.has(id)) continue;
     const p = snap.items.get(id)!.p;
     // Invalid references and files already have precise diagnostics.
-    if (p.problems.length || problem === "A required profile is unavailable.") continue;
+    if (
+      p.problems.length ||
+      snap.items.get(id)?.stateIssue?.message === problem ||
+      problem === "A required profile is unavailable."
+    )
+      continue;
     if (
       ![...snap.items.values()].some(
         (item) => item.p.problems.length && problem.startsWith(item.p.name + ": "),
@@ -324,6 +329,15 @@ export async function validate(
     for (const message of p.problems.slice(initial.get(p)))
       report(p, "error", message, [stateKey], true);
     if (p.sharedSettings) continue; // The same settings file was checked on Default.
+    const stateIssue = snap.items.get(p.id)!.stateIssue;
+    if (stateIssue)
+      report(
+        p,
+        stateIssue.kind === "legacy" ? "warning" : "error",
+        stateIssue.message,
+        [stateKey],
+        true,
+      );
     for (const issue of snap.items.get(p.id)!.issues) {
       const owner = globalKeys.includes(issue.name) ? base : p;
       const options = owner.data[issue.name];

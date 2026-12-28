@@ -228,7 +228,9 @@ export function compare(
   const tracksDefaultSettings =
     usesDefaultSettings && snap.items.get(builtIn)!.p.text !== undefined;
   check(
-    !old?.tracksDefaultSettings || !usesDefaultSettings || tracksDefaultSettings,
+    (!old?.tracksDefaultSettings && !item.stateIssue) ||
+      !usesDefaultSettings ||
+      tracksDefaultSettings,
     "Missing settings file for Default.",
   );
   const def = definition(snap, item);

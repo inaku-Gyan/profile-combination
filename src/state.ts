@@ -12,6 +12,10 @@ import { fingerprint, setting, type Digests, type Units } from "./graph.js";
 import { pathOf, unit } from "./units.js";
 
 export const stateKey = prefix + "state";
+const format = 4;
+export type StateIssue =
+  | { kind: "legacy"; version: number; message: string }
+  | { kind: "future" | "oversized" | "corrupt" | "invalid"; message: string };
 export interface State {
   actual: Digests;
   upstream: Digests;
@@ -67,7 +71,7 @@ export function encode(state: State, actual: Units = new Map()) {
   for (const maxRaw of actual.size ? [0, 40, Infinity] : [0]) {
     const raw = Buffer.from(
       JSON.stringify({
-        v: 4,
+        v: format,
         a: state.tracksSettings,
         r: rows(state, actual, maxRaw),
         i: state.ignore,
@@ -94,11 +98,8 @@ function keys(value: unknown, valid: (x: unknown) => boolean = validKey): string
   );
   return value as string[];
 }
-function unpack(text: unknown): State {
-  check(
-    typeof text === "string" && text.length < 2 * limit && text.length > 0,
-    "Invalid encoding.",
-  );
+function unpack(text: string): unknown {
+  check(text.length > 0, "Invalid encoding.");
   const bytes = Buffer.from(text, "base64");
   check(bytes.toString("base64") === text, "Invalid encoding.");
   // Node returns the engine with info enabled. Its synchronous type only declares Buffer.
@@ -107,10 +108,13 @@ function unpack(text: unknown): State {
     buffer: Buffer;
   };
   check(raw.engine.bytesWritten === bytes.length, "Trailing bytes.");
-  const v: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw.buffer));
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw.buffer));
+}
+
+function parseBaseline(v: unknown): State {
   check(
     object(v) &&
-      v.v === 4 &&
+      v.v === format &&
       typeof v.a === "boolean" &&
       Object.keys(v).length === 10 &&
       typeof v.d === "boolean" &&
@@ -175,13 +179,54 @@ function unpack(text: unknown): State {
   return result;
 }
 
-export function decode(data: Document): State | undefined {
-  if (!Object.hasOwn(data, stateKey)) return;
+// A recognizable older envelope can be replaced, but its rows must never
+// influence comparisons, ownership or the current scope.
+export function readState(data: Document): { state: State | undefined; stateIssue?: StateIssue } {
+  if (!Object.hasOwn(data, stateKey)) return { state: undefined };
+  const text = data[stateKey];
+  const issue = (stateIssue: StateIssue) => ({ state: undefined, stateIssue });
+  const oversized = () =>
+    issue({
+      kind: "oversized",
+      message:
+        "Unreadable or unsupported profileCombination.state. The sync state exceeds the 8 MiB limit. Check the file before continuing.",
+    });
+  if (typeof text !== "string")
+    return issue({
+      kind: "invalid",
+      message:
+        "Unreadable or unsupported profileCombination.state. Expected a Base64 string. Check the file before continuing.",
+    });
+  if (text.length >= 2 * limit) return oversized();
   try {
-    return unpack(data[stateKey]);
-  } catch {
-    throw new Error(
-      "Unreadable or unsupported profileCombination.state. Expected a valid v4 baseline (at most 8 MiB).",
-    );
+    const value = unpack(text);
+    const version = object(value) && value.v;
+    if (typeof version === "number" && Number.isSafeInteger(version) && version > 0) {
+      if (version < format)
+        return issue({
+          kind: "legacy",
+          version,
+          message: `Older profileCombination.state v${version} is unsupported for comparison. Apply definitions to write v${format} or review a first import in Manage Profiles.`,
+        });
+      if (version > format)
+        return issue({
+          kind: "future",
+          message: `Unsupported profileCombination.state v${version}. Update Profile Combination before syncing.`,
+        });
+    }
+    return { state: parseBaseline(value) };
+  } catch (error) {
+    if (object(error) && error.code === "ERR_BUFFER_TOO_LARGE") return oversized();
+    return issue({
+      kind: "corrupt",
+      message:
+        "Damaged or unsupported profileCombination.state. Check the file or rebuild this profile’s sync state in Manage Profiles.",
+    });
   }
+}
+
+export function decode(data: Document): State | undefined {
+  const { state, stateIssue } = readState(data);
+  if (stateIssue) throw new Error(stateIssue.message);
+  return state;
 }

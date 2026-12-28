@@ -19,7 +19,7 @@ export interface Outcome {
   planId?: string;
   plans?: ReturnType<typeof describe>[];
   globalExtensions?: string[];
-  code?: "stalePlan";
+  code?: "stalePlan" | "importReviewRequired";
   results?: Result[];
   warnings?: string[];
   message?: string;
@@ -65,6 +65,19 @@ export async function operate(env: Environment, command: Command): Promise<Outco
           .map(([id, m]) => snap.items.get(id)!.p.name + " · " + m)
           .join("\n"),
       };
+    }
+    if (command.op === "import") {
+      const legacy = batch.plans.filter((p) => p.item.stateIssue?.kind === "legacy");
+      if (legacy.length)
+        return {
+          ...common,
+          status: "blocked",
+          code: "importReviewRequired",
+          message:
+            "Review the first import in Manage Profiles for " +
+            legacy.map((p) => p.item.p.name).join(", ") +
+            ". Older sync state cannot identify local edits.",
+        };
     }
     if (batch.pending)
       return {

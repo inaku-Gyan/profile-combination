@@ -184,16 +184,26 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
   const defs = new Map<string, Definition>();
   const graphs: Graph[] = [];
   for (const [id, item] of snap.items) {
-    const { p } = item;
+    const { p, stateIssue } = item;
+    const legacy = stateIssue?.kind === "legacy";
+    if (legacy && (eligible(item) || (p.config.root && batch.mode === "apply"))) {
+      const action = p.config.root
+        ? "Apply will clear the former target’s state."
+        : batch.mode === "import"
+          ? "Review as a first import. Current values may become personal overrides."
+          : "Apply will replace it with v4 after this profile succeeds.";
+      batch.warnings.push(`${p.name} · Older sync state v${stateIssue.version}. ${action}`);
+    }
     const problems = [
       ...p.problems,
+      !legacy && stateIssue?.message,
       ...item.issues.map((i) => i.message),
       id === builtIn && item.extensionIssue,
     ].filter(Boolean);
     if (problems.length) batch.errors.set(id, problems.join(" "));
     if (!eligible(item)) {
       defs.set(id, definition(snap, item));
-      if (!(p.config.root && item.state && batch.mode === "apply")) continue;
+      if (!(p.config.root && (item.state || legacy) && batch.mode === "apply")) continue;
     }
     if (batch.errors.has(id)) continue;
     try {

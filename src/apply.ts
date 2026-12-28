@@ -254,7 +254,11 @@ export async function saveConfig(
   await locked(env, async () => {
     const current = await snapshot(env);
     verify(snap, current, [id]);
-    const p = current.items.get(id)!.p;
+    const { p, stateIssue } = current.items.get(id)!;
+    check(
+      !stateIssue || stateIssue.kind === "legacy" || stateIssue.kind === "corrupt",
+      stateIssue?.message ?? "Invalid sync state.",
+    );
     writable(p);
     check(
       !next.id || ![...current.items.values()].some((i) => i.p !== p && i.p.config.id === next.id),
@@ -341,7 +345,10 @@ function checkedText(snap: Snapshot, plan: Plan, mode: Batch["mode"]) {
     if (!item.state || fingerprint(item.state) !== fingerprint(state))
       edits.push({ path: [stateKey], value: encode(state, actual) });
   } else {
-    check(p.config.root && mode === "apply" && item.state, "Unexpected root change.");
+    check(
+      p.config.root && mode === "apply" && (item.state || item.stateIssue?.kind === "legacy"),
+      "Unexpected root change.",
+    );
     edits.push({ path: [stateKey], value: undefined });
   }
   const text = patch(p.text!, edits);
@@ -391,8 +398,11 @@ export async function preflight(snap: Snapshot, batch: Batch) {
   const now = await snapshot(snap.env);
   verifyBatch(snap, now);
   const ids = new Set(batch.plans.map((plan) => plan.item.p.id));
-  for (const { p, state } of now.items.values()) {
-    if (role(p) === "target" || (p.config.root && state && batch.mode === "apply"))
+  for (const { p, state, stateIssue } of now.items.values()) {
+    if (
+      role(p) === "target" ||
+      (p.config.root && (state || stateIssue?.kind === "legacy") && batch.mode === "apply")
+    )
       check(ids.has(p.id), "Incomplete profile batch.");
   }
   const texts = new Map<string, string>();

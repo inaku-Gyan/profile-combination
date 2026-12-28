@@ -13,7 +13,7 @@ import {
   type Profile,
 } from "./profiles.js";
 import type { Probe } from "./requirements.js";
-import { decode, type State } from "./state.js";
+import { readState, type State, type StateIssue } from "./state.js";
 import { settings } from "./units.js";
 
 export interface Environment {
@@ -33,6 +33,7 @@ export interface Local {
   ignore: Set<string>;
   issues: RuleIssue[];
   state: State | undefined;
+  stateIssue?: StateIssue;
   installed: Inventory;
   extensionIssue: string;
   skipped: string[];
@@ -98,13 +99,9 @@ export async function readSnapshot(
   for (const p of catalog.profiles.values()) {
     const skipped: string[] = [];
     const raw = settings(p.data, catalog.rules, catalog.shared, skipped);
-    let state: State | undefined;
-    try {
-      if (p.id !== builtIn && !p.sharedSettings) state = decode(p.data);
-    } catch (e) {
-      p.uncertainScope = true;
-      p.problems.push(reason(e));
-    }
+    // State never defines a source edge. Keep its diagnostics separate so
+    // the manager can still resolve identities and draw the saved graph.
+    const baseline = readState(p.id !== builtIn && !p.sharedSettings ? p.data : {});
     if (
       p.text === undefined &&
       !p.sharedSettings &&
@@ -117,7 +114,7 @@ export async function readSnapshot(
       p,
       ignore: effectiveIgnore(catalog, p),
       issues: [],
-      state,
+      ...baseline,
       skipped,
       raw,
       installed: new Map(),
@@ -139,7 +136,9 @@ export async function readSnapshot(
         // A newly created independent profile can have no manifest before its first install.
         check(
           list ||
-            (p.id !== builtIn && !Object.keys(state?.actual ?? {}).some((k) => !k.startsWith("["))),
+            (p.id !== builtIn &&
+              !item.stateIssue &&
+              !Object.keys(item.state?.actual ?? {}).some((k) => !k.startsWith("["))),
           "Cannot verify the installed extensions list for " + p.name + ".",
         );
         item.installed = list ?? new Map();
