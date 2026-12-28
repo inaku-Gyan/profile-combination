@@ -9,6 +9,9 @@ import {
   type ParseError,
 } from "jsonc-parser";
 
+import { isExtension } from "./identifiers.js";
+export { isExtension, extensionId } from "./identifiers.js";
+
 export type Document = Record<string, unknown>;
 export type Reference = { profile: string } | { id: string } | { builtin: "default" };
 export type Source = Reference & { settings: boolean; extensions: boolean };
@@ -27,9 +30,6 @@ export const prefix = "profileCombination.";
 export const language = (s: string) => /^(\[[^\]]+\])+$/.test(s);
 export const settingName = (path: string[]) => path[language(path[0]!) ? 1 : 0];
 export const sharedKey = "workbench.settings.applyToAllProfiles";
-export const extensionId = "inaku-gyan.profile-combination";
-export const isExtension = (s: unknown): s is string =>
-  typeof s === "string" && /^[a-z\d][\w-]*\.[a-z\d][\w-]*$/i.test(s);
 
 export function object(value: unknown): value is Document {
   return typeof value === "object" && value !== null && !Array.isArray(value);

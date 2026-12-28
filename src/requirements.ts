@@ -1,6 +1,6 @@
-import { extensionId } from "./config.js";
+import { extensionId, setting } from "./identifiers.js";
 import type { Installed, Inventory } from "./extensions.js";
-import { setting, type Units } from "./graph.js";
+import type { Units } from "./graph.js";
 
 export type Probes = ReadonlyMap<string, Installed | string>;
 export type Probe = (id: string) => Promise<Installed>;

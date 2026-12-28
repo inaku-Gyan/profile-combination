@@ -4,7 +4,6 @@ import { operations, type Installed, type Operations } from "./extensions.js";
 import {
   fingerprint,
   layers,
-  setting,
   trace,
   type Conflict,
   type Graph,
@@ -232,14 +231,7 @@ function buildBatch(snap: Snapshot, request: Request, repairId?: string): Batch 
         ].filter(Boolean);
         check(!issues.length, profile.name + " · " + issues.join(" "));
         // An upstream target contributes its saved rules, never a pending local import.
-        if (profile.id !== id) {
-          const saved = definition(snap, local);
-          if (resource === "extensions" && profile.sharedExtensions) {
-            saved.own = new Map([...local.raw].filter(([key]) => !setting(key)));
-            saved.remove = new Set();
-          }
-          defs.set(profile.id, saved);
-        }
+        if (profile.id !== id) defs.set(profile.id, definition(snap, local, resource));
       }
       batch.plans.push(build(snap, graph, defs, request, batch));
     } catch (e) {

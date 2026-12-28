@@ -110,7 +110,7 @@ test("the tree offers a next step for the profiles available on this desktop", a
 
   await f.register([...entries, { name: "Work", location: "Work" }]);
   await f.put("Work", sources());
-  expect(await hint()).toContain("Edit definition");
+  expect(await hint()).toContain("Metadata");
   await f.put("Work", sources("Missing"));
   expect(await hint()).toContain("review its configuration");
   await f.put("Work", sources("Base"));

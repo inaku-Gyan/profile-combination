@@ -25,9 +25,9 @@ export function treeHint({ tree, profiles, unmanaged }: View) {
   if (tree.issues.length)
     return "Select the affected profile in the sidebar to review its configuration.";
   if (profiles.some((p) => p.role === "target"))
-    return "Select a target, choose Edit definition and add a source under Sources.";
+    return "Select a target, add a source under Metadata and select Save metadata.";
   if (unmanaged.some((p) => !p.shared && !p.problems.length))
-    return "Select a profile under Unmanaged, choose Use as a target and save the definition. Then choose Edit definition to add a source.";
+    return "Select a profile under Unmanaged, choose Use as a target and save the definition. Then add a source under Metadata.";
   return "Create a profile with its own settings in VS Code, then select Refresh to find it under Unmanaged.";
 }
 

@@ -45,7 +45,7 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
     return node;
   }
 
-  function inventory(p: Profile, global: string[]) {
+  function inventory(p: Profile, global: string[], heading = true) {
     const area = el("section", "inventory");
     const input = el("input");
     input.type = "search";
@@ -92,12 +92,19 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
         list.append(note(query ? "No matching extensions." : "No extensions to show."));
     }
     area.append(
-      div("line heading", el("h3", "", "Extensions"), el("label", "filter", icon("search"), input)),
+      div(
+        "line heading",
+        heading ? el("h3", "", "Extensions") : "",
+        el("label", "filter", icon("search"), input),
+      ),
       list,
     );
     input.oninput = filter;
     filter();
     return area;
   }
-  return { entry, group, inventory };
+  function matches(id: string, query: string) {
+    return id.includes(query) || listings[id]?.name?.toLowerCase().includes(query);
+  }
+  return { entry, group, inventory, matches };
 }

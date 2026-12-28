@@ -2,6 +2,9 @@ import { createHash } from "node:crypto";
 import { check, object, refKey, type Source } from "./config.js";
 import { lookup, role, type Catalog, type Profile } from "./profiles.js";
 
+import { setting } from "./identifiers.js";
+export { setting };
+
 export type Digests = Record<string, string>;
 export type Units = Map<string, unknown>;
 export type Resource = "settings" | "extensions";
@@ -19,9 +22,7 @@ export function fingerprint(value: unknown): string {
   );
   return createHash("sha256").update(canonical).digest("base64url");
 }
-export function setting(key: string) {
-  return key.startsWith("[");
-}
+
 export function digests(units: Units): Digests {
   return Object.fromEntries(
     [...units].map(([key, value]) => [key, setting(key) ? fingerprint(value) : "installed"]),

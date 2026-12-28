@@ -309,3 +309,28 @@ test("extension apply runs without an extra confirmation and verifies dependenci
   expect(decode(await f.get("Work"))?.tracksSettings).toBe(false);
   expect((await f.get("Other"))[stateKey]).toBeUndefined();
 });
+
+test("confirmed settings import can ignore one conflict and keep another as an override", async () => {
+  const f = await fixture({ Work: { x: 22, y: 14, [settings]: { override: { x: 2, y: 4 } } } });
+  const s = await Session.start(f.env);
+  const req = { action: "importSettings", id: "Work" };
+  await s.handle(req, ui);
+  expect(s.view().settingsReview?.rows).toHaveLength(2);
+  const interaction = {
+    ...ui,
+    reviewSettings: async ({ right }: { right: unknown }) => {
+      expect(right).toEqual({ [settings]: { override: { y: 14 }, ignore: ["x"] } });
+      return true;
+    },
+  };
+  await s.handle(
+    { ...req, choices: { [unit("x")]: "ignore", [unit("y")]: "override" } },
+    interaction,
+  );
+  expect(await f.get("Work")).toMatchObject({
+    x: 22,
+    y: 14,
+    [settings]: { override: { y: 14 }, ignore: ["x"] },
+  });
+  expect(decode(await f.get("Work"))?.tracksExtensions).toBe(false);
+});

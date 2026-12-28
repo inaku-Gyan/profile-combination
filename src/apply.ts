@@ -361,6 +361,13 @@ function checkedText(snap: Snapshot, plan: Plan, mode: Batch["mode"]) {
       "This edit would change the ignored setting " + showKey(key) + " in " + p.name + ".",
     );
   }
+  if (plan.graph.resource === "extensions") {
+    const withoutState = (data: Document) => ({ ...data, [stateKey]: undefined });
+    check(
+      isDeepStrictEqual(withoutState(candidate), withoutState(p.data)),
+      "An extension operation cannot edit settings or rules.",
+    );
+  }
   const saved = decode(candidate);
   check(
     state
@@ -611,7 +618,7 @@ export function skippedResults(batch: Batch): Result[] {
       status: "skipped",
       ok: false,
       message:
-        "Skipped entire profile · " +
+        (batch.target ? "Extension update skipped · " : "Skipped entire profile · ") +
         groupedProblems(p.ops.skipped)
           .map(({ ids, reason }) => reason + " Affected: " + ids.join(", "))
           .join(" "),

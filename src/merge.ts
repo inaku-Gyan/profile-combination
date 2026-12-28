@@ -63,9 +63,16 @@ export interface Definition {
   remove: Set<string>;
   pending: Set<string>;
 }
-export function definition(snap: Snapshot, item: Local): Definition {
+export function definition(snap: Snapshot, item: Local, resource?: Resource): Definition {
   const { p, raw } = item;
-  if (role(p) !== "target") return { own: raw, remove: new Set(), pending: new Set() };
+  if (role(p) !== "target" || (p.sharedExtensions && resource === "extensions"))
+    return { own: raw, remove: new Set(), pending: new Set() };
+  if (resource === "extensions")
+    return {
+      own: new Map(p.config.extensions.install.map((id) => [id, true])),
+      remove: new Set(p.config.extensions.remove),
+      pending: new Set(),
+    };
   const own = settings(p.config.settings.override, snap.catalog.rules, snap.catalog.shared);
   for (const id of p.config.extensions.install) own.set(id, true);
   return { own, remove: new Set(listKeys(listOf(p.config, "remove"))), pending: new Set() };

@@ -146,7 +146,7 @@ export function stateNotice(
         notice.append(
           div(
             "",
-            "A first import keeps requirements for missing extensions. Choose Edit definition to change them.",
+            "A first import keeps requirements for missing extensions. Change their rules in the Extensions tab.",
           ),
         );
     } else if (issue.kind === "corrupt")

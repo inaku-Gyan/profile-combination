@@ -1,4 +1,5 @@
 import type { SettingsReview } from "./profileSettings.js";
+import { extensionSources, providedExtensions } from "./profileExtensions.js";
 import { sharedIgnore } from "./ignore.js";
 import { inheritance } from "./inheritance.js";
 import { setting, fingerprint } from "./graph.js";
@@ -37,6 +38,7 @@ export function display(
     globalIgnore: snap.catalog.globalIgnore,
     mergeRules: snap.catalog.rules,
     globalExtensions: [...snap.globalExtensions].sort(),
+    provided: providedExtensions(snap),
     unmanaged: Array.from(snap.catalog.unmanaged?.values() ?? [], (p) => ({
       id: p.id,
       name: p.name,
@@ -47,6 +49,7 @@ export function display(
     })),
     profiles: [...snap.items.values()].map((item) => {
       const { p, state } = item;
+      const inventory = extensionSources(snap, item);
       const roleName = role(p);
       const enabled = scope(p);
       const plan = batch.plans.find((q) => q.item.p.id === p.id);
@@ -67,8 +70,7 @@ export function display(
         if (
           roleName === "target" &&
           !p.sharedExtensions &&
-          state?.actual[key] &&
-          state.upstream[key] &&
+          inventory.sources[key] &&
           !p.config.extensions.install.includes(key)
         )
           inherited.push(key);
@@ -104,6 +106,7 @@ export function display(
         blocked: batch.errors.get(p.id),
         extensionIssue: item.extensionIssue,
         ruleIssues: item.issues.map((i) => i.message),
+        inventory,
         owned,
         inherited,
       };

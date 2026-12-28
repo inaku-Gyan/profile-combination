@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
-import type { Config, Reference, Source } from "./config.js";
+import { Drafts } from "./ui/drafts.js";
+import { profileEditor } from "./ui/profileEditor.js";
 import type { Listings } from "./listings.js";
 import type { CheckProgress } from "./plan.js";
 import { previewProgress } from "./ui/checks.js";
@@ -45,12 +46,9 @@ let checking: ReturnType<typeof previewProgress> | undefined;
 const search = applyFilter();
 let error = "";
 let focusId = "";
-let dirty = false;
-let draft: Config;
-let empty = { settings: false, extensions: false };
+let editor = new Drafts();
+const dirty = () => !!enrollment || editor.dirty.size > 0;
 let include = { settings: false, extensions: false };
-let overrideText: string | undefined;
-let editing = false;
 let treeOpen = true;
 let filter: Filter = "all";
 let disconnectTree: (() => void) | undefined;
@@ -93,7 +91,7 @@ function send(action: string, data: Record<string, unknown> = {}) {
 }
 function setMode(next: Mode, target?: string) {
   if (next === mode) return;
-  if (dirty) {
+  if (dirty()) {
     warn("Save or discard your profile edits before reviewing changes.");
     return;
   }
@@ -119,20 +117,17 @@ function warn(message: string) {
   box.replaceChildren(alertBox(message));
 }
 function scratch() {
-  dirty = true;
-  const save = document.getElementById("save") as HTMLButtonElement | null;
-  if (save) save.disabled = false;
   app.querySelectorAll<HTMLButtonElement>("[data-clean]").forEach((b) => {
     b.disabled = true;
   });
 }
 function cleanOnly(b: HTMLButtonElement) {
   b.dataset.clean = "";
-  b.disabled = dirty;
+  b.disabled = dirty();
   return b;
 }
 function select(p: Candidate) {
-  if (dirty) {
+  if (dirty()) {
     warn("Save or discard your edits before switching profiles.");
     return;
   }
@@ -141,7 +136,7 @@ function select(p: Candidate) {
   selected = p.id;
   treeOpen = false;
   mode = "manage";
-  editing = false;
+  editor = new Drafts();
   error = "";
   render(true);
 }
@@ -201,9 +196,9 @@ function sidebar() {
   const tree = button(
     "",
     () => {
-      if (dirty)
+      if (dirty())
         return warn("Save or discard your definition before opening the inheritance tree.");
-      editing = false;
+      editor = new Drafts();
       treeOpen = true;
       error = "";
       render(true);
@@ -350,175 +345,10 @@ function onboard(p: Candidate) {
   return pane;
 }
 function discard() {
-  dirty = false;
-  editing = false;
+  editor = new Drafts();
   enrollment = undefined;
   error = "";
   render(true);
-}
-function reference(p: Profile): Reference {
-  if (p.builtin) return { builtin: "default" };
-  return p.config.id ? { id: p.config.id } : { profile: p.name };
-}
-function refers(r: Reference, p: Profile) {
-  if ("builtin" in r) return p.builtin;
-  return !p.builtin && ("id" in r ? r.id === p.config.id : p.name === r.profile);
-}
-function editSources(p: Profile) {
-  const list = div("sources");
-  function swap(index: number, direction: number) {
-    const other = index + direction;
-    const a = draft.sources;
-    if (other < 0 || other >= a.length) return;
-    [a[other], a[index]] = [a[index]!, a[other]!];
-    scratch();
-    render();
-  }
-  draft.sources.forEach((s, i) => {
-    const linked = state.profiles.find((x) => refers(s, x));
-    const label = linked?.name ?? "Missing source";
-    const info = "builtin" in s ? "Built-in" : "id" in s ? "ID · " + s.id : "Name · " + s.profile;
-    const row = div("source", tag(String(i + 1)), div("grow", el("strong", "", label), note(info)));
-    for (const k of ["settings", "extensions"] as const) {
-      row.append(
-        checkbox(
-          k === "settings" ? "Settings" : "Extensions",
-          s[k],
-          (checked) => {
-            s[k] = checked;
-            scratch();
-          },
-          k === "extensions" && p.sharedExtensions && !s[k],
-        ),
-      );
-    }
-    const up = button("↑", () => swap(i, -1), "icon", "Move " + label + " up");
-    const down = button("↓", () => swap(i, 1), "icon", "Move " + label + " down");
-    up.disabled = i === 0;
-    down.disabled = i === draft.sources.length - 1;
-    row.append(
-      div(
-        "tools",
-        up,
-        down,
-        button(
-          "×",
-          () => {
-            draft.sources.splice(i, 1);
-            scratch();
-            render();
-          },
-          "icon",
-          "Remove " + label,
-        ),
-      ),
-    );
-    list.append(row);
-  });
-  const options = el("select");
-  options.setAttribute("aria-label", "Available sources");
-  for (const candidate of state.profiles) {
-    if (
-      candidate === p ||
-      candidate.role === "inactive" ||
-      candidate.problems.length ||
-      draft.sources.some((s) => refers(s, candidate))
-    )
-      continue;
-    const option = el(
-      "option",
-      "",
-      candidate.name +
-        (candidate.builtin
-          ? " (built-in)"
-          : candidate.config.id
-            ? " · " + candidate.config.id
-            : ""),
-    );
-    option.value = candidate.id;
-    options.append(option);
-  }
-  const add = button("Add source", () => {
-    const profile = state.profiles.find((n) => n.id === options.value);
-    if (!profile) return;
-    const s: Source = { ...reference(profile), settings: true, extensions: !p.sharedExtensions };
-    draft.sources.push(s);
-    scratch();
-    render();
-  });
-  add.disabled = !options.length;
-  list.append(div("tools", options, add));
-  return list;
-}
-function editRules(kind: "settings" | "extensions", field: "ignore" | "remove" | "install") {
-  const label =
-    field === "install"
-      ? "Required extensions"
-      : field === "ignore"
-        ? "Ignore"
-        : "Remove & block inheritance";
-  const panel = div(
-    "grow",
-    el("h3", "", label),
-    note(
-      field === "ignore"
-        ? "Keep local, even when missing. Apply and import skip these items."
-        : field === "install"
-          ? "Apply installs missing Marketplace extensions. Use publisher.name IDs."
-          : "Remove on apply and block inheritance until this rule is cleared.",
-    ),
-  );
-  const items = field === "install" ? draft.extensions.install : draft[kind][field];
-  for (const [i, entry] of items.entries()) {
-    const name = Array.isArray(entry) ? entry.join(" › ") : entry;
-    panel.append(
-      div(
-        "chip",
-        kind === "extensions" ? extensions.entry(name) : el("code", "grow", name),
-        button(
-          "×",
-          () => {
-            items.splice(i, 1);
-            scratch();
-            render();
-          },
-          "icon",
-          "Clear " + field + " rule for " + name,
-        ),
-      ),
-    );
-  }
-  const input = el("input");
-  input.placeholder = kind === "settings" ? "Setting or JSON path array" : "publisher.extension";
-  input.setAttribute("aria-label", label + " · " + kind);
-  const add = () => {
-    const value = input.value.trim();
-    if (!value) return;
-    if (kind === "settings" && field !== "install" && value.startsWith("[")) {
-      try {
-        const path: unknown = JSON.parse(value);
-        if (
-          !Array.isArray(path) ||
-          !path.length ||
-          !path.every((s) => typeof s === "string" && s.length > 0)
-        )
-          throw new Error();
-        draft.settings[field].push(path);
-      } catch {
-        input.setCustomValidity('Use a path like ["files.exclude","**/*.js"].');
-        input.reportValidity();
-        return;
-      }
-    } else items.push(value);
-    scratch();
-    render();
-  };
-  input.oninput = () => input.setCustomValidity("");
-  input.onkeydown = (e) => {
-    if (e.key === "Enter") add();
-  };
-  panel.append(div("tools", input, button("Add", add, "", "Add " + kind + " " + field + " rule")));
-  return panel;
 }
 function sharedRules(p: Profile) {
   const base = state.profiles.find((profile) => profile.builtin)!;
@@ -561,44 +391,35 @@ function sharedRules(p: Profile) {
 }
 
 function manage(p: Profile) {
-  const heading = profileTitle(p);
-  const panel = el("main", "", heading);
+  const panel = el("main", "profile-page", profileTitle(p));
   const blocked = p.rebuild?.kind === "blocked" ? p.rebuild.message : undefined;
   for (const problem of [...p.problems, ...p.ruleIssues])
-    if (editing || problem !== blocked) panel.append(alertBox(problem));
-  if (p.stateIssue && !editing)
-    panel.append(
-      stateNotice(p, {
-        rebuild: () => send("rebuild", { id: p.id }),
-        preview: (direction) => setMode(direction, p.id),
-        validate: () => inspect("validate"),
-        refresh: () => send("refresh"),
-      }),
-    );
+    if (problem !== blocked) panel.append(alertBox(problem));
+  if (p.stateIssue) {
+    const notice = stateNotice(p, {
+      rebuild: () => send("rebuild", { id: p.id }),
+      preview: (direction) => setMode(direction, p.id),
+      validate: () => inspect("validate"),
+      refresh: () => send("refresh"),
+    });
+    for (const b of notice.querySelectorAll("button")) cleanOnly(b);
+    panel.append(notice);
+  }
   if (
     p.blocked &&
     p.blocked !== p.stateIssue?.message &&
     !p.ruleIssues.length &&
     !p.problems.length
   ) {
-    if (editing || blocked !== p.blocked) panel.append(alertBox(p.blocked));
-    if (!editing && p.blocked.includes("Rebind"))
-      panel.append(button("Review binding", () => send("rebind", { id: p.id, config: p.config })));
-  }
-  if (p.eligible && !editing) {
-    panel.append(
-      note(
-        p.scope.settings || p.scope.extensions
-          ? "Managed resources · " + resources(p.scope)
-          : "No resources selected. Add a source or declare settings or extensions to start managing them.",
-      ),
-    );
-    for (const issue of p.issues) {
-      if (issue.reason === blocked) continue;
-      const group = details("issue-" + p.id + issue.reason, issue.reason, issue.ids.length);
-      for (const id of issue.ids) group.append(el("code", "chip", id));
-      panel.append(group);
-    }
+    if (blocked !== p.blocked) panel.append(alertBox(p.blocked));
+    if (p.blocked.includes("Rebind"))
+      panel.append(
+        cleanOnly(
+          button("Review binding", () =>
+            send("rebind", { id: p.id, config: p.config, part: "metadata" }),
+          ),
+        ),
+      );
   }
   if (p.builtin)
     panel.append(
@@ -612,164 +433,40 @@ function manage(p: Profile) {
     );
   else if (p.sharedExtensions)
     panel.append(note("Extensions are shared with Default. Only settings can be updated."));
-  if (
+  const writable =
     !p.problems.length &&
-    !p.shared &&
     !p.builtin &&
-    (!p.stateIssue || p.stateIssue.kind === "legacy" || p.stateIssue.kind === "corrupt")
-  ) {
-    if (editing) {
-      editDefinition(panel, p);
-      return panel;
-    }
-    heading.lastElementChild!.append(
-      action(
-        "edit",
-        "Edit definition",
-        () => {
-          editing = true;
-          render(true);
-        },
-        p.rebuild?.kind === "different" && p.rebuild.canApply ? "" : "primary",
-      ),
-    );
-  }
-  if (p.config.sources.length) {
-    const strip = div("track");
-    p.config.sources.forEach((s, i) => {
-      if (i) strip.append(icon("arrow"));
-      const link = state.tree.edges.find((e) => e.target === p.id && e.order === i + 1);
-      const source = state.profiles.find((x) => x.id === link?.source);
-      const label =
-        source?.name ?? ("profile" in s ? s.profile : "builtin" in s ? "Default" : s.id);
-      strip.append(
-        div(
-          "line",
-          count(i + 1),
-          source ? button(label, () => select(source), "source-link") : el("strong", "", label),
-          tag(resources(link ?? s)),
-        ),
-      );
+    !p.shared &&
+    (!p.stateIssue || p.stateIssue.kind === "legacy" || p.stateIssue.kind === "corrupt");
+  if (writable) {
+    profileEditor(panel, p, state, editor, extensions, {
+      send,
+      scratch,
+      select,
+      render: () => {
+        error = "";
+        render();
+      },
     });
-    panel.append(
-      div("line section-title", el("h3", "grow", "Sources"), note("Later sources take priority.")),
-      strip,
-    );
-  }
-  panel.append(extensions.inventory(p, state.globalExtensions));
-  if (p.builtin || p.shared) panel.append(sharedRules(p));
-  return panel;
-}
-
-function editDefinition(panel: HTMLElement, p: Profile) {
-  const alias = el("input");
-  alias.placeholder = "Optional";
-  alias.value = draft.id;
-  alias.oninput = () => {
-    draft.id = alias.value;
-    scratch();
-  };
-  panel.append(el("label", "line", "Custom ID", alias));
-  panel.append(
-    checkbox("Read-only root", draft.root, (checked) => {
-      draft.root = checked;
-      scratch();
-      render();
-    }),
-    note(
-      draft.root
-        ? "This profile supplies its current settings and installed extensions. Clear any sources, overrides, requirements and removal rules before saving."
-        : "A target uses ordered sources and local declarations. Save with an empty source list to manage a standalone target.",
-    ),
-  );
-  const overrides = el("textarea", "overrides");
-  overrides.rows = 6;
-  overrides.setAttribute("aria-label", "Setting overrides as JSON");
-  overrides.value = overrideText ?? JSON.stringify(draft.settings.override, null, 2);
-  overrides.oninput = () => {
-    overrides.setCustomValidity("");
-    overrideText = overrides.value;
-    scratch();
-  };
-  panel.append(
-    el(
-      "section",
-      "",
-      el("h3", "", "Sources"),
-      note("Later sources take priority. Local overrides take precedence."),
-      editSources(p),
-    ),
-  );
-  for (const kind of ["settings", "extensions"] as const) {
-    panel.append(
-      el(
-        "section",
-        "",
-        el("h3", "", kind === "settings" ? "Settings" : "Extensions"),
-        ...(kind === "settings"
-          ? [
-              note("Local overrides as a JSON object. Delete an entry to follow its source."),
-              overrides,
-            ]
-          : [editRules(kind, "install")]),
-        div("columns", editRules(kind, "ignore"), editRules(kind, "remove")),
-        ...(!draft.root && !(kind === "extensions" && p.sharedExtensions)
-          ? [
-              checkbox(
-                "Keep managing " + kind + " even with empty declarations",
-                empty[kind],
-                (value) => {
-                  empty[kind] = value;
-                  scratch();
-                },
-              ),
-              note(
-                "Any source, requirement or removal enables this category. With no source or positive requirements, a removal rule or explicit empty declaration clears all managed " +
-                  kind +
-                  " on apply.",
-              ),
-            ]
-          : []),
-      ),
-    );
-  }
-  panel.append(sharedRules(p));
-  const save = button(
-    "Save configuration",
-    () => {
-      try {
-        const value: unknown = JSON.parse(overrides.value);
-        if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
-        draft.settings.override = value as Config["settings"]["override"];
-        send("save", { id: p.id, config: draft, empty });
-      } catch {
-        overrides.setCustomValidity("Enter a JSON object or edit the JSONC file directly.");
-        overrides.reportValidity();
+    if (editor.tab === "extensions")
+      for (const issue of p.issues) {
+        if (issue.reason === blocked) continue;
+        const group = details("issue-" + p.id + issue.reason, issue.reason, issue.ids.length);
+        for (const id of issue.ids) group.append(el("code", "chip", id));
+        panel.append(group);
       }
-    },
-    "primary",
-  );
-  save.id = "save";
-  save.disabled = !dirty;
-  const controls = div(
-    "tools",
-    save,
-    button("Discard", discard),
-    button("Preview apply", () => setMode("apply")),
-    button("Preview import", () => setMode("import")),
-  );
-  panel.append(controls);
-  const plan = state.plans.find((v) => v.id === p.id);
-  if (plan)
-    panel.append(
-      el(
-        "section",
-        "",
-        el("h3", "", "Inheritance"),
-        chain(plan),
-        note("Review current and inherited values in the Apply definitions tab."),
-      ),
+  } else panel.append(extensions.inventory(p, state.globalExtensions));
+  if (p.builtin || p.shared) panel.append(sharedRules(p));
+  else if (writable && editor.tab !== "metadata") {
+    const rules = details(
+      "shared-" + p.id,
+      "Rules from Default",
+      state.globalIgnore[editor.tab].length +
+        (editor.tab === "settings" ? Object.keys(state.mergeRules).length : 0),
     );
+    rules.append(sharedRules(p));
+    panel.append(rules);
+  }
   return panel;
 }
 function chain(plan: Plan) {
@@ -1200,7 +897,7 @@ function render(reset = false) {
   if (!candidate && !profile) {
     selected = "";
     treeOpen = true;
-    editing = false;
+    editor = new Drafts();
   }
   const main = app.querySelector("main");
   const restore = !reset && mode === "apply" && readingPosition(main);
@@ -1226,11 +923,6 @@ function render(reset = false) {
   else if (mode !== "manage") page = review();
   else if (!treeOpen && candidate) page = onboard(candidate);
   else if (!treeOpen && profile) {
-    if (!dirty) {
-      draft = structuredClone(profile.config);
-      empty = { ...profile.explicit };
-      overrideText = undefined;
-    }
     page = manage(profile);
   } else {
     const tree = treePage(
@@ -1311,7 +1003,7 @@ window.addEventListener(
       (!!checking && !checking.received) ||
       !!message.mode ||
       !!requestedMode ||
-      (!!message.view && dirty);
+      (!!message.view && !!enrollment);
     endPreview(false);
     busy = false;
     app.inert = false;
@@ -1337,13 +1029,23 @@ window.addEventListener(
       return;
     }
     if (message.view) {
+      if (
+        message.view.settingsReview?.kind !== "import" ||
+        state?.settingsReview?.kind !== "import"
+      )
+        editor.choices = {};
       state = message.view;
       if (mode !== "manage") mode = state.mode;
-      if (dirty || message.mode) editing = false;
+      if (!message.error && editor.saving) editor.finish(editor.saving);
       enrollment = undefined;
-      dirty = false;
     }
-    if (message.mode === "apply" && message.view && !message.view.prepared) return startPreview();
+    editor.saving = undefined;
+    if (message.mode && dirty()) {
+      mode = "manage";
+      error = "Save or discard your profile edits before reviewing changes.";
+    }
+    if (!dirty() && message.mode === "apply" && message.view && !message.view.prepared)
+      return startPreview();
     if (state) render(reset);
     else if (error) app.replaceChildren(alertBox(error));
     if (error || state?.results.length) window.scrollTo(0, 0);

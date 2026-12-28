@@ -22,9 +22,14 @@ export function settingsPlan(snap: Snapshot, id: string, mode: Direction, choice
   if (choices === undefined) return batch;
   check(mode === "import" && object(choices), "Invalid import choices.");
   const decisions = new Map<string, Selection>();
+  const ignored = new Set<string>();
   for (const row of plan.rows) {
     if (!row.conflict) continue;
     const choice = choices[row.key];
+    if (choice === "ignore" && !row.ignoreProblem) {
+      ignored.add(row.key);
+      continue;
+    }
     check(
       ((choice === "inherit" || choice === "defined") && !row.protectedChild) ||
         (choice === "override" && row.local !== undefined) ||
@@ -33,7 +38,12 @@ export function settingsPlan(snap: Snapshot, id: string, mode: Direction, choice
     );
     decisions.set(row.key, { choice, signature: row.signature });
   }
-  return preview(snap, { target, mode, decisions: new Map([[id, decisions]]) });
+  return preview(snap, {
+    target,
+    mode,
+    decisions: new Map([[id, decisions]]),
+    ignores: new Map([[id, ignored]]),
+  });
 }
 
 export function compareSettings(batch: Batch) {
@@ -45,13 +55,14 @@ export function compareSettings(batch: Batch) {
       .filter((row) =>
         batch.mode === "import" ? row.conflict : !isDeepStrictEqual(row.local, row.defined),
       )
-      .map(({ key, local, defined, upstream, preventRemove, protectedChild }) => ({
+      .map(({ key, local, defined, upstream, preventRemove, protectedChild, ignoreProblem }) => ({
         key,
         label: showKey(key),
         local,
         defined,
         upstream,
         preventRemove,
+        ignoreProblem,
         protectedChild,
       })),
   };
