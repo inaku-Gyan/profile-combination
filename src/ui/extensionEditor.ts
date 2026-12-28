@@ -106,7 +106,16 @@ export function extensionEditor(
     "",
     "Show differences only",
   );
-  toggle.append(profileIcon("filter"), "Differences", count(entries.differences));
+  toggle.append(
+    profileIcon("filter"),
+    el("span", "tool-label", "Differences"),
+    count(entries.differences),
+  );
+  const tools = div(
+    "line extension-tools",
+    menu.actions,
+    div("extension-filters", el("label", "filter", icon("search"), input), toggle),
+  );
   const counts = div("line sync-counts");
   if (entries.missing) counts.append(el("span", "count-missing", entries.missing + " missing"));
   if (entries.removing)
@@ -121,9 +130,6 @@ export function extensionEditor(
     !p.inventory.error
   )
     counts.append(el("span", "muted", "Up to date"));
-  area.append(
-    div("line extension-tools", el("label", "filter", icon("search"), input), toggle, counts),
-  );
   if (p.inventory.error && !p.problems.length && p.inventory.error !== p.blocked)
     area.append(alertBox(p.inventory.error));
   // Protected installations are read-only. A stale local declaration can
@@ -154,7 +160,11 @@ export function extensionEditor(
     const matches = entries.rows.filter(
       (row) => (!editor.differences || row.status) && browser.matches(row.id, query),
     );
-    const update = () => menu.update(matches);
+    const update = () => {
+      // A filter can hide every selected row while selection is still active.
+      list.classList.toggle("has-selection", editor.selectedExtensions.size > 0);
+      menu.update(matches);
+    };
     update();
     // Filtering can replace a group before the browser fires its toggle event.
     list
@@ -232,5 +242,5 @@ export function extensionEditor(
   };
   filter();
   area.append(list);
-  return { area, actions: menu.actions };
+  return { area, tools, counts };
 }

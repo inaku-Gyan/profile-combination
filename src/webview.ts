@@ -52,7 +52,7 @@ const dirty = () => !!enrollment || editor.dirty.size > 0;
 let include = { settings: false, extensions: false };
 let treeOpen = true;
 let filter: Filter = "all";
-let disconnectTree: (() => void) | undefined;
+let disconnectPage: (() => void) | undefined;
 let enrollment: "root" | "target" | undefined;
 const openExtension = (id: string) => inspect("extension", id);
 let extensions = extensionBrowser({}, openExtension);
@@ -892,8 +892,8 @@ function header() {
 }
 
 function render(reset = false) {
-  disconnectTree?.();
-  disconnectTree = undefined;
+  disconnectPage?.();
+  disconnectPage = undefined;
   const candidate = state.unmanaged.find((p) => p.id === selected);
   const profile = state.profiles.find((p) => p.id === selected);
   if (!candidate && !profile) {
@@ -938,10 +938,24 @@ function render(reset = false) {
       },
       () => send("rebuildAll"),
     );
-    disconnectTree = tree.disconnect;
+    disconnectPage = tree.disconnect;
     page = tree.page;
   }
   app.append(div("layout", side, page));
+  // A wrapped toolbar must not cover a focused checkbox or a newly added ID.
+  const toolbar = page.querySelector<HTMLElement>(".section-navigation:has(.extension-tools)");
+  if (toolbar) {
+    const inset = () => {
+      document.documentElement.style.setProperty("--toolbar-height", toolbar.offsetHeight + "px");
+    };
+    inset();
+    const observer = new ResizeObserver(inset);
+    observer.observe(toolbar);
+    disconnectPage = () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty("--toolbar-height");
+    };
+  }
   side.scrollTop = sidePosition;
   if (!reset) page.scrollTop = lastPosition;
   if (restore) restore(page);

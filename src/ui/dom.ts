@@ -132,19 +132,23 @@ export function readingPosition(
   attribute = "data-anchor",
   skip?: ReadonlySet<string>,
 ) {
-  if (!main?.scrollTop) return;
+  if (!main) return;
+  const documentScroll = getComputedStyle(main).overflowY === "visible";
+  if (!(documentScroll ? window.scrollY : main.scrollTop)) return;
   const frame = main.getBoundingClientRect();
   const top =
-    main.querySelector(".section-navigation")?.getBoundingClientRect().bottom ?? frame.top;
+    main.querySelector(".section-navigation")?.getBoundingClientRect().bottom ??
+    Math.max(0, frame.top);
   for (const node of main.querySelectorAll<HTMLElement>("[" + attribute + "]")) {
     const key = node.getAttribute(attribute)!;
     if (skip?.has(key)) continue;
     const rect = node.getBoundingClientRect();
     if (rect.bottom <= top || !rect.height) continue;
-    if (rect.top >= frame.bottom) return;
+    if (rect.top >= Math.min(window.innerHeight, frame.bottom)) return;
     return (page: HTMLElement) => {
       const next = page.querySelector<HTMLElement>("[" + attribute + '="' + CSS.escape(key) + '"]');
-      if (next?.offsetHeight) page.scrollTop += next.getBoundingClientRect().top - rect.top;
+      const scroller = documentScroll ? document.documentElement : page;
+      if (next?.offsetHeight) scroller.scrollTop += next.getBoundingClientRect().top - rect.top;
     };
   }
 }

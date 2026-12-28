@@ -196,7 +196,6 @@ export function profileEditor(
           render();
           if (editor.adding) document.getElementById("extension-id")?.focus();
         }),
-        extensionUI.actions,
       );
       if (!root)
         sync("Apply all extensions", "cloud-download", "applyExtensions", dirty ? "" : "primary");
@@ -215,9 +214,10 @@ export function profileEditor(
       hint.textContent = "Add a source or save a local declaration to manage " + tab + ".";
   }
   header();
+  if (extensionUI) bar.append(extensionUI.counts);
   bar.append(actions);
   const navigation = div("section-navigation", tabs);
-  if (extensionUI) navigation.append(bar);
+  if (extensionUI) navigation.append(bar, extensionUI.tools);
   else section.append(bar);
   section.append(hint);
   panel.append(navigation, section);
