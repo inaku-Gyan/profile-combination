@@ -38,6 +38,7 @@ export function checkbox(
   return el("label", "check", input, text(label));
 }
 const icons = {
+  close: "m5 5 14 14M19 5 5 19",
   display: "M2 4h20v13H2z M8 21h8 M12 17v4",
   validate: "m4 12 5 5L20 6",
   guide: "M3 4q6-2 9 1 3-3 9-1v15q-6-2-9 1-3-3-9-1z M12 5v15",
@@ -68,6 +69,29 @@ export function icon(key: keyof typeof icons) {
   const shape = svg("svg", { class: "glyph", viewBox: "0 0 24 24", "aria-hidden": "true" });
   shape.append(svg("path", { d: icons[key] }));
   return shape;
+}
+
+export function toast(
+  kind: "alert" | "activity" | "success" | "move-result",
+  message: string,
+  onDismiss?: () => void,
+) {
+  const row = el("span", "toast " + kind, el("span", "grow", message));
+  const close = button(
+    "",
+    () => {
+      const next = row.nextElementSibling ?? row.previousElementSibling;
+      row.remove();
+      onDismiss?.();
+      next?.querySelector<HTMLButtonElement>(".dismiss")?.focus({ preventScroll: true });
+    },
+    "icon dismiss",
+    "Dismiss notification",
+  );
+  close.append(icon("close"));
+  close.setAttribute("aria-description", message);
+  row.append(close);
+  return row;
 }
 
 // Use only glyphs from the bundled font, including Codicon aliases such as zap.

@@ -23,6 +23,8 @@ A **source** supplies settings, extension requirements or both. A **target** nam
 
 The top-level **Apply definitions** and **Import current settings** tabs preview every managed target on this desktop, including closed profiles. The corresponding Command Palette and terminal commands run directly when checks pass. [Importing with older sync state](#upgrade-an-older-configuration) requires a review in the manager.
 
+Use **×** at the right of a notification to dismiss it. If you dismiss progress, the operation continues and its final results still appear. You can dismiss each result separately.
+
 ## Work on one profile
 
 In **Manage Profiles**, select a target in the sidebar. This leaves the active VS Code profile unchanged. Use the three tabs under the profile name to edit its definition. A dot marks unsaved changes. Saving or discarding one tab preserves the other drafts, including incomplete JSON.

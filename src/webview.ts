@@ -16,6 +16,7 @@ import {
   text,
   note,
   alertBox,
+  toast,
   tag,
   button,
   action,
@@ -42,6 +43,7 @@ let mode: Mode = "manage";
 let requestedMode: Mode | undefined;
 let previewTarget: string | undefined;
 let busy = false;
+let activityDismissed = false;
 let previewSequence = 0;
 let checking: ReturnType<typeof previewProgress> | undefined;
 const search = applyFilter();
@@ -87,8 +89,12 @@ function send(action: string, data: Record<string, unknown> = {}) {
   if (action === "refresh") editor.selectedExtensions.clear();
   if (action === "refresh" && mode === "apply") return startPreview();
   busy = true;
+  activityDismissed = false;
   app.setAttribute("aria-busy", "true");
-  app.inert = true;
+  // Keep the notification controls available while the host owns the action.
+  app.querySelector(".move-result")?.remove();
+  for (const node of app.querySelectorAll<HTMLElement>(":scope > header, :scope > .layout"))
+    node.inert = true;
   api.postMessage({ action, ...data });
 }
 function setMode(next: Mode, target?: string) {
@@ -114,9 +120,13 @@ function setMode(next: Mode, target?: string) {
   error = "";
   render(true);
 }
+function errorToast(message: string) {
+  return toast("alert", message, () => {
+    error = "";
+  });
+}
 function warn(message: string) {
-  const box = app.querySelector<HTMLElement>("#feedback")!;
-  box.replaceChildren(alertBox(message));
+  app.querySelector("#feedback")!.replaceChildren(errorToast(message));
 }
 function scratch() {
   app.querySelectorAll<HTMLButtonElement>("[data-clean]").forEach((b) => {
@@ -910,13 +920,17 @@ function render(reset = false) {
   const feedback = div("feedback");
   feedback.id = "feedback";
   feedback.setAttribute("role", "alert");
-  if (error) feedback.append(alertBox(error));
+  if (error) feedback.append(errorToast(error));
   app.replaceChildren(header(), feedback);
   if (!checking && state.results.length) {
     const results = div("results");
     results.setAttribute("role", "status");
     for (const r of state.results)
-      results.append(div(r.ok ? "success" : "alert", r.name + " · " + r.message));
+      results.append(
+        toast(r.ok ? "success" : "alert", r.name + " · " + r.message, () => {
+          state.results.splice(state.results.indexOf(r), 1);
+        }),
+      );
     app.append(results);
   }
   const side = sidebar();
@@ -1000,7 +1014,12 @@ window.addEventListener(
   ) => {
     const message = event.data;
     if (message.activity) {
-      app.querySelector("#feedback")?.replaceChildren(div("activity", message.activity));
+      if (busy && !activityDismissed)
+        app.querySelector("#feedback")?.replaceChildren(
+          toast("activity", message.activity, () => {
+            activityDismissed = true;
+          }),
+        );
       return;
     }
     if (message.previewId !== undefined) {
@@ -1022,7 +1041,6 @@ window.addEventListener(
       (!!message.view && !!enrollment);
     endPreview(false);
     busy = false;
-    app.inert = false;
     app.removeAttribute("aria-busy");
     error = message.error ?? "";
     if (message.error || message.mode) previewTarget = undefined;
@@ -1063,7 +1081,11 @@ window.addEventListener(
     if (!dirty() && message.mode === "apply" && message.view && !message.view.prepared)
       return startPreview();
     if (state) render(reset);
-    else if (error) app.replaceChildren(alertBox(error));
+    else if (error)
+      app.replaceChildren(
+        errorToast(error),
+        button("Retry", () => send("ready")),
+      );
     if (error || state?.results.length) window.scrollTo(0, 0);
   },
 );

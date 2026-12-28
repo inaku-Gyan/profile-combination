@@ -1,4 +1,4 @@
-import { button, div, el, profileIcon, readingPosition } from "./dom.js";
+import { button, div, el, profileIcon, readingPosition, toast } from "./dom.js";
 import type { Drafts } from "./drafts.js";
 import { moveRules, ruleMoves, type ExtensionRow, type Rule } from "./extensionRows.js";
 
@@ -75,7 +75,7 @@ export function moveMenu(editor: Drafts, root: boolean, changed: () => void, fil
     "Clear selection",
   );
   clear.append(profileIcon("close"));
-  const result = el("output", "move-result");
+  const result = el("output", "move-feedback");
   const actions = div("extension-selection", menu, hidden, clear, result);
 
   function update(matches: ExtensionRow[]) {
@@ -109,14 +109,14 @@ export function moveMenu(editor: Drafts, root: boolean, changed: () => void, fil
       selected.clear();
       changed();
       restore?.(document.querySelector("main")!);
-      const feedback = document.querySelector(".move-result")!;
-      feedback.textContent =
+      const feedback = toast(
+        "move-result",
         to === "clear"
           ? ids.size + (ids.size === 1 ? " local rule cleared" : " local rules cleared")
-          : ids.size + " moved to " + ruleLabels[to];
-      window.setTimeout(() => {
-        feedback.textContent = "";
-      }, 3500);
+          : ids.size + " moved to " + ruleLabels[to],
+      );
+      document.querySelector(".move-feedback")!.replaceChildren(feedback);
+      window.setTimeout(() => feedback.remove(), 3500);
       document
         .querySelector<HTMLButtonElement>(".section-saves .primary")
         ?.focus({ preventScroll: true });
