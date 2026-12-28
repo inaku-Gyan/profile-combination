@@ -65,7 +65,7 @@ You can also edit Work’s user `settings.json` directly. This example adds a lo
 
 The `ignore` rule lets you toggle the minimap in Work without tracking the change. Each source switch controls only what that source contributes. Later explicit values take priority, and Work’s overrides win.
 
-- **Extensions** — Preview [installs, dependency changes and removals](docs/user-guide.md#extension-requirements) in the manager. Missing packages may download during preview. VSIX installations and globally shared extensions stay under your control.
+- **Extensions** — Review [installs, dependency changes and removals](docs/user-guide.md#extension-requirements) while VS Code checks missing packages in a temporary folder. You can stop the checks and keep reading the preview. VSIX installations and globally shared extensions stay under your control.
 - **Scope** — A source or local declaration enables [strict management of that resource](docs/user-guide.md#choose-what-to-manage). With no extension source or install list, even a single `remove` rule requests removal of **every managed extension**.
 - **Remote windows** — Only desktop profiles change. When VS Code on Windows connects to WSL, you manage Windows profiles.
 - **Privacy** — Leave `profileCombination.state` untouched. It can contain readable settings and [sync across devices](docs/user-guide.md#privacy-and-settings-sync). There is no undo.

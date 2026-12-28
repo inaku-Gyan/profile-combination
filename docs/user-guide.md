@@ -211,9 +211,17 @@ For example, Work declares only `ms-vscode-remote.remote-ssh`. On this desktop, 
 
 Changing this target to `"install": []` with no extension source produces a [warning and a list of all three removals](images/clear-extensions.png). To keep the contents untouched, omit the field and leave the category unmanaged.
 
-Browsing, validation and import work offline. When a package is missing, an Apply preview or execution may contact the Marketplace and download packages into isolated temporary directories. It checks compatibility, package identity, dependencies and installation scope. Preview leaves your profiles and installations untouched. Execution may download the packages again.
+### Review changes during Marketplace checks
 
-During [Marketplace checks](images/check-extensions.png), the manager shows the active extension IDs, elapsed time and completed count. The total can grow as checks reveal dependencies. Choose **Cancel preview**, switch tabs or close the manager to stop checking. **Refresh** starts a new check. After you confirm Apply, the manager shows the current step and runs the changes to completion unless a check or operation fails.
+Open **Apply definitions** in the manager to see local changes immediately. While VS Code checks missing extensions, you can jump to a target, expand its setting changes, search by extension name or ID, and open extension details. Filtering changes only what you see. Confirmation still covers all ready targets.
+
+![Work shows a font size change and a check in progress for Remote SSH. Its installed member is waiting for dependency checks.](images/check-extensions.png)
+
+- **Queued** extensions are waiting for a check. A spinner marks each active check. The footer counts completed checks across all targets. A shared ID is checked once per preview. New dependencies can increase the total.
+- **Awaiting dependency checks** lists installed extensions that a missing package may still require. They do not count toward removals. In the example above, Work already has the SSH configuration editor. It moves to **Keep** when the Remote SSH check identifies it as a member.
+- **Stop checks** keeps the preview open for reading and marks unfinished checks **Not checked**. Choose **Check again** to reread local files and restart the checks. Leaving the Apply tab or closing the manager also stops the checks. You can confirm only after the entire plan is ready.
+
+**What gets downloaded?** To check a missing ID, the desktop VS Code CLI may download the full Marketplace package and install it in a temporary directory. The extension checks the package identity, compatibility, dependencies, pack members and installation scope. A preview leaves your profiles and installed extensions untouched. Execution rechecks the plan and may download packages again. Browsing profiles, validation and import work offline.
 
 If a required package cannot be verified, an uninstall might remove a retained member, or a tool only installs globally, Apply skips **that entire target**, including its settings and baseline. Other targets can continue. Descendants still use the skipped target’s definition when it can be resolved. A configuration error, ambiguous identity or stale preview instead stops the batch before writing.
 
@@ -269,17 +277,22 @@ On a new device, verify local installations before importing. Settings can arriv
 
 Run **Profile Combination: Validate Configuration**. Select an issue in **Problems** to open its location, or open **Output → Profile Combination** for the report. Validation reads unsaved settings visible in the current window. Save manager drafts first if you want them checked. VS Code handles ordinary setting names and value types.
 
-| Symptom                                   | What to check                                                                                                                                                                                  |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A profile is missing from the source list | Declare it as a root or target. Check its exact name, unique ID and any **Check** indicator. Default uses `builtin`.                                                                           |
-| A source was recreated                    | Confirm that the new profile is the one you intend. Use **Review binding** on the target to accept the current direct sources.                                                                 |
-| Changes do not appear                     | Save the file, refresh the manager and check the resource switches. Import changes made directly to a target before applying to its descendants.                                               |
-| Validation reports a blocker              | Save pending user settings edits. Check which operation is affected. [Resolve import conflicts](#resolve-conflicts) in the manager.                                                            |
-| A different branch prevents writing       | Fix all configuration errors in managed profiles. Check for duplicate sources, loops and overlapping rules. Refresh before trying again.                                                       |
-| A write stopped partway through           | Inspect completed, failed and skipped steps. Earlier changes remain. Check actual settings and installations before retrying.                                                                  |
-| Cannot verify dependencies                | Check the named extension’s local manifest and version in the affected profile. One unreadable manifest can block several removals. Repair or reinstall the extension and refresh the preview. |
-| Marketplace check failed                  | Verify the ID, desktop CLI, network and installation scope. Retry the preview. Portable installations may prevent an isolated check.                                                           |
-| VS Code data is unavailable               | Use a desktop window and check the local installation. The extension needs to recognize the desktop profile directory and, for extension changes, the local VS Code CLI.                       |
+| Symptom                                   | What to check                                                                                                                                                            |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A profile is missing from the source list | Declare it as a root or target. Check its exact name, unique ID and any **Check** indicator. Default uses `builtin`.                                                     |
+| A source was recreated                    | Confirm that the new profile is the one you intend. Use **Review binding** on the target to accept the current direct sources.                                           |
+| Changes do not appear                     | Save the file, refresh the manager and check the resource switches. Import changes made directly to a target before applying to its descendants.                         |
+| Validation reports a blocker              | Save pending user settings edits. Check which operation is affected. [Resolve import conflicts](#resolve-conflicts) in the manager.                                      |
+| A different branch prevents writing       | Fix all configuration errors in managed profiles. Check for duplicate sources, loops and overlapping rules. Refresh before trying again.                                 |
+| A write stopped partway through           | Inspect completed, failed and skipped steps. Earlier changes remain. Check actual settings and installations before retrying.                                            |
+| Cannot verify dependencies                | Check the profile and version in the message. One unreadable manifest can block several removals. Repair the installation in VS Code and refresh the preview.            |
+| Check failed                              | Read the reason on the extension row. Check the ID, network, desktop CLI and installation scope. Portable installations may prevent an isolated check.                   |
+| Shared package differs                    | Check the package source. If you trust it, switch to the affected local profile, install it manually in VS Code and refresh the preview.                                 |
+| VS Code data is unavailable               | Use a desktop window and check the local installation. The extension needs to recognize the desktop profile directory and, for extension changes, the local VS Code CLI. |
+
+When you apply an extension to all profiles, an old entry can remain in a profile after VS Code removes its directory. If the verified global package has the same Marketplace identity, the dependency check can use that package. If both versions are present, it checks both. Leave VS Code’s installation records intact.
+
+VS Code may reuse an extension directory across profiles. Before installing into another profile, Profile Combination checks the original package files against the isolated copy. It recognizes specific Pylance index files and a verified Python runtime. An unexpected file, a changed package file or an unrecognized runtime can still block the install.
 
 [Report a problem](https://github.com/inaku-Gyan/profile-combination/issues) with your OS, VS Code version, extension version and steps to reproduce. Use fictional names and values. Omit state and private paths.
 
