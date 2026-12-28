@@ -107,22 +107,3 @@ export function applyFilter() {
     },
   };
 }
-
-// Keep the same visible change (even when it moves between groups) while
-// another profile above it gains a dependency or displays a failure.
-export function readingPosition(main: HTMLElement | null) {
-  if (!main?.scrollTop) return;
-  const top = main.getBoundingClientRect().top;
-  for (const node of main.querySelectorAll<HTMLElement>("[data-anchor]")) {
-    const rect = node.getBoundingClientRect();
-    if (rect.bottom <= top || !rect.height) continue;
-    const key = node.dataset.anchor;
-    return (page: HTMLElement) => {
-      for (const next of page.querySelectorAll<HTMLElement>("[data-anchor]")) {
-        if (next.dataset.anchor !== key || !next.offsetHeight) continue;
-        page.scrollTop += next.getBoundingClientRect().top - rect.top;
-        break;
-      }
-    };
-  }
-}

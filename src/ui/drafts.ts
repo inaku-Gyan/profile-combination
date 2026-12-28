@@ -1,7 +1,7 @@
 import type { Section } from "../apply.js";
 import type { Config } from "../config.js";
 import type { View } from "../review.js";
-import type { Rule } from "./extensionRows.js";
+import type { ExtensionRow, Rule } from "./extensionRows.js";
 
 type Profile = View["profiles"][number];
 export const labels = { metadata: "Metadata", settings: "Settings", extensions: "Extensions" };
@@ -21,6 +21,7 @@ export class Drafts {
   newRule: Rule = "install";
   search = "";
   differences = false;
+  selectedExtensions = new Set<string>();
   scroll: Partial<Record<Section, number>> = {};
   sync(p: Profile) {
     if (!this.config) this.config = structuredClone(p.config);
@@ -43,9 +44,18 @@ export class Drafts {
     this.newID = "";
     this.newRule = "install";
   }
+  retainSelectable(rows: ExtensionRow[]) {
+    if (!this.selectedExtensions.size) return;
+    const available = new Set(rows.filter((r) => r.group !== "Protected").map((r) => r.id));
+    for (const id of this.selectedExtensions)
+      if (!available.has(id)) this.selectedExtensions.delete(id);
+  }
   finish(part: Section) {
     this.dirty.delete(part);
-    if (part === "extensions") this.cancelAdd();
+    if (part === "extensions") {
+      this.cancelAdd();
+      this.selectedExtensions.clear();
+    }
     if (part === "settings") {
       this.choices = {};
       this.settingInput = { ignore: "", remove: "" };

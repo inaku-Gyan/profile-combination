@@ -109,6 +109,10 @@ export function resources(s: { settings: boolean; extensions: boolean }) {
 }
 
 const expanded = new Map<string, boolean>();
+export function rememberExpansion(node: HTMLDetailsElement) {
+  const summary = node.querySelector("summary")!;
+  expanded.set(summary.dataset.group!, node.open);
+}
 export function details(id: string, label: string, size: number, show = false) {
   const node = el("details");
   node.open = expanded.get(id) ?? show;
@@ -116,7 +120,31 @@ export function details(id: string, label: string, size: number, show = false) {
   summary.dataset.group = id;
   node.append(summary);
   node.ontoggle = () => {
-    if (node.isConnected && node.dataset.beforeFilter === undefined) expanded.set(id, node.open);
+    if (node.isConnected && node.dataset.beforeFilter === undefined) rememberExpansion(node);
   };
   return node;
+}
+
+// Preserve a visible row across a full redraw. During batch edits, skip the
+// rows being moved so scrolling doesn't follow them into another group.
+export function readingPosition(
+  main: HTMLElement | null,
+  attribute = "data-anchor",
+  skip?: ReadonlySet<string>,
+) {
+  if (!main?.scrollTop) return;
+  const frame = main.getBoundingClientRect();
+  const top =
+    main.querySelector(".section-navigation")?.getBoundingClientRect().bottom ?? frame.top;
+  for (const node of main.querySelectorAll<HTMLElement>("[" + attribute + "]")) {
+    const key = node.getAttribute(attribute)!;
+    if (skip?.has(key)) continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom <= top || !rect.height) continue;
+    if (rect.top >= frame.bottom) return;
+    return (page: HTMLElement) => {
+      const next = page.querySelector<HTMLElement>("[" + attribute + '="' + CSS.escape(key) + '"]');
+      if (next?.offsetHeight) page.scrollTop += next.getBoundingClientRect().top - rect.top;
+    };
+  }
 }

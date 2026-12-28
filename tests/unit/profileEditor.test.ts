@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { test, expect } from "vite-plus/test";
 import { Session, type View } from "../../src/session.js";
 import { Drafts } from "../../src/ui/drafts.js";
-import { extensionRows, moveRule } from "../../src/ui/extensionRows.js";
+import { extensionRows, moveRules, ruleMoves } from "../../src/ui/extensionRows.js";
 import { fixture, root, source, sources } from "./fixtures.js";
 
 const ext = "profileCombination.extensions";
@@ -25,7 +25,7 @@ test("drafts survive tab switches, discards and independent saves with invalid J
   editor.dirty.add("settings");
   expect(() => editor.payload()).toThrow();
   editor.tab = "extensions";
-  moveRule(editor.config.extensions, "dev.sample", "install");
+  moveRules(editor.config.extensions, new Set(["dev.sample"]), "install");
   editor.dirty.add("extensions");
   expect(editor.payload()).toEqual({
     extensions: { install: ["dev.sample"], remove: [], ignore: [] },
@@ -70,11 +70,11 @@ test("the list uses current sources before a first apply and restores inherited 
     origin: "From Base",
   });
   expect(row("dev.ignore")).toMatchObject({ group: "Ignore", status: "" });
-  moveRule(rules, "dev.missing", "ignore");
-  moveRule(rules, "dev.base", "clear");
+  moveRules(rules, new Set(["dev.missing"]), "ignore");
+  moveRules(rules, new Set(["dev.base"]), "clear");
   expect(row("dev.base")).toMatchObject({ status: "", group: "Inherit", origin: "From Base" });
   expect(row("dev.extra")).toMatchObject({ status: "Extra", group: "Extra" });
-  moveRule(rules, "dev.extra", "install");
+  moveRules(rules, new Set(["dev.extra"]), "install");
   expect(row("dev.extra")).toMatchObject({ status: "", group: "Install" });
   expect(inventory(view).differences).toBe(0);
 });
@@ -105,9 +105,12 @@ test("installed dependency and pack members follow their introducing group and r
       }),
     ]),
   );
-  moveRule(rules, "dev.pack", "install");
+  moveRules(rules, new Set(["dev.pack"]), "install");
   expect(inventory(view).rows.every((r) => r.group === "Install")).toBe(true);
-  moveRule(rules, "dev.dep", "remove");
+  const moves = ruleMoves(rules, new Set(["dev.pack", "dev.dep"]), false);
+  expect(moves.get("install")).toEqual(new Set(["dev.dep"]));
+  expect(moves.get("clear")).toEqual(new Set(["dev.pack"]));
+  moveRules(rules, new Set(["dev.dep"]), "remove");
   expect(inventory(view).rows.find((r) => r.id === "dev.dep")).toMatchObject({ status: "Blocked" });
 });
 test("global, manual and unmanaged installations do not count as removals", async () => {
@@ -127,6 +130,68 @@ test("global, manual and unmanaged installations do not count as removals", asyn
     ]),
   );
   expect(result.differences).toBe(0);
+  const editor = new Drafts();
+  editor.selectedExtensions = new Set(["dev.local", "dev.all", "dev.vsix", "dev.gone"]);
+  editor.retainSelectable(result.rows);
+  expect([...editor.selectedExtensions]).toEqual(["dev.local"]);
+});
+test("mixed selections change only the counted IDs and preserve existing rule order", () => {
+  const rules = {
+    install: ["dev.first", "dev.second", "dev.third"],
+    remove: ["dev.old", "dev.other"],
+    ignore: ["dev.local"],
+  };
+  const selected = new Set(["dev.third", "dev.first", "dev.old", "dev.new", "dev.local"]);
+  const moves = ruleMoves(rules, selected, false);
+  expect([...moves].map(([to, ids]) => [to, ids.size])).toEqual([
+    ["install", 3],
+    ["remove", 4],
+    ["ignore", 4],
+    ["clear", 4],
+  ]);
+  moveRules(rules, moves.get("install")!, "install");
+  expect(rules).toEqual({
+    install: ["dev.first", "dev.second", "dev.third", "dev.old", "dev.new", "dev.local"],
+    remove: ["dev.other"],
+    ignore: [],
+  });
+  const next = ruleMoves(rules, selected, false);
+  expect(next.has("install")).toBe(false);
+  moveRules(rules, next.get("clear")!, "clear");
+  expect(rules).toEqual({ install: ["dev.second"], remove: ["dev.other"], ignore: [] });
+  expect(ruleMoves(rules, selected, false).has("clear")).toBe(false);
+});
+test("root selections can only ignore or clear explicit local rules", () => {
+  const rules = { install: [], remove: [], ignore: ["dev.local"] };
+  expect(ruleMoves(rules, new Set(), true).size).toBe(0);
+  const selected = new Set(["dev.local", "dev.first"]);
+  const moves = ruleMoves(rules, selected, true);
+  expect([...moves.keys()]).toEqual(["ignore", "clear"]);
+  expect(moves.get("ignore")).toEqual(new Set(["dev.first"]));
+  expect(moves.get("clear")).toEqual(new Set(["dev.local"]));
+  moveRules(rules, moves.get("ignore")!, "ignore");
+  expect([...ruleMoves(rules, selected, true).keys()]).toEqual(["clear"]);
+});
+test("checking extensions does not edit a draft and survives unrelated saves and filters", async () => {
+  const f = await fixture({ Work: { ...sources(), [ext]: { install: ["dev.first"] } } });
+  const view = (await Session.start(f.env)).view();
+  const editor = new Drafts();
+  editor.sync(work(view));
+  editor.tab = "extensions";
+  const saved = structuredClone(editor.payload());
+  editor.selectedExtensions.add("dev.first");
+  editor.search = "other";
+  editor.differences = true;
+  editor.tab = "settings";
+  editor.finish("settings");
+  editor.sync(work(view));
+  editor.tab = "extensions";
+  editor.retainSelectable(inventory(view).rows);
+  expect([...editor.selectedExtensions]).toEqual(["dev.first"]);
+  expect(editor.canSync("extensions")).toBe(true);
+  expect(editor.payload()).toEqual(saved);
+  editor.finish("extensions");
+  expect(editor.selectedExtensions.size).toBe(0);
 });
 test("unresolved sources never turn installed tools into confirmed extras", async () => {
   const f = await fixture({

@@ -13,8 +13,9 @@ export const groups = [
   "Unmanaged",
   "Protected",
 ] as const;
-export type Rule = "install" | "remove" | "ignore";
-type ExtensionRow = {
+export const ruleKeys = ["install", "remove", "ignore"] as const;
+export type Rule = (typeof ruleKeys)[number];
+export type ExtensionRow = {
   id: string;
   group: (typeof groups)[number];
   origin: string;
@@ -22,10 +23,32 @@ type ExtensionRow = {
   local: boolean;
 };
 
-export function moveRule(rules: Config["extensions"], id: string, to: Rule | "clear") {
-  for (const key of ["install", "remove", "ignore"] as const)
-    rules[key] = rules[key].filter((key) => key !== id);
-  if (to !== "clear") rules[to].push(id);
+// A dependency can appear in Install without an explicit rule. Compare the
+// declarations themselves so menu counts match the IDs that will change.
+export function ruleMoves(
+  rules: Config["extensions"],
+  selected: ReadonlySet<string>,
+  root: boolean,
+) {
+  const moves = new Map<Rule | "clear", Set<string>>();
+  if (!selected.size) return moves;
+  const clear = new Set<string>();
+  for (const key of ruleKeys) {
+    const add = new Set(selected);
+    for (const id of rules[key]) if (add.delete(id)) clear.add(id);
+    if (add.size && (!root || key === "ignore")) moves.set(key, add);
+  }
+  if (clear.size) moves.set("clear", clear);
+  return moves;
+}
+
+export function moveRules(
+  rules: Config["extensions"],
+  ids: ReadonlySet<string>,
+  to: Rule | "clear",
+) {
+  for (const key of ruleKeys) rules[key] = rules[key].filter((id) => !ids.has(id));
+  if (to !== "clear") rules[to].push(...ids);
 }
 
 export function extensionRows(

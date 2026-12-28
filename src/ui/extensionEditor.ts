@@ -1,13 +1,24 @@
 import { extensionId, isExtension } from "../identifiers.js";
 import type { View } from "../review.js";
-import { button, details, div, el, icon, note, profileIcon, count, alertBox } from "./dom.js";
+import {
+  button,
+  details,
+  div,
+  el,
+  icon,
+  note,
+  profileIcon,
+  count,
+  alertBox,
+  rememberExpansion,
+} from "./dom.js";
 import type { Drafts } from "./drafts.js";
-import { groups, moveRule, type Rule, type extensionRows } from "./extensionRows.js";
+import { groups, moveRules, ruleKeys, type Rule, type extensionRows } from "./extensionRows.js";
+import { groupSelection, moveMenu, ruleLabels } from "./extensionSelection.js";
 import type { extensionBrowser } from "./extensions.js";
 
 type Entries = ReturnType<typeof extensionRows>;
 type Profile = View["profiles"][number];
-const rules = { install: "Install", remove: "Remove", ignore: "Ignore" };
 function option(label: string, value: string) {
   const node = el("option", "", label);
   node.value = value;
@@ -24,14 +35,15 @@ export function extensionEditor(
 ) {
   const area = div("extension-editor");
   const root = p.config.root;
-  const options = root ? (["ignore"] as const) : (["install", "remove", "ignore"] as const);
+  editor.retainSelectable(entries.rows);
+  const menu = moveMenu(editor, root, changed, filter);
   const move = (id: string, rule: Rule | "clear") => {
-    moveRule(editor.config.extensions, id, rule);
+    moveRules(editor.config.extensions, new Set([id]), rule);
     changed();
     const entry = document.querySelector<HTMLElement>('[data-extension="' + CSS.escape(id) + '"]');
     if (entry) {
       entry.closest("details")!.open = true;
-      entry.querySelector("select")?.focus({ preventScroll: true });
+      entry.querySelector("input")?.focus({ preventScroll: true });
       entry.scrollIntoView({ block: "nearest" });
     }
   };
@@ -47,7 +59,8 @@ export function extensionEditor(
     };
     const rule = el("select");
     rule.setAttribute("aria-label", "New extension rule");
-    for (const key of options) rule.append(option(rules[key], key));
+    for (const key of ruleKeys)
+      if (!root || key === "ignore") rule.append(option(ruleLabels[key], key));
     rule.value = root ? "ignore" : editor.newRule;
     rule.onchange = () => {
       editor.newRule = rule.value as Rule;
@@ -117,9 +130,7 @@ export function extensionEditor(
   // still be cleared without changing ownership or touching an installation.
   for (const row of entries.rows) {
     if (row.group !== "Protected" || !row.local) continue;
-    const keys = (Object.keys(rules) as Rule[]).filter((key) =>
-      editor.config.extensions[key].includes(row.id),
-    );
+    const keys = ruleKeys.filter((key) => editor.config.extensions[key].includes(row.id));
     area.append(
       div(
         "line inactive-rule",
@@ -143,6 +154,12 @@ export function extensionEditor(
     const matches = entries.rows.filter(
       (row) => (!editor.differences || row.status) && browser.matches(row.id, query),
     );
+    const update = () => menu.update(matches);
+    update();
+    // Filtering can replace a group before the browser fires its toggle event.
+    list
+      .querySelectorAll<HTMLDetailsElement>("details:has(.extension-rule)")
+      .forEach(rememberExpansion);
     list.replaceChildren();
     for (const group of groups) {
       const rows = matches.filter((r) => r.group === group);
@@ -160,11 +177,21 @@ export function extensionEditor(
       );
       section.classList.add("extension-group");
       const summary = section.querySelector("summary")!;
+      const selection =
+        group !== "Protected"
+          ? groupSelection(name, rows, editor.selectedExtensions, update)
+          : undefined;
+      if (selection) summary.firstChild!.after(el("label", "check extension-check", selection.all));
       const missing = rows.filter((r) => r.status === "Missing").length;
       const removing = rows.filter((r) => r.status === "Extra" || r.status === "To remove").length;
       if (missing) summary.append(el("small", "count-missing", missing + " missing"));
       if (removing) summary.append(el("small", "count-removing", removing + " to remove"));
-      if (!rows.length) section.open = false;
+      // A draft move can temporarily empty a group. Keep its expansion
+      // preference for when the user discards or moves an extension back.
+      if (!rows.length) {
+        section.ontoggle = null;
+        section.open = false;
+      }
       if (group === "Awaiting checks")
         section.append(
           note(
@@ -177,7 +204,7 @@ export function extensionEditor(
             "These local extensions are outside the saved scope. Add a source or save a requirement to manage this category.",
           ),
         );
-      for (const { id, origin, status, local } of rows) {
+      for (const { id, origin, status } of rows) {
         const info = div("line extension-info");
         if (origin) info.append(el("span", "muted", origin));
         if (status)
@@ -191,18 +218,7 @@ export function extensionEditor(
           );
         const row = div("extension-rule", browser.entry(id, info));
         row.dataset.extension = id;
-        if (group !== "Protected") {
-          const select = el("select", "move-rule");
-          select.setAttribute("aria-label", "Move " + id + " to");
-          select.append(option("Move to", ""));
-          for (const key of options)
-            if (!editor.config.extensions[key].includes(id)) select.append(option(rules[key], key));
-          if (local) select.append(option("Clear local rule", "clear"));
-          select.onchange = () => {
-            if (select.value) move(id, select.value as Rule | "clear");
-          };
-          row.append(select);
-        }
+        if (selection) row.prepend(el("label", "check extension-check", selection.items.get(id)!));
         section.append(row);
       }
       list.append(section);
@@ -216,5 +232,5 @@ export function extensionEditor(
   };
   filter();
   area.append(list);
-  return area;
+  return { area, actions: menu.actions };
 }

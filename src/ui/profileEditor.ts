@@ -54,6 +54,10 @@ export function profileEditor(
   const actions = div("section-actions");
   const hint = div("note section-hint");
   const overrides = el("textarea", "overrides");
+  const extensionUI =
+    tab === "extensions" && !shared
+      ? extensionEditor(p, state, editor, entries, extensions, changed)
+      : undefined;
   function save() {
     try {
       const config = editor.payload();
@@ -173,6 +177,10 @@ export function profileEditor(
         cls,
       );
       b.disabled = !ready;
+      if (action === "applyExtensions") {
+        b.title = "Apply all managed extensions, including unchecked and hidden items.";
+        b.setAttribute("aria-description", b.title);
+      }
       actions.append(b);
     }
     if (tab === "settings" && !root) {
@@ -180,7 +188,7 @@ export function profileEditor(
       sync("Apply…", "cloud-download", "applySettings");
       sync("Import…", "cloud-upload", "importSettings");
     }
-    if (tab === "extensions") {
+    if (extensionUI) {
       actions.append(
         tool(editor.adding ? "Cancel" : "Add by ID", editor.adding ? "close" : "add", () => {
           if (editor.adding) editor.cancelAdd();
@@ -188,6 +196,7 @@ export function profileEditor(
           render();
           if (editor.adding) document.getElementById("extension-id")?.focus();
         }),
+        extensionUI.actions,
       );
       if (!root)
         sync("Apply all extensions", "cloud-download", "applyExtensions", dirty ? "" : "primary");
@@ -195,18 +204,23 @@ export function profileEditor(
     if (root)
       hint.textContent =
         "This root supplies its current " + tab + ". Only ignore rules can be changed here.";
-    else if (!editor.canSync(tab))
-      hint.textContent =
-        "Save or discard the " +
-        (editor.dirty.has("metadata") ? "metadata" : tab) +
-        " changes before syncing.";
-    else if (!p.scope[tab])
+    else if (!editor.canSync(tab)) {
+      const pending = editor.dirty.has("metadata")
+        ? "metadata"
+        : tab === "extensions"
+          ? "extension rules"
+          : "settings";
+      hint.textContent = "Save or discard your " + pending + " before syncing.";
+    } else if (!p.scope[tab])
       hint.textContent = "Add a source or save a local declaration to manage " + tab + ".";
   }
   header();
   bar.append(actions);
-  section.append(bar, hint);
-  panel.append(tabs, section);
+  const navigation = div("section-navigation", tabs);
+  if (extensionUI) navigation.append(bar);
+  else section.append(bar);
+  section.append(hint);
+  panel.append(navigation, section);
   if (tab === "metadata") {
     const alias = el("input");
     alias.placeholder = "Optional";
@@ -258,9 +272,7 @@ export function profileEditor(
     const lists = div("columns", editRules("ignore"));
     if (!root) lists.append(editRules("remove"));
     section.append(lists);
-  } else {
-    section.append(extensionEditor(p, state, editor, entries, extensions, changed));
-  }
+  } else if (extensionUI) section.append(extensionUI.area);
   if (!root) {
     const keep = checkbox(
       "Keep managing " + tab + " even with empty declarations",

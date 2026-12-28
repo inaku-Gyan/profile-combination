@@ -4,7 +4,7 @@ import { profileEditor } from "./ui/profileEditor.js";
 import type { Listings } from "./listings.js";
 import type { CheckProgress } from "./plan.js";
 import { previewProgress } from "./ui/checks.js";
-import { applyExtensions, applyFilter, readingPosition } from "./ui/apply.js";
+import { applyExtensions, applyFilter } from "./ui/apply.js";
 import { extensionBrowser } from "./ui/extensions.js";
 import { stateNotice } from "./ui/rebuild.js";
 import { treePage } from "./ui/tree.js";
@@ -21,6 +21,7 @@ import {
   action,
   icon,
   profileIcon,
+  readingPosition,
   checkbox,
   count,
   details,
@@ -83,6 +84,7 @@ function startPreview() {
 }
 function send(action: string, data: Record<string, unknown> = {}) {
   if (busy || (checking && action === "apply")) return;
+  if (action === "refresh") editor.selectedExtensions.clear();
   if (action === "refresh" && mode === "apply") return startPreview();
   busy = true;
   app.setAttribute("aria-busy", "true");
