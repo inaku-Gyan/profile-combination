@@ -34,7 +34,9 @@ test("drafts survive tab switches, discards and independent saves with invalid J
     { action: "save", id: "Work", part: editor.tab, config: editor.payload(), empty: editor.empty },
     ui,
   );
+  editor.newRule = "remove";
   editor.finish(editor.tab);
+  expect(editor.newRule).toBe("install");
   editor.sync(work(session.view()));
   expect(editor.canSync("extensions")).toBe(false);
   expect(editor.config.id).toBe("my-work");

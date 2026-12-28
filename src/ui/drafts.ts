@@ -38,12 +38,14 @@ export class Drafts {
       this.empty.extensions = p.explicit.extensions;
     }
   }
+  cancelAdd() {
+    this.adding = false;
+    this.newID = "";
+    this.newRule = "install";
+  }
   finish(part: Section) {
     this.dirty.delete(part);
-    if (part === "extensions") {
-      this.adding = false;
-      this.newID = "";
-    }
+    if (part === "extensions") this.cancelAdd();
     if (part === "settings") {
       this.choices = {};
       this.settingInput = { ignore: "", remove: "" };

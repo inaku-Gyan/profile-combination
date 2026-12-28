@@ -183,7 +183,8 @@ export function profileEditor(
     if (tab === "extensions") {
       actions.append(
         tool(editor.adding ? "Cancel" : "Add by ID", editor.adding ? "close" : "add", () => {
-          editor.adding = !editor.adding;
+          if (editor.adding) editor.cancelAdd();
+          else editor.adding = true;
           render();
           if (editor.adding) document.getElementById("extension-id")?.focus();
         }),

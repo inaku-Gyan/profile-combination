@@ -69,8 +69,7 @@ export function extensionEditor(
       }
       editor.search = "";
       editor.differences = false;
-      editor.adding = false;
-      editor.newID = "";
+      editor.cancelAdd();
       move(id, rule.value as Rule);
     };
     input.onkeydown = (e) => {
