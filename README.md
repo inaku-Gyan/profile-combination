@@ -50,7 +50,7 @@ In **Manage Profiles**, use [the profile tabs](docs/user-guide.md#work-on-one-pr
 
 To build the tree above, select an unmanaged **Python** profile, choose **Use as a root** and save. In Work, add Python as a second source with only **Extensions** checked. Choose **Save metadata** and open **Inheritance tree** to verify both connections.
 
-In Work’s **Extensions** tab, check one or more extensions across groups and choose **Move to** in the toolbar to change their rules together. Use **Add by ID** for a tool that’s missing from the list. Select **Save rules**.
+In Work’s **Extensions** tab, hover over a row to reveal its checkbox. Select extensions across groups and choose **Move to** on the left above the list to change their rules together. Use **Add by ID** for a tool that’s missing from the list. Select **Save rules**.
 
 **Apply all extensions** covers every managed extension in Work, including unchecked and filtered-out rows. It installs missing requirements and removes extras as soon as the checks pass, without a confirmation prompt. [Review the groups and protection rules](docs/user-guide.md#edit-extension-rules) before applying.
 

@@ -50,11 +50,13 @@ A settings operation checks this target, the sources that supply its settings an
 
 ### Edit extension rules
 
-1. Check the boxes beside one or more extensions, even across groups. Press Space on a focused checkbox to toggle it. The checkbox beside a group name selects or clears all matching rows in that group. A dash means some are selected. Click an extension’s name or icon to open its details.
-2. In the toolbar, choose **Move to** and select **Install**, **Remove**, **Ignore** or **Clear local rules**. The menu shows how many rules each action will change. For example, if two of five selected extensions already have an explicit install rule, **Install (3)** adds the other three. Clearing a rule lets sources and actual installations determine the group again.
+The status beside **Extensions** covers the whole profile. Both toolbar rows stay visible as you scroll. Use the search field and **Differences** on the right to narrow the list. In a narrow window, look for the funnel icon and the difference count.
+
+1. Hover over an extension or a group heading to reveal its checkbox. You can also press Tab to focus a checkbox and Space to toggle it. On devices without hover, checkboxes stay visible. Selecting one extension reveals all available checkboxes across groups. A group checkbox selects or clears all matching rows in that group. A dash means some are selected. Click an extension’s name or icon to open its details.
+2. Choose **Move to** on the left above the list and select **Install**, **Remove**, **Ignore** or **Clear local rules**. The menu shows how many rules each action will change. For example, if two of five selected extensions already have an explicit install rule, **Install (3)** adds the other three. Clearing a rule lets sources and actual installations determine the group again.
 3. Review the draft and choose **Save rules**. Moving clears the selection and keeps your filters and reading position. Saving rules leaves installed extensions unchanged.
 
-**Move to** includes selected rows hidden by search or **Differences**. You can search several times to build a selection. The toolbar shows the total selected and how many the filters hide. Use **×** beside the menu to clear the entire selection. Switching tabs or collapsing groups keeps it. Switching profiles, refreshing, saving or discarding extension rules clears it.
+**Move to** includes selected rows hidden by search or **Differences**. You can search several times to build a selection. Even when all selected rows are hidden, the checkboxes stay visible and the toolbar shows the total selected and how many the filters hide. Use **×** beside the menu to clear the entire selection. Switching tabs or collapsing groups keeps it. Switching profiles, refreshing, saving or discarding extension rules clears it.
 
 Use **Add by ID** to enter a `publisher.extension` ID, including one that is missing. This edits just that ID and keeps your selection. On a root profile you can only add or clear ignore rules.
 
@@ -359,7 +361,7 @@ The manager checks managed settings and installed extensions offline, including 
 
 ![Two profiles can rebuild their sync state. Slidev needs attention because an extension is missing.](images/rebuild-state.png)
 
-Choose **Review differences** to see which settings differ and which extensions are missing or extra. In this example, Slidev inherits `ms-vscode.remote-explorer` from Vue. Choose **Preview Apply** to review the installation, or **Preview Import** to keep local changes. A first import keeps the requirement for the missing extension. To stop inheriting it, open **Extensions**, check **Remote Explorer**, choose **Move to → Remove** in the toolbar and select **Save rules**.
+Choose **Review differences** to see which settings differ and which extensions are missing or extra. In this example, Slidev inherits `ms-vscode.remote-explorer` from Vue. Choose **Preview Apply** to review the installation, or **Preview Import** to keep local changes. A first import keeps the requirement for the missing extension. To stop inheriting it, open **Extensions**, hover over **Remote Explorer** and check its box. Choose **Move to → Remove** and select **Save rules**.
 
 ![Slidev shows the missing extension, its source and shortcuts to both previews.](images/rebuild-differences.png)
 
