@@ -138,6 +138,7 @@ Get-Content -Raw -Encoding UTF8 -LiteralPath $result`;
     "Execute current definitions directly. Apply replaces managed settings, installs missing Marketplace requirements and uninstalls extra managed tools. It skips an entire target when it cannot verify the operation safely. Inspect each result.",
     block("json", '{"op":"import"}'),
     "Import before the first apply on a populated target with the relevant categories enabled, or after editing its settings or installed extensions. On first import, undeclared items matching a source follow it. Other local items become personal requirements. Import updates definitions and comparison data. Apply separately to update descendants.",
+    "If validation reports older sync state, leave `profileCombination.state` in place. Preview Apply if the definitions should win. A successful apply writes new state for each completed target. To keep local edits, review Import in Manage Profiles. Terminal import returns `blocked` with code `importReviewRequired` until that state is replaced. Do not retry with force.",
     '**Only import accepts `"force": true`.** It affects every managed target and can pin stale inherited values as overrides even on another branch. Neither operation bypasses configuration or extension safeguards. There is no rollback. The readable Base64 baseline may sync across devices even when individual settings are excluded.',
     "## Windows PowerShell",
     block("powershell", ps),

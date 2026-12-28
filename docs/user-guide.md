@@ -21,7 +21,7 @@ A **source** supplies settings, extension requirements or both. A **target** nam
 4. [Import existing content](#keep-existing-settings) if Work has settings you want to keep. This example leaves its extensions alone. Open the **Apply definitions** tab. Review all targets and confirm the changes.
 5. Inspect Work’s user settings. If Default sets `editor.fontSize` to `16`, Work now contains `"editor.fontSize": 16`. The relationship stays in `profileCombination.sources`.
 
-**Every apply or import covers all managed targets on this desktop**, including profiles with no open window. The manager previews the operation and asks for confirmation. The corresponding Command Palette commands and terminal requests run directly when the checks pass. Choosing a profile in the manager leaves the active VS Code profile unchanged.
+**Every apply or import covers all managed targets on this desktop**, including profiles with no open window. The manager previews the operation and asks for confirmation. The corresponding Command Palette commands and terminal requests run directly when the checks pass. [Importing with older sync state](#upgrade-an-older-configuration) requires a review in the manager. Choosing a profile in the manager leaves the active VS Code profile unchanged.
 
 ## Choose what to manage
 
@@ -251,7 +251,9 @@ The script writes a request to a new directory, passes its random ID to VS Code 
 
 Each call needs a new UUID. Send `preview` and `planId` in separate calls. The preview omits raw setting values and the comparison state. A `partial` preview has skipped profiles. A `partial` execution can also mean a write failed after earlier changes succeeded. Read each result before continuing. Never automatically retry a write with an unknown outcome.
 
-**Remote windows still manage the local desktop.** A Windows client connected to WSL manages Windows profiles and extensions. Use the WSL script to reach that Windows client. For SSH and containers, run the script from a local desktop terminal. Server installations stay untouched.
+If import returns `blocked` with `code` set to `importReviewRequired`, open **Manage Profiles → Import current settings**. [Older sync state](#upgrade-an-older-configuration) cannot tell which edits were local. Even a forced terminal import requires this review.
+
+**Remote windows still manage the local desktop.** A Windows client connected to WSL manages Windows profiles and extensions. Use the WSL script to reach that Windows client. For SSH and containers, run the desktop script from a local terminal. Server installations stay untouched.
 
 ## Privacy and Settings Sync
 
@@ -281,6 +283,16 @@ Run **Profile Combination: Validate Configuration**. Select an issue in **Proble
 
 ## Upgrade an older configuration
 
-This build uses **version 4 comparison state**. The published 1.0.0 release used version 3. Older state formats have no automatic migration. Validation rejects an incompatible or damaged state. Force cannot bypass that check.
+This build uses **v4** sync state. The published 1.0.0 release wrote **v3**. If validation reports an older version, **leave `profileCombination.state` in place**. You can still follow verified links in the inheritance tree. Back up your user settings and extension lists, then choose what to keep in **Manage Profiles**.
 
-Back up user settings and installed extension lists before changing any baseline. If you deliberately want a fresh baseline, remove only the incompatible `profileCombination.state` field after backing it up. Review the definition and the managed resource switches, then validate and preview **Import current settings**. Preserve any explicit personal requirements. Preview **Apply definitions** and check every removal before confirming. Leave the new generated state untouched.
+| What you want to keep                         | What to do                                                                                                                                                                                                     |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The saved definitions                         | Preview **Apply definitions**. Review settings, installations and removals across all targets. Confirm to apply the definitions and write v4 for each successful target. Skipped targets keep their old state. |
+| The current settings and installed extensions | Review **Import current settings** as a [first import](#keep-existing-settings). Older data cannot identify your local edits. Check which values will become overrides before confirming.                      |
+| Both, because they already agree              | Choose **Rebuild Sync State** on the **Inheritance tree** for older targets, or open one target to rebuild just its state. Review the names and skipped profiles before confirming.                            |
+
+![The inheritance tree keeps the links visible and offers Rebuild Sync State for three profiles with v3 state](images/rebuild-state.png)
+
+Rebuild checks the managed settings and installed extensions offline, including required dependencies and pack members. It only replaces `profileCombination.state`. Definitions, ordinary settings, installed extensions and local source bindings stay untouched. For example, if the definition calls for a missing extension, rebuild reports its ID and skips that target. Use Apply to install it.
+
+If the state string is damaged, open the affected target to try a **single** rebuild. If its content differs, review the reported paths and extension IDs and resolve the differences first. For a newer state version, update Profile Combination. For an oversized state, malformed settings file or unresolved source, fix the reported problem before continuing. Run **Validate Configuration** again to check the result.

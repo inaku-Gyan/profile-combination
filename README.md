@@ -42,7 +42,7 @@ Under **Manage → Work → Open JSON**, look for `"editor.fontSize": 16` and `"
 | You changed a target’s ordinary settings or installed or removed an extension there. | **Import Current Settings** records those edits in the target’s definition. Apply separately to update its descendants. |
 | You want to check the configuration without writing.                                 | **Validate Configuration** lists issues in **Problems** and the **Profile Combination** output channel.                 |
 
-The **Manage Profiles** tabs let you preview first. **Apply Definitions** and **Import Current Settings** in the Command Palette run immediately when checks pass. Saving a file or switching profiles never starts a sync.
+Use **Manage Profiles** to preview changes. The Command Palette runs **Apply Definitions** and **Import Current Settings** directly when checks pass. If you see [older sync state](docs/user-guide.md#upgrade-an-older-configuration), you can still apply. Import opens a review first. Saving a file or switching profiles never starts a sync.
 
 ## Combine two sources
 
