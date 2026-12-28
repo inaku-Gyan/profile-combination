@@ -17,7 +17,7 @@ Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensi
 
 **Default is an optional, read-only source.** Add it to each profile that should follow it, or inherit through another profile that already does. Default needs no setup.
 
-> **Preview before applying.** This build installs missing Marketplace extensions, uninstalls extras and overwrites local changes in managed settings. To keep changes you made in VS Code, import them first. The commands affect every managed target, including closed profiles.
+> **Check the scope before applying.** A profile’s Settings and Extensions tabs update that profile only. The top-level Apply and Import tabs, Command Palette commands and terminal requests cover every managed target, including closed profiles. Import local changes you want to keep before applying.
 
 Create an empty **Work** profile with independent settings in the [VS Code Profiles editor](https://code.visualstudio.com/docs/configure/profiles#_create-a-profile). If Work already has settings or extensions, [import them before applying](docs/user-guide.md#keep-existing-settings).
 
@@ -25,12 +25,14 @@ Suppose Default has `"editor.fontSize": 16`. Work will inherit all eligible sett
 
 1. In a window with the extension enabled, run **Profile Combination: Manage Profiles**.
 2. Select **Work** under **Unmanaged**, choose **Use as a target**, leave both initialization options unchecked for this empty profile, then select **Save definition**.
-3. Select **Edit definition**. Under **Sources**, choose **Default (built-in)** and click **Add source**. Keep **Settings** checked and clear **Extensions**.
-4. In the local overrides box, enter `{ "editor.tabSize": 2 }`. Scroll down and select **Save configuration**. This saves the relationship. Work’s current settings stay unchanged.
+3. In Work’s **Metadata** tab, choose **Default (built-in)** under **Sources** and click **Add source**. Keep **Settings** checked, clear **Extensions** and select **Save metadata**.
 
-![Work’s definition editor with Default selected for settings only, the Add source button and a local tab size of 2.](docs/images/edit-definition.png)
+   ![Work inherits settings from Default. Each source has its own Settings and Extensions switches.](docs/images/profile-metadata.png)
 
-Open **Apply definitions** in the manager. Check the current and proposed values, then select **Apply definitions** at the bottom and confirm. Work’s extensions stay untouched because you only enabled settings.
+4. In **Settings**, enter `{ "editor.tabSize": 2 }` in the local overrides box and select **Save settings**. Saving a definition leaves Work’s current values unchanged.
+5. Choose **Validate** next to **Settings** to compare the current values with the saved definition. Choose **Apply…** to review Work’s settings in VS Code’s diff editor. Click the check mark in the editor title to confirm or close the diff to cancel.
+
+![Work’s Settings tab with the local tab size, rule lists and controls for saving, validating, applying and importing.](docs/images/profile-settings.png)
 
 Under **Manage → Work → Open JSON**, look for `"editor.fontSize": 16` and `"editor.tabSize": 2`. Change Default’s font size to `18`, refresh the manager and apply again. Work follows it to `18` and keeps its tab size of `2`.
 
@@ -42,11 +44,13 @@ Under **Manage → Work → Open JSON**, look for `"editor.fontSize": 16` and `"
 | You changed a target’s ordinary settings or installed or removed an extension there. | **Import Current Settings** records those edits in the target’s definition. Apply separately to update its descendants. |
 | You want to check the configuration without writing.                                 | **Validate Configuration** lists issues in **Problems** and the **Profile Combination** output channel.                 |
 
-Use **Manage Profiles** to preview changes. The Command Palette runs **Apply Definitions** and **Import Current Settings** directly when checks pass. If you see [older sync state](docs/user-guide.md#upgrade-an-older-configuration), you can still apply. Import opens a review first. Saving a file or switching profiles never starts a sync.
+In **Manage Profiles**, use [the profile tabs](docs/user-guide.md#work-on-one-profile) for a single resource or the top-level tabs for a batch preview. The Command Palette runs **Apply Definitions** and **Import Current Settings** directly when checks pass. If you see [older sync state](docs/user-guide.md#upgrade-an-older-configuration), you can still apply. Import opens a review first. Saving a file or switching profiles never starts a sync.
 
 ## Combine two sources
 
-To build the tree above, select an unmanaged **Python** profile, choose **Use as a root** and save. In Work, add Python as a second source with only **Extensions** checked. Save and open **Inheritance tree** to verify both connections. If Work already has extra tools you want to keep, import them before you apply.
+To build the tree above, select an unmanaged **Python** profile, choose **Use as a root** and save. In Work, add Python as a second source with only **Extensions** checked. Choose **Save metadata** and open **Inheritance tree** to verify both connections.
+
+In Work’s **Extensions** tab, use **Move to** to change a rule or **Add by ID** to declare a tool. Select **Save rules**. **Apply all extensions** installs missing requirements and removes extras as soon as the checks pass, without a confirmation prompt. It includes rows hidden by filters. [Review the groups and protection rules](docs/user-guide.md#edit-extension-rules) before applying.
 
 You can also edit Work’s user `settings.json` directly. This example adds a local exception for the minimap.
 
@@ -65,7 +69,7 @@ You can also edit Work’s user `settings.json` directly. This example adds a lo
 
 The `ignore` rule lets you toggle the minimap in Work without tracking the change. Each source switch controls only what that source contributes. Later explicit values take priority, and Work’s overrides win.
 
-- **Extensions** — Review [installs, dependency changes and removals](docs/user-guide.md#extension-requirements) while VS Code checks missing packages in a temporary folder. You can stop the checks and keep reading the preview. VSIX installations and globally shared extensions stay under your control.
+- **Batch preview** — Review [installs, dependency changes and removals](docs/user-guide.md#extension-requirements) while VS Code checks missing packages in a temporary folder. You can stop the checks and keep reading the preview. VSIX installations and globally shared extensions stay under your control.
 - **Scope** — A source or local declaration enables [strict management of that resource](docs/user-guide.md#choose-what-to-manage). With no extension source or install list, even a single `remove` rule requests removal of **every managed extension**.
 - **Remote windows** — Only desktop profiles change. When VS Code on Windows connects to WSL, you manage Windows profiles.
 - **Privacy** — Leave `profileCombination.state` untouched. It can contain readable settings and [sync across devices](docs/user-guide.md#privacy-and-settings-sync). There is no undo.

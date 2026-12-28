@@ -21,11 +21,54 @@ A **source** supplies settings, extension requirements or both. A **target** nam
 4. [Import existing content](#keep-existing-settings) if Work has settings you want to keep. This example leaves its extensions alone. Open the **Apply definitions** tab. Review all targets and confirm the changes.
 5. Inspect Work’s user settings. If Default sets `editor.fontSize` to `16`, Work now contains `"editor.fontSize": 16`. The relationship stays in `profileCombination.sources`.
 
-**Every apply or import covers all managed targets on this desktop**, including profiles with no open window. The manager previews the operation and asks for confirmation. The corresponding Command Palette commands and terminal requests run directly when the checks pass. [Importing with older sync state](#upgrade-an-older-configuration) requires a review in the manager. Choosing a profile in the manager leaves the active VS Code profile unchanged.
+The top-level **Apply definitions** and **Import current settings** tabs preview every managed target on this desktop, including closed profiles. The corresponding Command Palette and terminal commands run directly when checks pass. [Importing with older sync state](#upgrade-an-older-configuration) requires a review in the manager.
+
+## Work on one profile
+
+In **Manage Profiles**, select a target in the sidebar. This leaves the active VS Code profile unchanged. Use the three tabs under the profile name to edit its definition. A dot marks unsaved changes. Saving or discarding one tab preserves the other drafts, including incomplete JSON.
+
+- **Metadata** controls the custom ID, root role and [ordered sources](#names-ids-and-order). Use **Save metadata** after changing a source or its resource switches.
+- **Settings** contains the local overrides JSON object, ignored paths and removal rules. **Save settings** changes the definition only. Delete a local override to follow a source again.
+- **Extensions** shows current requirements and actual installations together. [Edit extension rules](#edit-extension-rules) and save them separately from installing or removing tools.
+
+Save or discard the metadata and the current tab’s edits before syncing. For example, a draft extension rule can stay open while you apply settings. Handle pending edits before refreshing or switching profiles.
+
+### Check, apply or import settings
+
+**Validate** in the Settings heading compares current managed values with the saved definition, including inherited values. It lists missing, extra and changed paths without writing. The **Validate** button at the top of the manager runs configuration diagnostics for the whole desktop.
+
+![Work’s validation results compare a changed font size and two missing settings with the saved definition.](images/profile-validation.png)
+
+| Action      | Left side of the diff                              | Right side of the diff                               |
+| ----------- | -------------------------------------------------- | ---------------------------------------------------- |
+| **Apply…**  | Current managed settings                           | Managed settings after applying the saved definition |
+| **Import…** | Existing local `profileCombination.settings` rules | Local rules after importing this profile’s edits     |
+
+For an import conflict, choose a resolution for each row in **Settings**, then select **Import…** again. In the read-only VS Code diff, use **Confirm Settings Changes** (the check mark) in the editor title to write. **Cancel Settings Changes** or closing the diff leaves the profile untouched. If a file or source changes during review, refresh and review again.
+
+A settings operation checks this target, the sources that supply its settings and applicable global rules. It reads a root’s current values and an upstream target’s saved definition. It leaves unrelated branches, extensions and their comparison data alone. Missing extensions do not block settings. Only the selected profile imports local edits. Apply separately to update downstream targets.
+
+### Edit extension rules
+
+Use **Add by ID** to enter a `publisher.extension` ID, including one that is missing. Use **Move to** on a row to select **Install**, **Remove** or **Ignore**. **Clear local rule** lets the sources and the installation list determine the group again. Choose **Save rules** to save the draft. This leaves installed extensions unchanged.
+
+| Group       | Meaning                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------ |
+| **Inherit** | A source supplies the requirement. **Missing** marks an extension that needs installation. |
+| **Install** | The profile requires this extension locally. Missing tools stay in the group.              |
+| **Remove**  | A local removal blocks inheritance. **To remove** marks a copy still installed.            |
+| **Ignore**  | Keep the local state, including an absent extension.                                       |
+| **Extra**   | The managed installation has no remaining requirement. Applying removes it.                |
+
+Dependencies and pack members appear with the tool that brings them in. **Awaiting checks** holds possible extras while a missing package could still require them. The collapsed **Protected** list includes globally provided and manually installed extensions. Clearing an inactive local rule leaves the protected installation untouched.
+
+![Work’s Extensions tab shows missing requirements, an installed removal, an ignored tool and an extension awaiting dependency checks.](images/profile-extensions.png)
+
+**Apply all extensions** runs the [installation and removal checks](#extension-requirements) and immediately installs and uninstalls tools in the selected profile when safe. There is no second prompt. Searching by name or ID, selecting **Differences** or collapsing a group only changes what you see. The action covers the full managed extension list, leaving settings and other profiles unchanged.
 
 ## Choose what to manage
 
-Apply and import use the same scope. Each target manages **settings and extensions independently**. Check the resource switches on its direct sources and the fields actually present in its user JSON.
+Each target manages **settings and extensions independently**. Check the resource switches on its direct sources and the fields actually present in its user JSON.
 
 | Resource   | A source enables it with | Local fields that also enable it            |
 | ---------- | ------------------------ | ------------------------------------------- |
@@ -88,7 +131,7 @@ Each entry in `profileCombination.sources` needs **one** reference and **both** 
 
 List a source only once per target. Use distinct names even with IDs. If a source was deleted and recreated, verify its identity before using **Review binding**. A missing ID never falls back to a display name.
 
-In **Edit definition → Sources**, use the arrows to reorder sources. Later explicit values win, then the target’s local choices take priority. A shared ancestor contributes once per resource. For example, Frontend and Backend both inherit a font size of `14` from Base. Frontend sets `16` and Backend keeps following Base. A target that lists Frontend then Backend gets `16`.
+In **Metadata → Sources**, use the arrows to reorder sources, then select **Save metadata**. Later explicit values win, then the target’s local choices take priority. A shared ancestor contributes once per resource. For example, Frontend and Backend both inherit a font size of `14` from Base. Frontend sets `16` and Backend keeps following Base. A target that lists Frontend then Backend gets `16`.
 
 **Manage Profiles** opens on **Inheritance tree** with **All** selected. If the manager is already open, the command brings it back with your current view and edits intact. Close the tab and reopen it to start on the full tree again.
 
@@ -98,7 +141,7 @@ Filter by **Settings** or **Extensions** to trace the saved relationships. The n
 
 Removing a source can leave a target without a previously inherited item. Preview apply to check what would disappear. If you remove the last source for a resource and omit its local declarations, management of that category ends and its current contents stay in place.
 
-To turn a target into a root, clear its sources, overrides, install requirements and removal rules. Keep any ID and ignore lists. Enable **Read-only root** and save. The next apply clears the old comparison data and keeps the current settings and installed extensions. If you later switch back to a target, import any existing content before applying.
+To turn a target into a root, clear and save its overrides, install requirements and removal rules in their respective tabs. Keep any ID and ignore lists. In **Metadata**, clear the sources, enable **Read-only root** and save. The next batch apply clears the old comparison data and keeps the current settings and installed extensions. If you later switch back to a target, import any existing content before applying.
 
 ## Configuration reference
 
@@ -241,9 +284,9 @@ Suppose Work inherited `editor.fontSize` at `14`. Default now supplies `16`, and
 | **Remove & block inheritance** | Remove the user setting on apply and block future inheritance. VS Code may still get a value from another scope. |
 | **Ignore**                     | Leave `18` in place and stop tracking Work’s value.                                                              |
 
-Resolve the upstream profile first. The preview updates affected descendants. Check the proposed definition changes, then confirm. Preview **Apply definitions** separately to check actual installations and removals. Canceling a preview leaves files unchanged.
+In the batch import preview, resolve the upstream profile first. The preview updates affected descendants. Check the proposed definition changes, then confirm. Preview **Apply definitions** separately to check actual installations and removals. Canceling a preview leaves files unchanged.
 
-**Only import supports force. It affects every managed target.** Forced import treats the current contents as authoritative. If another target still has the old inherited `14`, forced import can pin it to `14` as a local override. Force still respects identity, sharing, ignore and uninstall safeguards. There is no automatic rollback.
+**Only batch import supports force. It affects every managed target.** Forced import treats the current contents as authoritative. If another target still has the old inherited `14`, forced import can pin it to `14` as a local override. Force still respects identity, sharing, ignore and uninstall safeguards. There is no automatic rollback.
 
 ## Use a terminal or an agent
 
@@ -283,7 +326,7 @@ Run **Profile Combination: Validate Configuration**. Select an issue in **Proble
 | A source was recreated                    | Confirm that the new profile is the one you intend. Use **Review binding** on the target to accept the current direct sources.                                           |
 | Changes do not appear                     | Save the file, refresh the manager and check the resource switches. Import changes made directly to a target before applying to its descendants.                         |
 | Validation reports a blocker              | Save pending user settings edits. Check which operation is affected. [Resolve import conflicts](#resolve-conflicts) in the manager.                                      |
-| A different branch prevents writing       | Fix all configuration errors in managed profiles. Check for duplicate sources, loops and overlapping rules. Refresh before trying again.                                 |
+| A different branch prevents writing       | Use a profile tab to sync one resource independently. For a batch, fix configuration errors across all managed profiles and refresh.                                     |
 | A write stopped partway through           | Inspect completed, failed and skipped steps. Earlier changes remain. Check actual settings and installations before retrying.                                            |
 | Cannot verify dependencies                | Check the profile and version in the message. One unreadable manifest can block several removals. Repair the installation in VS Code and refresh the preview.            |
 | Check failed                              | Read the reason on the extension row. Check the ID, network, desktop CLI and installation scope. Portable installations may prevent an isolated check.                   |
@@ -310,7 +353,7 @@ The manager checks managed settings and installed extensions offline, including 
 
 ![Two profiles can rebuild their sync state. Slidev needs attention because an extension is missing.](images/rebuild-state.png)
 
-Choose **Review differences** to see which settings differ and which extensions are missing or extra. In this example, Slidev inherits `ms-vscode.remote-explorer` from Vue. Choose **Preview Apply** to review the installation, or **Preview Import** to keep local changes. A first import keeps the requirement for the missing extension. To stop inheriting it, choose **Edit definition** and add its ID under **Extensions → Remove & block inheritance**.
+Choose **Review differences** to see which settings differ and which extensions are missing or extra. In this example, Slidev inherits `ms-vscode.remote-explorer` from Vue. Choose **Preview Apply** to review the installation, or **Preview Import** to keep local changes. A first import keeps the requirement for the missing extension. To stop inheriting it, open **Extensions**, choose **Move to → Remove** on that row and select **Save rules**.
 
 ![Slidev shows the missing extension, its source and shortcuts to both previews.](images/rebuild-differences.png)
 
