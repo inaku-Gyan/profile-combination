@@ -93,6 +93,7 @@ export function treePage(
   select: (p: Profile) => void,
   filter: Filter,
   change: (f: Filter) => void,
+  rebuild: () => void,
 ) {
   const { tree } = state;
   const profiles = new Map(state.profiles.map((p) => [p.id, p]));
@@ -114,6 +115,38 @@ export function treePage(
     div("line heading", el("h2", "", "Inheritance tree"), options),
     note(treeHint(state)),
   );
+  const older = state.profiles.filter((p) => p.stateIssue?.kind === "legacy" && p.canRebuild);
+  if (older.length) {
+    const versions = new Set(
+      older.map((p) => (p.stateIssue?.kind === "legacy" ? "v" + p.stateIssue.version : "")),
+    );
+    const title = older.length === 1 ? "1 profile has" : older.length + " profiles have";
+    page.append(
+      div(
+        "line alert state-notice",
+        div(
+          "grow",
+          el("strong", "", title + " older sync state (" + [...versions].join(", ") + ")."),
+          div(
+            "",
+            "Apply definitions to update settings and extensions. Rebuild sync state only for profiles that already match.",
+          ),
+        ),
+        button("Rebuild Sync State", rebuild),
+      ),
+    );
+  }
+  for (const p of profiles.values()) {
+    const issue = p.stateIssue;
+    if (issue && !(issue.kind === "legacy" && p.canRebuild))
+      page.append(
+        div(
+          "line alert state-notice",
+          div("grow", el("strong", "", p.name + " · "), issue.message),
+          button("Review", () => select(p), "", "Review " + p.name),
+        ),
+      );
+  }
   for (const issue of tree.issues) page.append(alertBox(issue));
   const canvas = div("tree-canvas");
   function highlight(id: string) {
@@ -129,16 +162,26 @@ export function treePage(
         : p.role === "root"
           ? "Root"
           : "Target";
+    const status =
+      p.stateIssue?.kind === "legacy"
+        ? "v" + p.stateIssue.version
+        : p.stateIssue
+          ? "Check state"
+          : "";
     const b = button(
       "",
       () => select(p),
       "tree-node" + (id === selected ? " current" : ""),
-      "Open " + p.name + " · " + role,
+      ["Open " + p.name, role, status].filter(Boolean).join(" · "),
     );
     b.dataset.node = id;
     b.append(
       profileIcon(p.icon),
-      div("grow", el("strong", "", p.name), el("small", "", role)),
+      div(
+        "grow",
+        el("strong", "", p.name),
+        el("small", "", role, status ? el("span", "state-label", " · " + status) : ""),
+      ),
       icon("chevron"),
     );
     const descriptions = tree.edges

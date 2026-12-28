@@ -13,7 +13,7 @@ import {
 } from "./merge.js";
 import { builtIn, writable, scope } from "./profiles.js";
 import { stamp, eligible, type Local, type Snapshot } from "./snapshot.js";
-import type { State } from "./state.js";
+import { stateVersion, type State } from "./state.js";
 import { asList, showKey } from "./units.js";
 
 export interface Plan {
@@ -166,6 +166,17 @@ function build(
 }
 
 export function preview(snap: Snapshot, request: Request = {}): Batch {
+  return buildBatch(snap, request);
+}
+
+// A single damaged field may be compared offline for a state-only repair.
+// Never return an executable batch with that exception to Apply or Import.
+export function compareForRebuild(snap: Snapshot, single?: string) {
+  const { plans, errors } = buildBatch(snap, {}, single);
+  return { plans, errors };
+}
+
+function buildBatch(snap: Snapshot, request: Request, repairId?: string): Batch {
   const batch: Batch = {
     mode: request.mode ?? "apply",
     force: request.mode === "import" && !!request.force,
@@ -191,12 +202,12 @@ export function preview(snap: Snapshot, request: Request = {}): Batch {
         ? "Apply will clear the former target’s state."
         : batch.mode === "import"
           ? "Review as a first import. Current values may become personal overrides."
-          : "Apply will replace it with v4 after this profile succeeds.";
+          : `Apply writes v${stateVersion} only after this profile succeeds.`;
       batch.warnings.push(`${p.name} · Older sync state v${stateIssue.version}. ${action}`);
     }
     const problems = [
       ...p.problems,
-      !legacy && stateIssue?.message,
+      !legacy && !(id === repairId && stateIssue?.kind === "corrupt") && stateIssue?.message,
       ...item.issues.map((i) => i.message),
       id === builtIn && item.extensionIssue,
     ].filter(Boolean);

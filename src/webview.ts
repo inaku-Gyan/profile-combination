@@ -128,7 +128,8 @@ function sidebar() {
     const active = mode === "manage" && !treeOpen && selected === p.id;
     const label = roleLabel(p);
     const status =
-      p.problems.length || (managed && (p.blocked || p.ruleIssues.length || p.issues.length))
+      p.problems.length ||
+      (managed && (p.stateIssue || p.blocked || p.ruleIssues.length || p.issues.length))
         ? "Check"
         : mode !== "manage" && managed && p.affected
           ? "Conflict"
@@ -521,7 +522,18 @@ function manage(p: Profile) {
   const panel = el("main", "", heading);
   for (const msg of p.problems) panel.append(alertBox(msg));
   for (const problem of p.ruleIssues) panel.append(alertBox(problem));
-  if (p.blocked && !p.ruleIssues.length && !p.problems.length) {
+  if (p.stateIssue) {
+    const notice = div("line alert state-notice", div("grow", p.stateIssue.message));
+    if (p.canRebuild && !editing)
+      notice.append(button("Rebuild Sync State", () => send("rebuild", { id: p.id })));
+    panel.append(notice);
+  }
+  if (
+    p.blocked &&
+    p.blocked !== p.stateIssue?.message &&
+    !p.ruleIssues.length &&
+    !p.problems.length
+  ) {
     panel.append(alertBox(p.blocked));
     if (!editing && p.blocked.includes("Rebind"))
       panel.append(button("Review binding", () => send("rebind", { id: p.id, config: p.config })));
@@ -552,7 +564,12 @@ function manage(p: Profile) {
     );
   else if (p.sharedExtensions)
     panel.append(note("Extensions are shared with Default. Only settings can be updated."));
-  if (!p.problems.length && !p.shared && !p.builtin) {
+  if (
+    !p.problems.length &&
+    !p.shared &&
+    !p.builtin &&
+    (!p.stateIssue || p.stateIssue.kind === "legacy" || p.stateIssue.kind === "corrupt")
+  ) {
     if (editing) {
       editDefinition(panel, p);
       return panel;
@@ -1148,10 +1165,17 @@ function render(reset = false) {
     }
     page = manage(profile);
   } else {
-    const tree = treePage(state, selected, select, filter, (next) => {
-      filter = next;
-      render();
-    });
+    const tree = treePage(
+      state,
+      selected,
+      select,
+      filter,
+      (next) => {
+        filter = next;
+        render();
+      },
+      () => send("rebuildAll"),
+    );
     disconnectTree = tree.disconnect;
     page = tree.page;
   }

@@ -1,7 +1,5 @@
+import { locked, replace, verify } from "./writes.js";
 import { isDeepStrictEqual } from "node:util";
-import { mkdir, open, rename, unlink } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import {
   extensionId,
   check,
@@ -21,15 +19,8 @@ import { effectiveIgnore, filtered, ruleIssues } from "./ignore.js";
 import { redundant } from "./requirements.js";
 import { extensionValues, inventory, operations, type Operation } from "./extensions.js";
 import { fingerprint, trace, type Bindings, type Graph } from "./graph.js";
-import { builtIn, checkDir, readOptional, writable, role } from "./profiles.js";
-import {
-  bindingPath,
-  fileOf,
-  snapshot,
-  stamp,
-  type Environment,
-  type Snapshot,
-} from "./snapshot.js";
+import { builtIn, readOptional, writable, role } from "./profiles.js";
+import { bindingPath, fileOf, snapshot, stamp, type Snapshot } from "./snapshot.js";
 import { decode, encode, stateKey } from "./state.js";
 import {
   groupSettings,
@@ -42,40 +33,6 @@ import {
 } from "./units.js";
 import { prepare, planId, groupedProblems, type Batch, type Plan } from "./plan.js";
 
-async function replace(path: string, old: string | undefined, text: string, env: Environment) {
-  if (old === text) return;
-  const temp = path + "." + randomUUID() + ".tmp";
-  const file = await open(temp, "wx", 0o600);
-  try {
-    try {
-      await file.writeFile(text);
-      await file.sync();
-    } finally {
-      await file.close();
-    }
-    check(
-      !env.dirty?.(path) && (await readOptional(path)) === old,
-      "Settings changed after preview. Refresh and try again.",
-    );
-    await rename(temp, path);
-  } finally {
-    await unlink(temp).catch(() => {});
-  }
-}
-async function locked<T>(env: Environment, work: () => Promise<T>) {
-  await mkdir(env.storage, { recursive: true });
-  await checkDir(env.storage);
-  const path = join(env.storage, "writing.lock");
-  const file = await open(path, "wx", 0o600).catch(() => {
-    throw new Error("Another profile update is in progress. Check " + path);
-  });
-  try {
-    return await work();
-  } finally {
-    await file.close();
-    await unlink(path);
-  }
-}
 function configEdits(before: Config, after: Config): Edit[] {
   const edits: Edit[] = [];
   for (const k of ["id", "root", "sources"] as const) {
@@ -128,21 +85,6 @@ async function bind(old: Snapshot, bindings: Bindings) {
     "Bindings changed in another window.",
   );
   await replace(path, before, JSON.stringify(bindings), old.env);
-}
-
-function verify(expected: Snapshot, now: Snapshot, ids: string[]) {
-  check(
-    fingerprint(expected.bindings) === fingerprint(now.bindings),
-    "Profile bindings changed. Refresh first.",
-  );
-  for (const id of new Set([builtIn, ...ids])) {
-    const a = expected.items.get(id),
-      b = now.items.get(id);
-    check(
-      a && b && stamp(a) === stamp(b) && !b.p.problems.length,
-      (a?.p.name ?? id) + " changed since preview. Refresh first.",
-    );
-  }
 }
 
 export type Selection = { settings: boolean; extensions: boolean };

@@ -1,0 +1,61 @@
+import { mkdir, open, rename, unlink } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { check } from "./config.js";
+import { fingerprint } from "./graph.js";
+import { builtIn, checkDir, readOptional } from "./profiles.js";
+import { stamp, type Environment, type Snapshot } from "./snapshot.js";
+
+export async function replace(
+  path: string,
+  old: string | undefined,
+  text: string,
+  env: Environment,
+) {
+  if (old === text) return;
+  const temp = path + "." + randomUUID() + ".tmp";
+  const file = await open(temp, "wx", 0o600);
+  try {
+    try {
+      await file.writeFile(text);
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    check(
+      !env.dirty?.(path) && (await readOptional(path)) === old,
+      "Settings changed after preview. Refresh and try again.",
+    );
+    await rename(temp, path);
+  } finally {
+    await unlink(temp).catch(() => {});
+  }
+}
+export async function locked<T>(env: Environment, work: () => Promise<T>) {
+  await mkdir(env.storage, { recursive: true });
+  await checkDir(env.storage);
+  const path = join(env.storage, "writing.lock");
+  const file = await open(path, "wx", 0o600).catch(() => {
+    throw new Error("Another profile update is in progress. Check " + path);
+  });
+  try {
+    return await work();
+  } finally {
+    await file.close();
+    await unlink(path);
+  }
+}
+export function verify(expected: Snapshot, now: Snapshot, ids: string[]) {
+  check(
+    fingerprint(expected.bindings) === fingerprint(now.bindings),
+    "Profile bindings changed. Refresh first.",
+  );
+  for (const id of new Set([builtIn, ...ids])) {
+    const a = expected.items.get(id),
+      b = now.items.get(id);
+    check(
+      a && b && stamp(a) === stamp(b) && !b.p.problems.length,
+      (a?.p.name ?? id) + " changed since preview. Refresh first.",
+    );
+  }
+}

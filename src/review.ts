@@ -4,7 +4,7 @@ import { setting, fingerprint } from "./graph.js";
 import { reader } from "./merge.js";
 import { describe, groupedProblems, type Batch } from "./plan.js";
 import { builtIn, profileIconId, role, scope } from "./profiles.js";
-import { eligible, type Snapshot } from "./snapshot.js";
+import { canRebuild, eligible, type Snapshot } from "./snapshot.js";
 import { showKey } from "./units.js";
 import type { Initialization, Result } from "./apply.js";
 
@@ -77,6 +77,8 @@ export function display(
         shared: p.sharedSettings,
         sharedExtensions: p.sharedExtensions,
         problems: p.problems,
+        stateIssue: item.stateIssue,
+        canRebuild: canRebuild(item),
         config: p.config,
         sharedIgnore: sharedIgnore(snap.catalog, p),
         ignoredInstalled: [...item.installed.keys()].filter(
@@ -90,7 +92,10 @@ export function display(
         eligible: eligible(item),
         affected: affected.has(p.id),
         role: roleName,
-        clearing: p.config.root && !!state && batch.mode === "apply",
+        clearing:
+          p.config.root &&
+          (!!state || item.stateIssue?.kind === "legacy") &&
+          batch.mode === "apply",
         blocked: batch.errors.get(p.id),
         extensionIssue: item.extensionIssue,
         ruleIssues: item.issues.map((i) => i.message),

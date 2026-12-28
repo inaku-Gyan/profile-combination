@@ -13,6 +13,7 @@ import { prepare, preview, type Batch } from "./plan.js";
 import { builtIn } from "./profiles.js";
 import { fileOf, snapshot, type Environment, type Snapshot } from "./snapshot.js";
 import { confirmation, display } from "./review.js";
+import { rebuild } from "./rebuild.js";
 import { listings } from "./listings.js";
 export type { View } from "./review.js";
 export interface Interaction {
@@ -113,6 +114,18 @@ export class Session {
       this.decisions.clear();
       this.ignores.clear();
       this.recalculate();
+      return;
+    }
+    if (action === "rebuild" || action === "rebuildAll") {
+      check(
+        action === "rebuild" ? typeof id === "string" : id === undefined,
+        "Invalid rebuild scope.",
+      );
+      const results = await rebuild(snap, typeof id === "string" ? id : undefined, ui.confirm);
+      if (results) {
+        this.reset(await snapshot(snap.env, "manage"));
+        this.results = results;
+      }
       return;
     }
     if (action === "apply") {

@@ -12,7 +12,7 @@ import { fingerprint, setting, type Digests, type Units } from "./graph.js";
 import { pathOf, unit } from "./units.js";
 
 export const stateKey = prefix + "state";
-const format = 4;
+export const stateVersion = 4;
 export type StateIssue =
   | { kind: "legacy"; version: number; message: string }
   | { kind: "future" | "oversized" | "corrupt" | "invalid"; message: string };
@@ -71,7 +71,7 @@ export function encode(state: State, actual: Units = new Map()) {
   for (const maxRaw of actual.size ? [0, 40, Infinity] : [0]) {
     const raw = Buffer.from(
       JSON.stringify({
-        v: format,
+        v: stateVersion,
         a: state.tracksSettings,
         r: rows(state, actual, maxRaw),
         i: state.ignore,
@@ -114,7 +114,7 @@ function unpack(text: string): unknown {
 function parseBaseline(v: unknown): State {
   check(
     object(v) &&
-      v.v === format &&
+      v.v === stateVersion &&
       typeof v.a === "boolean" &&
       Object.keys(v).length === 10 &&
       typeof v.d === "boolean" &&
@@ -189,26 +189,26 @@ export function readState(data: Document): { state: State | undefined; stateIssu
     issue({
       kind: "oversized",
       message:
-        "Unreadable or unsupported profileCombination.state. The sync state exceeds the 8 MiB limit. Check the file before continuing.",
+        "profileCombination.state exceeds the 8 MiB limit. Check the file before continuing.",
     });
   if (typeof text !== "string")
     return issue({
       kind: "invalid",
       message:
-        "Unreadable or unsupported profileCombination.state. Expected a Base64 string. Check the file before continuing.",
+        "Expected a Base64 string in profileCombination.state. Check the file before continuing.",
     });
   if (text.length >= 2 * limit) return oversized();
   try {
     const value = unpack(text);
     const version = object(value) && value.v;
     if (typeof version === "number" && Number.isSafeInteger(version) && version > 0) {
-      if (version < format)
+      if (version < stateVersion)
         return issue({
           kind: "legacy",
           version,
-          message: `Older profileCombination.state v${version} is unsupported for comparison. Apply definitions to write v${format} or review a first import in Manage Profiles.`,
+          message: `Older profileCombination.state v${version}. Apply definitions to write v${stateVersion} or review a first import in Manage Profiles.`,
         });
-      if (version > format)
+      if (version > stateVersion)
         return issue({
           kind: "future",
           message: `Unsupported profileCombination.state v${version}. Update Profile Combination before syncing.`,
@@ -220,7 +220,7 @@ export function readState(data: Document): { state: State | undefined; stateIssu
     return issue({
       kind: "corrupt",
       message:
-        "Damaged or unsupported profileCombination.state. Check the file or rebuild this profile’s sync state in Manage Profiles.",
+        "Damaged profileCombination.state. Check the file or rebuild this profile’s sync state in Manage Profiles.",
     });
   }
 }

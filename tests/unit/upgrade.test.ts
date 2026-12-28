@@ -4,6 +4,7 @@ import { deflateRawSync } from "node:zlib";
 import { expect, test, vi } from "vite-plus/test";
 import { operate } from "../../src/operation.js";
 import { Session } from "../../src/session.js";
+import type { Environment } from "../../src/snapshot.js";
 import { decode, stateKey } from "../../src/state.js";
 import { settingContent } from "../../src/units.js";
 import { validate } from "../../src/validation.js";
@@ -90,6 +91,45 @@ test("a legacy root is cleared on Apply only and never becomes a target", async 
   expect((await operate(f.env, { op: "apply" })).status).toBe("ok");
   expect(await f.get("Base")).toEqual({ ...root, font: 18 });
   expect((await f.get("W")).font).toBe(18);
+});
+
+test("an old baseline survives both extension operations until the verified list matches", async () => {
+  const doc = { ...legacy, "profileCombination.extensions": { install: ["org.tool"] } };
+  const f = await fixture({ Vue: doc });
+  await f.installed("Vue", ["org.extra"]);
+  const calls: string[] = [];
+  const env: Environment = {
+    ...f.env,
+    probe: () => async (id) => ({
+      id,
+      requires: [],
+      pack: [],
+      protected: false,
+      version: "1",
+      origin: "gallery",
+      verified: true,
+      applicationScoped: false,
+      folder: id + "-1",
+    }),
+    run: async (p, op) => {
+      expect(await f.get(p.id)).toEqual(doc);
+      calls.push(op.id);
+      await f.installed(p.id, op.install ? ["org.tool", "org.extra"] : ["org.tool"]);
+    },
+  };
+  const plan = await operate(env, { op: "apply", preview: true });
+  expect(plan.plans?.[0]?.extensions).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: "org.tool", action: "install" }),
+      expect.objectContaining({ id: "org.extra", action: "uninstall" }),
+    ]),
+  );
+  expect(calls).toEqual([]);
+  const result = await operate(env, { op: "apply", planId: plan.planId! });
+  expect(result.status, JSON.stringify(result)).toBe("ok");
+  expect(calls).toEqual(["org.tool", "org.extra"]);
+  expect(decode(await f.get("Vue"))?.actual).toEqual({ "org.tool": "installed" });
+  expect((await operate(env, { op: "apply" })).results).toEqual([]);
 });
 
 test("a skipped or failed extension change never advances a legacy target", async () => {

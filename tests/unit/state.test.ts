@@ -97,5 +97,5 @@ test("missing state alone means initial enrollment. Reject v2, corrupt, oversize
     valid + "AAAA",
     zip("X".repeat(8 * 1024 * 1024)),
   ])
-    expect(() => decode({ [stateKey]: bad })).toThrow(/unsupported/);
+    expect(() => decode({ [stateKey]: bad })).toThrow(/profileCombination\.state/);
 });

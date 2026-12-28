@@ -510,6 +510,18 @@ button.picked {
   border-color: var(--vscode-testing-iconPassed, #35a873);
   background: var(--tint);
 }
+.state-notice {
+  gap: 12px;
+}
+.state-notice .grow {
+  flex-basis: min(100%, 320px);
+}
+.state-notice button {
+  background: var(--panel);
+}
+.state-label {
+  color: var(--warn);
+}
 .results .success,
 .feedback .alert,
 .results .alert {

@@ -54,6 +54,14 @@ export function fileOf(p: Profile) {
 export function eligible(item: Local) {
   return role(item.p) === "target";
 }
+export function canRebuild(item: Local) {
+  const enabled = scope(item.p);
+  return (
+    eligible(item) &&
+    (enabled.settings || enabled.extensions) &&
+    (item.stateIssue?.kind === "legacy" || item.stateIssue?.kind === "corrupt")
+  );
+}
 export function stamp(item: Local) {
   return fingerprint([
     item.p.name,
@@ -102,6 +110,8 @@ export async function readSnapshot(
     // State never defines a source edge. Keep its diagnostics separate so
     // the manager can still resolve identities and draw the saved graph.
     const baseline = readState(p.id !== builtIn && !p.sharedSettings ? p.data : {});
+    if (p.config.root && baseline.stateIssue?.kind === "legacy")
+      baseline.stateIssue.message = `Older profileCombination.state v${baseline.stateIssue.version}. Apply definitions to clear this root’s former target state.`;
     if (
       p.text === undefined &&
       !p.sharedSettings &&

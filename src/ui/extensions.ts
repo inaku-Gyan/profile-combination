@@ -53,7 +53,11 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
     const list = div("groups");
     const groups = [
       ["Missing", p.missing, true],
-      [p.sharedExtensions ? "Shared with Default" : "Owned", p.owned, true],
+      [
+        p.sharedExtensions ? "Shared with Default" : p.stateIssue ? "Installed" : "Owned",
+        p.owned,
+        true,
+      ],
       ["Inherited", p.inherited, true],
       ["Provided locally · unmanaged", p.local, false],
       ["Ignored locally", p.ignoredInstalled, false],
