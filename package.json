@@ -1,7 +1,7 @@
 {
   "name": "profile-combination",
   "displayName": "Profile Combination",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "private": true,
   "description": "Combine VS Code profiles, preview setting changes and sync Marketplace extensions on demand.",
   "license": "MIT",
