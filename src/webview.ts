@@ -38,6 +38,8 @@ const api = acquireVsCodeApi();
 const app = document.querySelector<HTMLElement>("#app")!;
 let state: View;
 let selected = "";
+let windowProfile: string | null = null;
+let profileExpiry: number | undefined;
 type Mode = "manage" | View["mode"];
 let mode: Mode = "manage";
 let requestedMode: Mode | undefined;
@@ -166,6 +168,31 @@ function roleLabel(p: Candidate | Profile) {
   if (p.shared) return "Shared";
   return p.role === "root" ? "Root" : p.role === "target" ? "Target" : "Rules only";
 }
+
+// An identity update can arrive while a field, popup or preview is active.
+// Only touch the badges, leaving focus, selection and unsaved inputs intact.
+function markWindowProfile() {
+  const description = "Current profile in this VS Code window";
+  for (const label of app.querySelectorAll<HTMLElement>("[data-profile-label]")) {
+    const current = label.dataset.profileLabel === windowProfile;
+    const badge = label.querySelector(".current-profile");
+    if (current === !!badge) continue;
+    const button = label.closest("button");
+    if (button)
+      button.setAttribute(
+        "aria-label",
+        current ? button.title + " · " + description : button.title,
+      );
+    if (current) {
+      const marker = el("span", "current-profile", text("Current"));
+      marker.title = description;
+      marker.setAttribute("role", "img");
+      marker.setAttribute("aria-label", description);
+      label.append(marker);
+    } else badge?.remove();
+  }
+}
+
 function sidebar() {
   const list = el(
     "aside",
@@ -194,7 +221,9 @@ function sidebar() {
       [p.name, label, status].filter(Boolean).join(" · "),
     );
     node.dataset.profile = p.id;
-    node.append(profileIcon(p.icon), el("span", "grow", p.name));
+    const name = el("span", "grow profile-name", text(p.name));
+    name.dataset.profileLabel = p.id;
+    node.append(profileIcon(p.icon), name);
     if (mode === "manage" && label !== "Unmanaged") node.append(el("small", "", label));
     if (status) node.append(el("span", "warning tag", status));
     if (active) node.setAttribute("aria-current", "true");
@@ -235,6 +264,7 @@ function sidebar() {
 
 function profileTitle(p: Candidate | Profile) {
   const heading = div("line profile-title", el("h2", "", p.name), tag(roleLabel(p)));
+  heading.dataset.profileLabel = p.id;
   const open = cleanOnly(
     action("json", p.shared ? "Open Default JSON" : "Open JSON", () => inspect("json", p.id)),
   );
@@ -956,6 +986,7 @@ function render(reset = false) {
     page = tree.page;
   }
   app.append(div("layout", side, page));
+  markWindowProfile();
   // A wrapped toolbar must not cover a focused checkbox or a newly added ID.
   const toolbar = page.querySelector<HTMLElement>(".section-navigation:has(.extension-tools)");
   if (toolbar) {
@@ -1010,9 +1041,25 @@ window.addEventListener(
       partial?: View;
       progress?: CheckProgress;
       activity?: string;
+      windowProfile?: string | null;
     }>,
   ) => {
     const message = event.data;
+    if (message.windowProfile !== undefined) {
+      // An orphaned tab cannot receive a new ID after the host restarts.
+      window.clearTimeout(profileExpiry);
+      if (message.windowProfile) {
+        profileExpiry = window.setTimeout(() => {
+          windowProfile = null;
+          markWindowProfile();
+        }, 5000);
+      }
+      if (windowProfile !== message.windowProfile) {
+        windowProfile = message.windowProfile;
+        markWindowProfile();
+      }
+      return;
+    }
     if (message.activity) {
       if (busy && !activityDismissed)
         app.querySelector("#feedback")?.replaceChildren(

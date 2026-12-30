@@ -109,6 +109,20 @@ suite("Configuration diagnostics", () => {
 });
 
 suite("Desktop profiles", () => {
+  test("identifies the window profile by native ID without an open folder", async () => {
+    const api = await vscode.extensions.getExtension("inaku-Gyan.profile-combination")?.activate();
+    assert.equal(vscode.workspace.workspaceFolders, undefined);
+    const ids = ["__default__profile__", "aa11", "bb22", "cc33"];
+    assert.equal(await api.windowProfile(ids), "bb22");
+    assert.equal(await api.windowProfile(ids, "aa11"), "bb22");
+    assert.equal(await api.windowProfile(["__default__profile__", "aa11"]), undefined);
+    const entries = await vscode.commands.executeCommand("_getAllCommands", true);
+    assert.ok(Array.isArray(entries));
+    const manage = entries.filter((e) => e.command === "profileCombination.manage");
+    assert.equal(manage.length, 1);
+    assert.match(manage[0].precondition, /currentProfile not in/);
+  });
+
   test("the desktop commands apply definitions and import current settings without a dialog, and open the editor for conflicts", async () => {
     const { readFile, writeFile } = require("node:fs/promises");
     const { join } = require("node:path");

@@ -9,7 +9,9 @@ Combine settings and Marketplace extensions from multiple VS Code profiles. Let 
 
 [Install from the Marketplace](https://marketplace.visualstudio.com/items?itemName=inaku-Gyan.profile-combination) · [Download a VSIX](https://github.com/inaku-Gyan/profile-combination/releases/latest) · [User guide](docs/user-guide.md) · [Build from source](CONTRIBUTING.md#development)
 
-![The inheritance tree shows Work receiving settings from Default and extensions from Python.](docs/images/inheritance-tree.png)
+![Work is the current profile. It inherits settings from Default and extensions from Python.](docs/images/inheritance-tree.png)
+
+**● Current** marks the profile this VS Code window is using. Here, Work stays current while the tree highlights Python, the last profile you viewed. Selecting a profile in the manager opens its details without switching the window’s profile.
 
 Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensions: Install from VSIX...** in the Command Palette. [Using an older comparison state?](docs/user-guide.md#upgrade-an-older-configuration)
 

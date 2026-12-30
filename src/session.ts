@@ -97,6 +97,9 @@ export class Session {
       this.settingsReview,
     );
   }
+  profileIds() {
+    return [...this.snap.items.keys(), ...(this.snap.catalog.unmanaged?.keys() ?? [])];
+  }
   async panelMessage(forceListings = false) {
     const metadata = this.sentListings && !forceListings ? undefined : await listings(this.snap);
     this.sentListings = true;

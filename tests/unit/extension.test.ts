@@ -3,6 +3,7 @@ import type { Disposable, ExtensionContext } from "vscode";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { Session } from "../../src/session.js";
 import { activate, inspect } from "../../src/extension.js";
+import { windowProfile } from "../../src/windowProfile.js";
 import { extensionId } from "../../src/config.js";
 import { fixture } from "./fixtures.js";
 
@@ -104,6 +105,72 @@ test("a WSL workspace host cannot access desktop profiles", async () => {
   const { api } = await wslWindow(host.ExtensionKind.Workspace);
   await expect(api.environment()).rejects.toThrow(/local desktop/);
   expect(host.workspace.fs.readFile).not.toHaveBeenCalled();
+});
+
+test("only a confirmed native ID marks the window, even across profile changes", async () => {
+  const ids = ["__default__profile__", "a", "-12ef", "b", "c", "d", "e"];
+  const key = "profileCombination.windowProfileIds";
+  let active: string;
+  let candidates: string[] | undefined;
+  const run = host.commands.executeCommand;
+  run.mockImplementation(async (command, arg, value) => {
+    if (command === "setContext" && arg === key) {
+      candidates = value;
+      return;
+    }
+    if (command !== "_getAllCommands" || arg !== true) return;
+    const op = candidates?.includes(active) ? "in" : "not in";
+    return [
+      { command: "other" },
+      { command: "profileCombination.manage", precondition: `currentProfile ${op} '${key}'` },
+    ];
+  });
+  for (active of ids) {
+    expect(await windowProfile(ids)).toBe(active);
+    expect(candidates).toBeUndefined();
+    run.mockClear();
+    expect(await windowProfile(ids, active)).toBe(active);
+    expect(run.mock.calls).toEqual([
+      ["setContext", key, [active]],
+      ["_getAllCommands", true],
+      ["setContext", key, undefined],
+    ]);
+  }
+  active = "b";
+  expect(await windowProfile(ids, "a")).toBe("b");
+  active = "temporary";
+  expect(await windowProfile(ids, "b")).toBeUndefined();
+  expect(await windowProfile(["__default__profile__"])).toBeUndefined();
+  expect(candidates).toBeUndefined();
+});
+
+test("unavailable or ambiguous command data hides the marker and clears the context", async () => {
+  const run = host.commands.executeCommand;
+  const command = "profileCombination.manage";
+  const match = {
+    command,
+    precondition: "currentProfile in 'profileCombination.windowProfileIds'",
+  };
+  for (const result of [
+    null,
+    [],
+    [match, match],
+    [{ command, precondition: "unknown" }],
+    new Error(),
+  ]) {
+    run.mockClear().mockImplementation(async (name) => {
+      if (name !== "_getAllCommands") return;
+      if (result instanceof Error) throw result;
+      return result;
+    });
+    expect(await windowProfile(["a", "b"], "a")).toBeUndefined();
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(run).toHaveBeenLastCalledWith(
+      "setContext",
+      "profileCombination.windowProfileIds",
+      undefined,
+    );
+  }
 });
 
 test("manager shortcuts call fixed native commands without discarding the review", async () => {

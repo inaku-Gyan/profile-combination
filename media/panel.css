@@ -304,6 +304,72 @@ button.primary:hover:not(:disabled) {
   font-weight: 400;
   color: inherit;
 }
+.profile-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+/* Stack the role and warning so the name and window marker stay visible. */
+.name:has(small + .warning) {
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  row-gap: 2px;
+}
+.name:has(small + .warning) :is(.glyph, .profile-name) {
+  grid-row: span 2;
+}
+.name:has(small + .warning) :is(small, .warning) {
+  justify-self: end;
+}
+.current-profile {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  vertical-align: middle;
+  color: var(--vscode-testing-iconPassed, light-dark(#137454, #77d7ac));
+  font-size: 0.86em;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.current-profile::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.name.active .current-profile {
+  color: color-mix(in srgb, var(--vscode-testing-iconPassed, #77d7ac) 45%, currentColor);
+}
+.tree-node .current-profile {
+  font-size: 1em;
+  gap: 4px;
+  margin-left: 6px;
+}
+.profile-title .current-profile {
+  font-size: 0.95em;
+}
+@media (min-width: 651px) {
+  .profile-name {
+    container-type: inline-size;
+  }
+}
+@container (width < 8em) {
+  .profile-name .current-profile span {
+    display: none;
+  }
+}
+@media (max-width: 820px) {
+  .current-profile span {
+    display: none;
+  }
+}
+@media (forced-colors: active) {
+  .current-profile::before {
+    background: CanvasText;
+  }
+}
 nav {
   margin-top: 10px;
   gap: 26px;
@@ -895,13 +961,14 @@ main > .heading .filter {
   width: 192px;
   min-height: 66px;
   text-align: left;
-  gap: 12px;
+  gap: 9px;
   border-radius: 8px;
   border-color: color-mix(in srgb, var(--subtle) 38%, transparent);
   background: var(--panel);
-  padding: 12px 14px;
+  padding: 12px;
 }
-.name .grow,
+.tree-entry .grow,
+.profile-name > :first-child,
 .tree-node strong {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -929,11 +996,11 @@ main > .heading .filter {
   width: 12px;
 }
 .tree-node:hover:not(:disabled),
-.tree-node.current {
+.tree-node.last-viewed {
   border-color: var(--highlight);
   background: color-mix(in srgb, var(--highlight) 13%, var(--nav));
 }
-.tree-node.current {
+.tree-node.last-viewed {
   box-shadow: 0 0 0 3px var(--tint);
 }
 .links {
@@ -1024,7 +1091,7 @@ main > .heading .filter {
   .wires {
     color: CanvasText;
   }
-  .tree-node.current {
+  .tree-node.last-viewed {
     outline: 2px solid Highlight;
   }
 }

@@ -86,6 +86,14 @@
     "menus": {
       "commandPalette": [
         {
+          "command": "profileCombination.manage",
+          "when": "currentProfile in profileCombination.windowProfileIds"
+        },
+        {
+          "command": "profileCombination.manage",
+          "when": "currentProfile not in profileCombination.windowProfileIds"
+        },
+        {
           "command": "profileCombination.confirmSettings",
           "when": "false"
         },

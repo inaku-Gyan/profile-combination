@@ -141,19 +141,13 @@ export function treePage(
     const b = button(
       "",
       () => select(p),
-      "tree-node" + (id === selected ? " current" : ""),
+      "tree-node" + (id === selected ? " last-viewed" : ""),
       ["Open " + p.name, role, status].filter(Boolean).join(" · "),
     );
     b.dataset.node = id;
-    b.append(
-      profileIcon(p.icon),
-      div(
-        "grow",
-        el("strong", "", p.name),
-        el("small", "", role, status ? el("span", "state-label", " · " + status) : ""),
-      ),
-      icon("chevron"),
-    );
+    const details = el("small", "", role, status ? el("span", "state-label", " · " + status) : "");
+    details.dataset.profileLabel = id;
+    b.append(profileIcon(p.icon), div("grow", el("strong", "", p.name), details), icon("chevron"));
     const descriptions = tree.edges
       .filter((e) => e.target === id && (filter === "all" || e[filter]))
       .map((e) => e.order + ". " + profiles.get(e.source)!.name + " · " + resources(e));

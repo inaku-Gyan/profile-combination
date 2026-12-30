@@ -14,6 +14,7 @@ function deferred() {
 
 function panel() {
   let close!: () => void;
+  let change!: () => void;
   let send!: (message: unknown) => Promise<void>;
   const post = vi.fn();
   return {
@@ -22,10 +23,13 @@ function panel() {
       postMessage: post,
       onDidReceiveMessage: (listener: typeof send) => (send = listener),
     },
+    active: true,
+    visible: true,
+    onDidChangeViewState: (listener: typeof change) => (change = listener),
     onDidDispose: (listener: typeof close) => (close = listener),
     send: (message: unknown) => send(message),
     dispose: () => close(),
-    reveal: vi.fn(),
+    reveal: vi.fn(() => change()),
   };
 }
 const host = vi.hoisted(() => ({
@@ -33,6 +37,7 @@ const host = vi.hoisted(() => ({
   probe: vi.fn(),
   signal: vi.fn<(signal: AbortSignal) => void>(),
   run: vi.fn(),
+  execute: vi.fn(),
   commands: new Map<string, () => Promise<unknown>>(),
 }));
 vi.mock("vscode", () => ({
@@ -47,6 +52,7 @@ vi.mock("vscode", () => ({
     showErrorMessage: vi.fn(),
   },
   commands: {
+    executeCommand: host.execute,
     registerCommand: (id: string, run: () => Promise<unknown>) => host.commands.set(id, run),
   },
   workspace: {
@@ -122,6 +128,84 @@ test.each([true, false])(
     expect(next.webview.postMessage).toHaveBeenCalledOnce();
   },
 );
+
+test("returning to a busy preview updates only the window marker and ignores older lookups", async () => {
+  const { first, signal, finish } = await start();
+  const post = first.webview.postMessage;
+  post.mockClear();
+  const slow = deferred();
+  const started = deferred();
+  const entry = { command: "profileCombination.manage" };
+  const key = "profileCombination.windowProfileIds";
+  let selected: string[] = [];
+  let pending = true;
+  host.execute.mockImplementation(async (command, _, ids) => {
+    if (command === "setContext") {
+      selected = ids ?? [];
+      return;
+    }
+    if (pending) {
+      pending = false;
+      started.resolve();
+      await slow.promise;
+      return [{ ...entry, precondition: `currentProfile in '${key}'` }];
+    }
+    const op = selected.includes("Vue") ? "in" : "not in";
+    return [{ ...entry, precondition: `currentProfile ${op} '${key}'` }];
+  });
+  try {
+    first.reveal();
+    await started.promise;
+    first.reveal();
+    slow.resolve();
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith({ windowProfile: "Vue" }));
+    expect(post).toHaveBeenCalledOnce();
+    host.execute.mockRejectedValue(new Error("Unavailable"));
+    first.reveal();
+    await vi.waitFor(() => expect(post).toHaveBeenLastCalledWith({ windowProfile: null }));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(signal.aborted).toBe(false);
+  } finally {
+    host.execute.mockReset();
+    await finish();
+  }
+});
+
+test("only a visible manager renews its badge, without repeating the lookup", async () => {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  host.execute.mockImplementation(async (command) =>
+    command === "_getAllCommands"
+      ? [
+          {
+            command: "profileCombination.manage",
+            precondition: "currentProfile in 'profileCombination.windowProfileIds'",
+          },
+        ]
+      : undefined,
+  );
+  const { first, finish } = await start();
+  const post = first.webview.postMessage;
+  try {
+    const marker = { windowProfile: "__default__profile__" };
+    await vi.waitFor(() => expect(post).toHaveBeenCalledWith(marker));
+    host.execute.mockClear();
+    post.mockClear();
+    vi.advanceTimersByTime(2000);
+    expect(post).toHaveBeenCalledExactlyOnceWith(marker);
+    first.visible = false;
+    vi.advanceTimersByTime(6000);
+    expect(post).toHaveBeenCalledOnce();
+    first.visible = true;
+    first.dispose();
+    vi.advanceTimersByTime(6000);
+    expect(post).toHaveBeenCalledOnce();
+    expect(host.execute).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+    host.execute.mockReset();
+    await finish();
+  }
+});
 
 test("Cancel stops queued probes and a late response cannot replace the import view", async () => {
   const { first, finish, signal, api } = await start(["org.a", "org.b", "org.c", "org.d"]);

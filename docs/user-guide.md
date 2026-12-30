@@ -27,7 +27,13 @@ Use **×** at the right of a notification to dismiss it. If you dismiss progress
 
 ## Work on one profile
 
-In **Manage Profiles**, select a target in the sidebar. This leaves the active VS Code profile unchanged. Use the three tabs under the profile name to edit its definition. A dot marks unsaved changes. Saving or discarding one tab preserves the other drafts, including incomplete JSON.
+In **Manage Profiles**, **● Current** identifies the profile this VS Code window is using. Look for it beside the profile name in the sidebar, on its tree card and in its details. In a [narrow view](images/current-profile-narrow.png), hover over the dot for the same information. The Apply and Import sidebars show the marker only when that profile is already listed.
+
+Selecting another profile opens its details and leaves the window’s profile unchanged. The manager checks the window identity when you open, refresh or return to it. If the identity is unavailable or the profile is outside the list, the marker stays hidden.
+
+Switching profiles in VS Code can restart the extension host. If an old manager tab stops responding, its marker disappears after a few seconds. Copy any unsaved edits from that tab and run **Profile Combination: Manage Profiles** again.
+
+Use the three tabs under the selected profile’s name to edit its definition. A dot **on a tab** marks unsaved changes. Saving or discarding one tab preserves the other drafts, including incomplete JSON.
 
 - **Metadata** controls the custom ID, root role and [ordered sources](#names-ids-and-order). Use **Save metadata** after changing a source or its resource switches.
 - **Settings** contains the local overrides JSON object, ignored paths and removal rules. **Save settings** changes the definition only. Delete a local override to follow a source again.

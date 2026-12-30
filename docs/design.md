@@ -531,6 +531,12 @@ VS Code 将某个扩展应用于所有配置文件时，每份 Profile 定义都
 
 管理、应用定义和导入当前设置的侧栏与继承树节点共用原生 Profile 图标。打开或刷新页面时从 D8 的本机登记信息读取 `icon`，使用随包提供的 VS Code 官方 Codicons，颜色跟随页面主题和选中状态。内置 Default、未设置图标和无法识别的图标统一显示齿轮。保留原有角色文字及警告。第三方产品图标主题可能采用不同字形。图标只用于展示，变更图标不影响纳管校验、身份绑定、同步指纹和操作预览。
 
+`● Current` 表示此 VS Code 窗口正在使用的 Profile。管理侧栏在名称旁标记，继承树和独立卡片在角色旁标记，详情页在标题旁标记。窄屏只留圆点，保留悬停说明和辅助名称。Default、共享项和未管理项均按同一规则识别。整批应用与导入只在已有的侧栏目标中标记。浏览高亮仍表示当前查看的条目或上次查看的树节点。标记不改变导航、排序、继承关系和同步范围。
+
+打开、刷新或回到管理页时，独立核对[窗口上下文中的原生 Profile ID](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/contrib/userDataProfile/browser/userDataProfile.ts#L63-L70)。利用 `Manage Profiles` 的两个互斥菜单条件和[按上下文过滤命令的内部接口](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/contrib/preferences/browser/preferencesActions.ts#L85-L124)核验候选，命令面板始终保留一个入口，核验后清除临时上下文。只有单个原生 ID 明确匹配才显示。宿主不支持、结果不明确或使用临时项时隐藏标记，不推断为 Default。身份核对本身只更新标记，保留草稿、焦点、筛选和进行中的预览。
+
+[原生切换 Profile 可能重启扩展宿主](https://github.com/microsoft/vscode/blob/1.100.0/src/vs/workbench/services/userDataProfile/browser/userDataProfileManagement.ts#L177-L210)，旧管理页可能留在编辑器中。页面可见且已确认身份时，宿主每两秒重发已确认的 ID，不重复查询命令、读取文件或同步。页面五秒内未收到更新时清除旧标记，保留旧页面内容。重新打开管理页时由新宿主核对。
+
 用户可打开未管理项的用户设置 JSON，或在界面明确选择根节点或普通目标，保存后才纳管。根写入 `profileCombination.root: true`，无来源的普通目标显式写入 `profileCombination.sources: []`。保存只编辑定义，保留已有设置和注释，不自动导入或应用。写入前复核本机身份、共享状态、设置文件及未保存编辑。整类共享设置时提示先在 VS Code 中切换到独立设置，不能借此修改 Default。
 
 新接管普通目标时提供从现状初始化定义的入口。用户选择设置、扩展或两者，预览所选资源将写入的个人声明，避免先手写空清单再执行应用。未选资源默认不纳管。初始化不触发整批同步，不改当前设置和实际安装。后续普通导入只处理 D6 已纳管的资源，不会意外接管其他内容。

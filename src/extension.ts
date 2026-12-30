@@ -10,6 +10,7 @@ import { ValidationCommand } from "./diagnostics.js";
 import { builtinIds, desktopProbe } from "./marketplace.js";
 import { desktopRunner } from "./extensions.js";
 import { reviewSettings } from "./settingsDiff.js";
+import { windowProfile } from "./windowProfile.js";
 import { Session, type Interaction } from "./session.js";
 import type { Environment } from "./snapshot.js";
 
@@ -175,6 +176,27 @@ export function activate(context: vscode.ExtensionContext) {
   let busy = false;
   let activity = "";
   let ready = false;
+  let displayedProfile: string | undefined;
+  let profileLookup = Promise.resolve<string | undefined>(undefined);
+  async function updateWindowProfile() {
+    const target = panel;
+    if (!target || !session || !ready) return;
+    const ids = session.profileIds();
+    // The menu context is window-wide. Serialize lookups and publish only
+    // the latest result, independently of drafts and in-flight previews.
+    const lookup = profileLookup.then((previous) => windowProfile(ids, previous));
+    profileLookup = lookup;
+    const id = await lookup;
+    if (
+      panel === target &&
+      target.visible &&
+      profileLookup === lookup &&
+      (id || displayedProfile)
+    ) {
+      displayedProfile = id;
+      await target.webview.postMessage({ windowProfile: id ?? null });
+    }
+  }
   let preview: AbortController | undefined;
   function cancelPreview() {
     preview?.abort();
@@ -182,6 +204,7 @@ export function activate(context: vscode.ExtensionContext) {
   }
   async function open(view: "manage" | Direction) {
     if (panel && view === "manage") {
+      if (panel.active) void updateWindowProfile();
       panel.reveal();
       return;
     }
@@ -199,6 +222,7 @@ export function activate(context: vscode.ExtensionContext) {
       mode = view;
       if (panel) {
         panel.reveal();
+        void updateWindowProfile();
         await panel.webview.postMessage({ ...(await session.panelMessage()), mode });
         return;
       }
@@ -218,7 +242,17 @@ export function activate(context: vscode.ExtensionContext) {
       );
       current.iconPath = vscode.Uri.joinPath(root, "media", "icon.png");
       panel = current;
+      // A native profile switch can stop this host while its old webview
+      // remains visible. Renew only the existing badge, without probing VS Code.
+      const renew = setInterval(() => {
+        if (current.visible && displayedProfile)
+          void current.webview.postMessage({ windowProfile: displayedProfile });
+      }, 2000);
+      current.onDidChangeViewState(() => {
+        if (current.visible) void updateWindowProfile();
+      });
       current.onDidDispose(() => {
+        clearInterval(renew);
         cancelPreview();
         ready = false;
         panel = undefined;
@@ -242,10 +276,9 @@ export function activate(context: vscode.ExtensionContext) {
           cancelPreview();
           return;
         }
-        const checking =
-          object(message) &&
-          message.mode === "apply" &&
-          (message.action === "mode" || message.action === "refresh");
+        const refreshing =
+          object(message) && (message.action === "mode" || message.action === "refresh");
+        const checking = refreshing && message.mode === "apply";
         if (preview && object(message) && message.action === "apply") return;
         cancelPreview();
         const controller = checking ? new AbortController() : undefined;
@@ -268,8 +301,13 @@ export function activate(context: vscode.ExtensionContext) {
         };
         try {
           const initial = object(message) && message.action === "ready";
-          if (initial) ready = true;
-          if (!initial)
+          if (initial) {
+            ready = true;
+            displayedProfile = undefined;
+            void updateWindowProfile();
+          } else {
+            // A new Apply preview can remain provisional during Marketplace checks.
+            if (checking) void updateWindowProfile();
             await active.handle(
               message,
               ui,
@@ -279,7 +317,9 @@ export function activate(context: vscode.ExtensionContext) {
                 partial: (partial) => void send({ partial }),
               },
             );
+          }
           if (controller?.signal.aborted || panel !== current) return;
+          if (refreshing && (!checking || !displayedProfile)) void updateWindowProfile();
           await send({
             ...(await active.panelMessage(initial)),
             mode: initial ? mode : undefined,
@@ -377,6 +417,7 @@ export function activate(context: vscode.ExtensionContext) {
   if (context.extensionMode === vscode.ExtensionMode.Test)
     return {
       handler,
+      windowProfile,
       ready: () => ready,
       reviewSettings: (diff: Parameters<typeof reviewSettings>[0]) => reviewSettings(diff, panel!),
       session: () => session,
