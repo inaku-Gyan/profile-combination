@@ -4,6 +4,12 @@ import { labels, sections, type Drafts } from "./drafts.js";
 
 type Profile = View["profiles"][number];
 
+export function roleLabel(p: View["unmanaged"][number] | Profile) {
+  if (!("config" in p)) return p.shared || p.sharedExtensions ? "Shared" : "Unmanaged";
+  if (p.builtin) return "Built-in";
+  return p.role === "root" ? "Root" : p.role === "target" ? "Target" : "Rules only";
+}
+
 export function stopManagement(
   p: Profile,
   profiles: Profile[],

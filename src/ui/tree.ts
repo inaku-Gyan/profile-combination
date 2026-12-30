@@ -12,11 +12,19 @@ import {
   resources,
   svg,
 } from "./dom.js";
+import { roleLabel } from "./management.js";
 import { levels, treeEdges, type Filter } from "./layers.js";
 
 type Profile = View["profiles"][number];
 type Box = { x: number; y: number; bottom: number; width: number };
-type Wire = { from: HTMLElement; to: HTMLElement; label: HTMLElement; edge: Link; end: boolean };
+type Wire = {
+  from: HTMLElement;
+  to: HTMLElement;
+  label: HTMLElement;
+  edge: Link;
+  end: boolean;
+  group: SVGGElement;
+};
 
 export function treeHint({ tree, profiles, unmanaged }: View) {
   if (tree.edges.length)
@@ -34,6 +42,7 @@ export function treeHint({ tree, profiles, unmanaged }: View) {
 // window width or number of sources. The SVG is decorative for screen readers.
 function connect(canvas: HTMLElement, wires: Wire[]) {
   const lines = svg("svg", { class: "wires", "aria-hidden": "true" });
+  lines.append(...wires.map((w) => w.group));
   canvas.prepend(lines);
   function draw() {
     const outer = canvas.getBoundingClientRect();
@@ -62,7 +71,6 @@ function connect(canvas: HTMLElement, wires: Wire[]) {
       const mid = (y + y2) / 2;
       return `M ${x} ${y} C ${x} ${mid}, ${x2} ${mid}, ${x2} ${y2}`;
     };
-    lines.replaceChildren();
     for (const w of wires) {
       const from = boxes.get(w.from)!,
         to = boxes.get(w.to)!,
@@ -72,13 +80,12 @@ function connect(canvas: HTMLElement, wires: Wire[]) {
         curve(port(w, "from"), from.bottom, label.x, label.y) +
         " " +
         curve(label.x, label.bottom, x, to.y - (w.end ? 5 : 0));
-      const group = svg("g", { "data-from": w.edge.source, "data-to": w.edge.target });
-      group.append(
+      const { group } = w;
+      group.replaceChildren(
         svg("path", { d: path, fill: "none", stroke: "currentColor", "stroke-width": 1.5 }),
       );
       if (w.end)
         group.append(svg("path", { d: `M ${x} ${to.y} l -5 -8 h 10 Z`, fill: "currentColor" }));
-      lines.append(group);
     }
   }
   const observer = new ResizeObserver(draw);
@@ -87,16 +94,18 @@ function connect(canvas: HTMLElement, wires: Wire[]) {
   return () => observer.disconnect();
 }
 
-export function treePage(
+export type TreeView = { filter: Filter };
+
+export function inheritanceTree(
   state: View,
-  selected: string,
+  view: TreeView,
   select: (p: Profile) => void,
-  filter: Filter,
-  change: (f: Filter) => void,
+  render: () => void,
+  profile?: Profile,
 ) {
   const { tree } = state;
-  const edges = treeEdges(tree.edges, filter);
   const profiles = new Map(state.profiles.map((p) => [p.id, p]));
+  const edges = treeEdges(tree.edges, view.filter, profile?.id);
   const options = div("segments");
   options.setAttribute("role", "group");
   options.setAttribute("aria-label", "Show inherited resources");
@@ -105,46 +114,94 @@ export function treePage(
     ["settings", "Settings"],
     ["extensions", "Extensions"],
   ] as const) {
-    const control = button(label, () => change(key));
-    control.setAttribute("aria-pressed", String(filter === key));
+    const control = button(label, () => {
+      if (view.filter === key) return;
+      view.filter = key;
+      render();
+    });
+    control.setAttribute("aria-label", "Filter inheritance · " + label);
+    control.setAttribute("aria-pressed", String(view.filter === key));
     options.append(control);
   }
-  const page = el(
-    "main",
-    "",
-    div("line heading", el("h2", "", "Inheritance tree"), options),
-    note(treeHint(state)),
-  );
-  for (const issue of tree.issues) page.append(alertBox(issue));
+  const page = profile ? el("section", "profile-tree") : el("main");
+  const heading = div("line heading", el(profile ? "h3" : "h2", "", "Inheritance tree"), options);
+  page.append(heading);
+  if (!profile) {
+    page.append(note(treeHint(state)));
+    for (const issue of tree.issues) page.append(alertBox(issue));
+  } else if (edges.length) {
+    page.append(
+      note("Saved paths through " + profile.name + ". Select another profile to open its details."),
+    );
+  } else {
+    page.append(
+      note(
+        view.filter === "all"
+          ? "No saved inheritance links for this profile."
+          : "No " + view.filter + " links for this profile.",
+      ),
+    );
+  }
+
   const canvas = div("tree-canvas");
-  function highlight(id: string) {
-    for (const g of canvas.querySelectorAll<SVGGElement>(".wires g"))
-      g.classList.toggle("dim", !!id && g.dataset.from !== id && g.dataset.to !== id);
+  const wires: Wire[] = [];
+  let hovered: string | undefined;
+  let focused: string | undefined;
+  function highlight() {
+    const id = hovered ?? focused;
+    const path = id === undefined ? undefined : new Set(treeEdges(edges, "all", id));
+    for (const { edge, group, label } of wires) {
+      const active = path?.has(edge);
+      group.classList.toggle("dim", active === false);
+      group.classList.toggle("traced", active === true);
+      label.classList.toggle("traced", active === true);
+    }
   }
   function card(id: string) {
     const p = profiles.get(id)!;
-    const role = p.builtin ? "Built-in" : p.role === "root" ? "Root" : "Target";
+    const current = id === profile?.id;
+    const role = roleLabel(p);
     const b = button(
       "",
-      () => select(p),
-      "tree-node" + (id === selected ? " last-viewed" : ""),
-      ["Open " + p.name, role].filter(Boolean).join(" · "),
+      () => {
+        if (!current) select(p);
+      },
+      "tree-node",
+      (current ? "Viewing " : "Open ") + p.name + " · " + role,
     );
     b.dataset.node = id;
     const details = el("small", "", role);
     details.dataset.profileLabel = id;
-    b.append(profileIcon(p.icon), div("grow", el("strong", "", p.name), details), icon("chevron"));
+    b.append(profileIcon(p.icon), div("grow", el("strong", "", p.name), details));
+    if (current) {
+      b.setAttribute("aria-current", "page");
+      b.setAttribute("aria-disabled", "true");
+    } else b.append(icon("chevron"));
     const descriptions = edges
       .filter((e) => e.target === id)
       .map((e) => e.order + ". " + profiles.get(e.source)!.name + " · " + resources(e));
     if (descriptions.length)
       b.setAttribute("aria-description", "Sources in order. " + descriptions.join(". "));
-    b.onfocus = b.onmouseenter = () => highlight(id);
-    b.onblur = b.onmouseleave = () => highlight("");
+    b.onmouseenter = () => {
+      hovered = id;
+      highlight();
+    };
+    b.onmouseleave = () => {
+      hovered = undefined;
+      highlight();
+    };
+    b.onfocus = () => {
+      focused = id;
+      hovered = undefined;
+      highlight();
+    };
+    b.onblur = () => {
+      focused = undefined;
+      highlight();
+    };
     return b;
   }
   const rows = levels(edges);
-  const wires: Wire[] = [];
   let previous = new Map<string | Link, HTMLElement>();
   for (const row of rows) {
     const nodes = div("tree-row");
@@ -163,22 +220,23 @@ export function treePage(
           : div("pass-through");
         label.title = profiles.get(edge.source)!.name + " → " + profiles.get(edge.target)!.name;
         band.append(label);
-        wires.push({ from: previous.get(from)!, to: controls.get(to)!, label, end, edge });
+        const group = svg("g", { "data-from": edge.source, "data-to": edge.target });
+        wires.push({ from: previous.get(from)!, to: controls.get(to)!, label, end, edge, group });
       }
       canvas.append(band);
     }
     canvas.append(nodes);
     previous = controls;
   }
-  if (rows.length) {
+  if (!rows.length && profile) canvas.append(div("tree-row", card(profile.id)));
+  if (rows.length || profile) {
     const frame = div("tree-frame", canvas);
     frame.setAttribute("role", "region");
     frame.setAttribute("aria-label", "Profile inheritance");
     frame.tabIndex = 0;
-    page.append(
-      frame,
-      note("Numbers show source order for each target. Later sources take priority."),
-    );
+    page.append(frame);
+    if (rows.length)
+      page.append(note("Numbers show source order for each target. Later sources take priority."));
   } else
     page.append(
       div(
@@ -187,7 +245,7 @@ export function treePage(
         tree.edges.length ? "No sources provide this resource." : "No inheritance links to show.",
       ),
     );
-  if (tree.standalone.length)
+  if (!profile && tree.standalone.length)
     page.append(
       el("h3", "section-title", "Standalone profiles"),
       div("tools", ...tree.standalone.map(card)),

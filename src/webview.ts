@@ -1,14 +1,13 @@
 /// <reference lib="dom" />
 import { Drafts } from "./ui/drafts.js";
 import { profileEditor } from "./ui/profileEditor.js";
-import { stopManagement } from "./ui/management.js";
+import { roleLabel, stopManagement } from "./ui/management.js";
 import type { Listings } from "./listings.js";
 import type { CheckProgress } from "./plan.js";
 import { previewProgress } from "./ui/checks.js";
 import { applyExtensions, applyFilter } from "./ui/apply.js";
 import { extensionBrowser } from "./ui/extensions.js";
-import { treePage } from "./ui/tree.js";
-import type { Filter } from "./ui/layers.js";
+import { inheritanceTree, type TreeView } from "./ui/tree.js";
 import type { View } from "./session.js";
 import {
   el,
@@ -50,8 +49,7 @@ const search = applyFilter();
 let error = "";
 let editor = new Drafts();
 const dirty = () => !!enrollment || editor.dirty.size > 0;
-let treeOpen = true;
-let filter: Filter = "all";
+const overview: TreeView = { filter: "all" };
 let disconnectPage: (() => void) | undefined;
 let enrollment: "root" | "target" | undefined;
 const openExtension = (id: string) => inspect("extension", id);
@@ -131,7 +129,6 @@ function select(p: Candidate, tab: Drafts["tab"] = "metadata") {
   endPreview(true);
   previewTarget = undefined;
   selected = p.id;
-  treeOpen = false;
   mode = "manage";
   editor = new Drafts();
   editor.tab = tab;
@@ -145,11 +142,6 @@ function focusTarget(id: string) {
   heading.tabIndex = -1;
   heading.focus({ preventScroll: true });
   part.scrollIntoView({ block: "start" });
-}
-function roleLabel(p: Candidate | Profile) {
-  if (!("config" in p)) return p.shared || p.sharedExtensions ? "Shared" : "Unmanaged";
-  if (p.builtin) return "Built-in";
-  return p.role === "root" ? "Root" : p.role === "target" ? "Target" : "Rules only";
 }
 
 // An identity update can arrive while a field, popup or preview is active.
@@ -180,7 +172,7 @@ function sidebar() {
   const list = el("aside", "", el("h2", "side-title", mode === "manage" ? "Profiles" : "Targets"));
   function entry(p: Profile | Candidate) {
     const managed = "config" in p;
-    const active = mode === "manage" && !treeOpen && selected === p.id;
+    const active = mode === "manage" && selected === p.id;
     const label = roleLabel(p);
     const status =
       p.problems.length || (managed && (p.blocked || p.ruleIssues.length || p.issues.length))
@@ -219,16 +211,15 @@ function sidebar() {
     () => {
       if (dirty())
         return warn("Save or discard your definition before opening the inheritance tree.");
-      editor = new Drafts();
-      treeOpen = true;
+      selected = "";
       error = "";
       render(true);
     },
-    "name tree-entry" + (treeOpen ? " active" : ""),
+    "name tree-entry" + (!selected ? " active" : ""),
     "Inheritance tree",
   );
   tree.append(icon("tree"), el("span", "grow", "Inheritance tree"), icon("chevron"));
-  if (treeOpen) tree.setAttribute("aria-current", "page");
+  if (!selected) tree.setAttribute("aria-current", "page");
   list.append(tree);
   entry(state.profiles.find((p) => p.builtin)!);
   const managed = state.profiles.filter((p) => !p.builtin);
@@ -365,6 +356,12 @@ function globalRules(p: Profile, kind: "settings" | "extensions") {
   return panel;
 }
 
+function tree(profile?: Profile) {
+  const graph = inheritanceTree(state, profile ? editor.tree : overview, select, render, profile);
+  disconnectPage = graph.disconnect;
+  return graph.page;
+}
+
 function manage(p: Profile) {
   const panel = el("main", "profile-page", profileTitle(p));
   for (const problem of [...p.problems, ...p.ruleIssues]) panel.append(alertBox(problem));
@@ -410,6 +407,7 @@ function manage(p: Profile) {
     panel.append(extensions.inventory(p, state.globalExtensions));
   }
   if (stop) panel.append(stop.area);
+  if (writable && editor.tab === "metadata") panel.append(tree(p));
   if (writable && (editor.tab === "settings" || editor.tab === "extensions"))
     panel.append(globalRules(p, editor.tab));
   return panel;
@@ -607,7 +605,6 @@ function render(reset = false) {
   const profile = state.profiles.find((p) => p.id === selected);
   if (!candidate && !profile) {
     selected = "";
-    treeOpen = true;
     editor = new Drafts();
   }
   const main = app.querySelector("main");
@@ -636,17 +633,9 @@ function render(reset = false) {
   let page: HTMLElement;
   if (checking && !checking.received) page = checking.loading;
   else if (mode !== "manage") page = review();
-  else if (!treeOpen && candidate) page = onboard(candidate);
-  else if (!treeOpen && profile) {
-    page = manage(profile);
-  } else {
-    const tree = treePage(state, selected, select, filter, (next) => {
-      filter = next;
-      render();
-    });
-    disconnectPage = tree.disconnect;
-    page = tree.page;
-  }
+  else if (candidate) page = onboard(candidate);
+  else if (profile) page = manage(profile);
+  else page = tree();
   app.append(div("layout", side, page));
   markWindowProfile();
   // A wrapped toolbar must not cover a focused checkbox or a newly added ID.

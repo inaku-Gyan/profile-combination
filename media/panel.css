@@ -997,11 +997,12 @@ main > .heading .filter {
   width: 12px;
 }
 .tree-node:hover:not(:disabled),
-.tree-node.last-viewed {
+.tree-node[aria-current="page"] {
   border-color: var(--highlight);
   background: color-mix(in srgb, var(--highlight) 13%, var(--nav));
 }
-.tree-node.last-viewed {
+.tree-node[aria-current="page"] {
+  cursor: default;
   box-shadow: 0 0 0 3px var(--tint);
 }
 .links {
@@ -1029,6 +1030,12 @@ main > .heading .filter {
   height: 100%;
   pointer-events: none;
   color: var(--highlight);
+}
+.wires .traced path[stroke] {
+  stroke-width: 2.5;
+}
+.edge-label.traced {
+  border-color: var(--highlight);
 }
 .wires .dim {
   opacity: 0.24;
@@ -1092,7 +1099,7 @@ main > .heading .filter {
   .wires {
     color: CanvasText;
   }
-  .tree-node.last-viewed {
+  .tree-node[aria-current="page"] {
     outline: 2px solid Highlight;
   }
 }

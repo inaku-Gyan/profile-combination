@@ -2,6 +2,7 @@ import type { Section } from "../apply.js";
 import type { Config } from "../config.js";
 import { fieldSpecs, parseField, type FieldSource } from "../jsonFields.js";
 import type { View } from "../review.js";
+import type { TreeView } from "./tree.js";
 import type { ExtensionRow, Rule } from "./extensionRows.js";
 
 type Profile = View["profiles"][number];
@@ -19,6 +20,7 @@ export function tabsFor(builtin: boolean) {
 
 export class Drafts {
   tab: Tab = "metadata";
+  tree: TreeView = { filter: "all" };
   dirty = new Set<Tab>();
   saving: Tab | undefined;
   config!: Config;
