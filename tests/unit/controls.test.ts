@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { apply, saveConfig } from "../../src/apply.js";
-import { config, globalConfig } from "../../src/config.js";
+import { config, globalConfig, patch, parseSettings } from "../../src/config.js";
 import { preview } from "../../src/plan.js";
 import { snapshot } from "../../src/snapshot.js";
 const stateKey = "profileCombination.state";
@@ -196,4 +196,16 @@ test("a shared settings source cannot bypass an invalid path in Default", async 
   ]);
   expect(preview(snap).errors.size).toBeGreaterThan(0);
   await expect(apply(snap, preview(snap))).rejects.toThrow();
+});
+
+test("neighboring JSONC edits preserve the exact legacy field including comments and whitespace", () => {
+  const field = '"profileCombination.state"   : /* opaque */ { "old":1, "values":[1,  2] }';
+  for (const text of ['\uFEFF{"old":true,' + field + "}", "{" + field + ', "old":true}']) {
+    const updated = patch(text, [
+      { path: ["old"], value: undefined },
+      { path: ["next"], value: 2 },
+    ]);
+    expect(updated).toContain(field);
+    expect(parseSettings(updated)).toEqual({ [stateKey]: { old: 1, values: [1, 2] }, next: 2 });
+  }
 });

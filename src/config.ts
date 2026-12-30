@@ -209,7 +209,8 @@ export const controlNames = new Set(
 export const controlKey = (name: string) => name.toLowerCase().startsWith(prefix.toLowerCase());
 
 // Legacy sync data stays opaque, including when a profile leaves management.
-export const managedControl = (name: string) => name !== prefix + "state" && controlKey(name);
+const legacyKey = prefix + "state";
+export const managedControl = (name: string) => name !== legacyKey && controlKey(name);
 
 // Probe keys even in malformed JSONC. A comment or string mentioning the extension
 // is never authorization to manage the profile that contains it.
@@ -435,6 +436,11 @@ export type Edit = { path: string[]; value: unknown };
 export function patch(text: string, edits: Edit[]): string {
   const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
   let body = text.slice(bom.length);
+  // modify() can reformat neighboring properties on the same line. Retain
+  // the old field as a slice of JSONC, without interpreting its contents.
+  const legacyField = (tree: Node) =>
+    tree.children?.find((member) => member.children?.[0]?.value === legacyKey);
+  const original = edits.length ? legacyField(checkedTree(body)) : undefined;
   const indent = body.match(/^\n?([ \t]+)"/m)?.[1] ?? "  ";
   const formattingOptions = {
     insertSpaces: !indent.includes("\t"),
@@ -444,6 +450,15 @@ export function patch(text: string, edits: Edit[]): string {
   for (const { path, value } of edits) {
     body = applyEdits(body, modify(body, path, value, { formattingOptions }));
   }
-  parseSettings(body);
+  const tree = checkedTree(body);
+  if (original) {
+    const current = legacyField(tree);
+    check(current, "Could not preserve a legacy settings field.");
+    const start = bom.length + original.offset;
+    body =
+      body.slice(0, current.offset) +
+      text.slice(start, start + original.length) +
+      body.slice(current.offset + current.length);
+  }
   return bom + body;
 }
