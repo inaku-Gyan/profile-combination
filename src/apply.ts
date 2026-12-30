@@ -1,4 +1,4 @@
-import { bind, locked, replace, verify } from "./writes.js";
+import { bind, locked, replace, verify, verifyProtection } from "./writes.js";
 import { editedRules } from "./ruleEditor.js";
 import { isDeepStrictEqual } from "node:util";
 import {
@@ -108,6 +108,7 @@ export async function saveConfig(
   check(!resource || !rebind, "Only metadata can rebind sources.");
   const { env } = snap;
   await locked(env, async () => {
+    if (resource !== "extensions") await verifyProtection(env);
     const current = await snapshot(env);
     verify(snap, current, [id], resource);
     const { p } = current.items.get(id)!;
@@ -530,6 +531,7 @@ export async function apply(
       );
     }
     const texts = await preflight(snap, batch);
+    if (batch.target?.resource !== "extensions") await verifyProtection(snap.env);
     const expected = { ...snap, items: new Map(snap.items) };
     const report: Result[] = skippedResults(batch);
     let failed = false;

@@ -11,30 +11,12 @@ import { windowProfile } from "./windowProfile.js";
 import { Session, type Interaction } from "./session.js";
 import type { Environment } from "./snapshot.js";
 
-async function readSchema(uri: vscode.Uri) {
-  // A command can activate before VS Code registers its settings schemas.
-  // Some desktop builds only include the missing-entry code in the message.
-  for (const delay of [100, 200, 400, 800, 1600]) {
-    try {
-      return await vscode.workspace.fs.readFile(uri);
-    } catch (error) {
-      const missing =
-        (object(error) && error.code === "FileNotFound") ||
-        reason(error).includes("(EntryNotFound)");
-      if (!missing) throw error;
-      await new Promise((resolve) => setTimeout(resolve, delay));
-    }
-  }
-  return vscode.workspace.fs.readFile(uri);
-}
-
-async function schemaKeys(name: string) {
+async function schemaKeys(name: "default" | "profile") {
   const uri = vscode.Uri.parse("vscode://schemas/settings/" + name);
-  const value: unknown = JSON.parse(Buffer.from(await readSchema(uri)).toString());
-  check(
-    object(value) && object(value.properties),
-    "Unable to identify application-level settings.",
+  const value: unknown = JSON.parse(
+    Buffer.from(await vscode.workspace.fs.readFile(uri)).toString(),
   );
+  check(object(value) && object(value.properties), "Missing " + name + " settings schema.");
   return new Set(Object.keys(value.properties));
 }
 
@@ -55,9 +37,27 @@ function localPaths(context: vscode.ExtensionContext) {
 }
 
 async function applicationSettings() {
-  const [all, profile] = await Promise.all([schemaKeys("user"), schemaKeys("profile")]);
-  check(all.size > 0 && profile.size > 0, "Unable to read the local settings schema.");
-  return [...all].filter((k) => !profile.has(k));
+  // Remote windows omit application-machine keys from "user". "default"
+  // includes every registered scope, regardless of the current connection.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const [all, profile] = await Promise.all([schemaKeys("default"), schemaKeys("profile")]);
+      check(
+        profile.size > 0 && all.size > profile.size && [...profile].every((key) => all.has(key)),
+        "The VS Code settings schemas are incomplete or inconsistent.",
+      );
+      return [...all].filter((key) => !profile.has(key));
+    } catch (error) {
+      // Startup and extension registration can replace either schema mid-read.
+      if (attempt === 5)
+        throw new Error(
+          "Cannot verify protected settings. " +
+            reason(error) +
+            " Refresh the manager and try again.",
+        );
+      await new Promise((resolve) => setTimeout(resolve, 100 * 2 ** attempt));
+    }
+  }
 }
 
 async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
@@ -356,12 +356,18 @@ export function activate(context: vscode.ExtensionContext) {
         validation = new ValidationCommand();
         context.subscriptions.push(validation);
       }
-      const result = await validation.run(() => desktop(context));
+      let application: string[] | undefined;
+      const result = await validation.run(async () => {
+        const env = await desktop(context);
+        application = env.application;
+        return env;
+      });
       const active = session;
       const current = panel;
-      if (active && current) {
+      if (active && current && application && result) {
         const message = await active.afterValidation(
           () => session === active && panel === current && ready && !busy && !preview,
+          application,
         );
         if (message) await current.webview.postMessage({ ...message, validated: true });
       }

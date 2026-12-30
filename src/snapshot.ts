@@ -27,6 +27,14 @@ export interface Environment {
   buffer?: (path: string) => string | undefined;
   dirty?: (path: string) => boolean;
 }
+
+// Keep each snapshot's schema fixed while a preview is open. Only explicit
+// settings operations need to read the (potentially large) schemas again.
+export async function refreshApplication(env: Environment): Promise<Environment> {
+  if (!env.readApplication) return env;
+  return { ...env, application: await env.readApplication() };
+}
+
 export interface Local {
   p: Profile;
   raw: Units;

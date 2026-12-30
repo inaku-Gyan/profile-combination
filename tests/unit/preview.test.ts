@@ -58,7 +58,14 @@ vi.mock("vscode", () => ({
   workspace: {
     textDocuments: [],
     registerTextDocumentContentProvider: vi.fn(),
-    fs: { readFile: async () => Buffer.from('{"properties":{"font":{}}}') },
+    fs: {
+      readFile: async (uri: string) =>
+        Buffer.from(
+          uri.endsWith("/profile")
+            ? '{"properties":{"font":{}}}'
+            : '{"properties":{"font":{},"app":{}}}',
+        ),
+    },
   },
 }));
 vi.mock("../../src/marketplace.js", () => ({

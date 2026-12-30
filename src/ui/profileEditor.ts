@@ -48,9 +48,18 @@ export function referenceButton(
   }
   const amount = totals.user + " + " + totals.builtin;
   b.append(el("span", "count", amount));
+  const overlaps = "overlaps" in totals ? totals.overlaps : 0;
+  if (overlaps)
+    b.append(el("span", "rule-overlap", overlaps + (overlaps === 1 ? " overlap" : " overlaps")));
   const saved = merge ? "custom rules" : "ignore paths";
   const automatic = merge ? "built-in strategies" : "automatic exclusions";
-  const hint = merge ? "Custom rules take priority." : "An entry can count on both sides.";
+  const hint = merge
+    ? "Custom rules take priority."
+    : overlaps
+      ? overlaps +
+        (overlaps === 1 ? " saved path is" : " saved paths are") +
+        " already protected. Open the list to see why."
+      : "An entry can count on both sides.";
   return explain(
     b,
     `Open ${scope} ${name} in a read-only JSONC tab. Saved ${saved} (${totals.user}) + ${automatic} (${totals.builtin}). ${hint}`,

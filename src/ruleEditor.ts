@@ -13,7 +13,7 @@ import {
 import { builtIn, type Profile } from "./profiles.js";
 import { fieldText, patchFields } from "./ruleText.js";
 import { fileOf, snapshot, type Snapshot } from "./snapshot.js";
-import { locked, replace, verify } from "./writes.js";
+import { locked, replace, verify, verifyProtection } from "./writes.js";
 
 export function editorSource(p: Profile, part: TextSection): FieldSource {
   const fields = fieldsFor(part, p.config.root || p.id === builtIn);
@@ -104,6 +104,7 @@ export async function saveGlobalRules(snap: Snapshot, id: string, draft: unknown
   check(id === builtIn, "Only Default can edit global rules.");
   const { env } = snap;
   await locked(env, async () => {
+    await verifyProtection(env);
     const current = await snapshot(env);
     verify(snap, current, [id], "settings");
     const { p } = current.items.get(id)!;

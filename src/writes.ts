@@ -1,10 +1,34 @@
 import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { check } from "./config.js";
 import { fingerprint, type Bindings, type Resource } from "./graph.js";
 import { builtIn, checkDir, readOptional } from "./profiles.js";
-import { bindingPath, stamp, type Environment, type Snapshot } from "./snapshot.js";
+import {
+  bindingPath,
+  refreshApplication,
+  stamp,
+  type Environment,
+  type Snapshot,
+} from "./snapshot.js";
+
+export class ProtectionChanged extends Error {
+  readonly env: Environment;
+  constructor(env: Environment) {
+    super("Settings protection changed. Review the updated settings before trying again.");
+    this.env = env;
+  }
+}
+
+// Run inside the writing lock, including for single-profile native diffs
+// that do not have a downstream plan ID.
+export async function verifyProtection(env: Environment) {
+  if (!env.readApplication) return;
+  const latest = await refreshApplication(env);
+  if (!isDeepStrictEqual(new Set(env.application), new Set(latest.application)))
+    throw new ProtectionChanged(latest);
+}
 
 export async function bind(old: Snapshot, bindings: Bindings) {
   const path = bindingPath(old.env);

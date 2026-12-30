@@ -11,7 +11,7 @@ import {
 } from "./config.js";
 import { builtIn, fixedSharedSettings, sharedSettings } from "./profiles.js";
 import type { Snapshot } from "./snapshot.js";
-import { builtinMergeRules, defaultStrategy } from "./units.js";
+import { builtinMergeRules, defaultStrategy, sharedSetting } from "./units.js";
 
 const fixed = [prefix + "*", ...fixedSharedSettings];
 
@@ -37,24 +37,40 @@ function savedRules({ catalog, env }: Snapshot) {
   }
 }
 
-function exclusions(user: SettingPath[], application: string[], shared: string[]) {
-  return {
-    user,
-    application,
-    shared,
-    count: { user: user.length, builtin: fixed.length + application.length + shared.length },
-  };
-}
-
 export function settingsReference(snap: Snapshot) {
   const saved = savedRules(snap);
   if (!saved) return;
+  const protectedKeys = saved.shared;
   const keys = new Set(snap.env.application);
   const application: string[] = [];
   const shared: string[] = [];
-  for (const name of saved.shared) {
+  for (const name of protectedKeys) {
     if (controlKey(name) || fixed.includes(name)) continue;
     (keys.has(name) ? application : shared).push(name);
+  }
+  // A saved path can already be protected even if Default has no value for it.
+  // Only the right-hand count is limited to the dynamic keys shown locally.
+  function exclusions(user: SettingPath[], application: string[], shared: string[]) {
+    const reasons = user.map((entry) => {
+      const path = typeof entry === "string" ? [entry] : entry;
+      const name = sharedSetting(path, protectedKeys);
+      if (name === undefined) return;
+      if (name === sharedKey) return "VS Code manages the sharing list.";
+      if (name === "mcp") return "Legacy MCP configuration stays local.";
+      if (keys.has(name)) return "VS Code manages this application setting.";
+      return "This setting is shared across profiles by VS Code.";
+    });
+    return {
+      user,
+      application,
+      shared,
+      reasons,
+      count: {
+        user: user.length,
+        builtin: fixed.length + application.length + shared.length,
+        overlaps: reasons.filter(Boolean).length,
+      },
+    };
   }
   const present = new Set(Object.keys(saved.data));
   for (const [name, value] of Object.entries(saved.data)) {
@@ -88,7 +104,7 @@ export function referenceDocument(reference: SettingsReference) {
   const lines = [
     "// Profile Combination · Saved settings rules",
     "// Read-only. Edit your rules in Default, then save or refresh the manager.",
-    "// Counts show saved entries + built-in entries. Overlaps count on both sides.",
+    "// Counts show saved entries + built-in entries. Each already protected ignore path counts as one overlap.",
     "{",
   ];
   function field(name: string, value: unknown, last = false) {
@@ -96,7 +112,19 @@ export function referenceDocument(reference: SettingsReference) {
     for (const line of json.split("\n")) lines.push("    " + line);
   }
   function excluded(group: SettingsReference["global"]) {
-    field("savedIgnore", group.user);
+    if (!group.user.length) field("savedIgnore", []);
+    else {
+      lines.push('    "savedIgnore": [');
+      for (const [i, path] of group.user.entries()) {
+        const name = Array.isArray(path)
+          ? "[" + path.map((key) => JSON.stringify(key)).join(", ") + "]"
+          : JSON.stringify(path);
+        const note = group.reasons[i];
+        const comma = i + 1 < group.user.length ? "," : "";
+        lines.push("      " + name + comma + (note ? " // Already protected. " + note : ""));
+      }
+      lines.push("    ],");
+    }
     lines.push('    "alwaysExcluded": [');
     for (const [i, name] of fixed.entries()) {
       const reason =
@@ -148,9 +176,9 @@ export function referenceDocument(reference: SettingsReference) {
   const ignore = lines.length;
   lines.push(
     '  "defaultExclusions": {',
-    "    // Default does not supply these settings. Other sources can still supply",
-    "    // items in savedIgnore. The automatic protections also apply globally.",
-    "    // Only application and shared keys found in Default are shown here.",
+    "    // Default skips these settings. Other sources can supply ordinary ignored keys.",
+    "    // The application and shared lists below only include keys found in Default.",
+    "    // Overlap notes use all global protections, even for keys absent from Default.",
   );
   excluded(reference.local);
   lines.push("  }", "}", "");

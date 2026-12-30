@@ -4,6 +4,7 @@ import { builtIn, type Catalog, type Profile } from "./profiles.js";
 import {
   settings,
   managed,
+  sharedSetting,
   ancestors,
   independent,
   listKeys,
@@ -84,8 +85,18 @@ export function ruleIssues(
         ". Check mergeRules or ignore the whole parent. Arrays are indivisible.",
     });
   }
-  for (const key of listKeys(listOf(p.config, "remove"))) {
+  const removed = new Set(listKeys(listOf(p.config, "remove")));
+  for (const key of removed) {
     const name = prefix + (setting(key) ? "settings" : "extensions");
+    if (setting(key) && sharedSetting(pathOf(key), catalog.shared) !== undefined) {
+      issues.push({
+        name,
+        field: "remove",
+        key,
+        message: showKey(key) + " is shared or reserved. Remove this entry from settings.remove.",
+      });
+      continue;
+    }
     if (globalExtensions.has(key))
       issues.push({
         name,
@@ -103,8 +114,7 @@ export function ruleIssues(
         message: showKey(key) + " overlaps an ignore rule. Remove one of the overlapping rules.",
       });
   }
-  const removed = new Set(listKeys(listOf(p.config, "remove")));
-  const declared = settings(p.config.settings.override, catalog.rules, new Set());
+  const declared = settings(p.config.settings.override, catalog.rules, catalog.shared);
   for (const [k, v] of Object.entries(p.config.settings.override)) {
     const paths = language(k) && object(v) ? Object.keys(v).map((child) => [k, child]) : [[k]];
     for (const path of paths)

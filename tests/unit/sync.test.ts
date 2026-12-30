@@ -134,8 +134,8 @@ test("re-binding is local to the direct sources and a stale native ID blocks bot
   await saveConfig(snap, "mid", { sources: [source("base")] }, true);
   await execute(f.env);
 });
-test("an unrelated apply or import preserves inactive removals and existing path notation", async () => {
-  const mask = ["shared", ["font"]];
+test("an unrelated apply or import preserves unmatched removals and existing path notation", async () => {
+  const mask = ["absent", ["font"]];
   const f = await fixture({
     Default: { "workbench.settings.applyToAllProfiles": ["shared"] },
     Base: { ...root, font: 14, tab: 2 },

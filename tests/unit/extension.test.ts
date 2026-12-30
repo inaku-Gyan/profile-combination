@@ -70,7 +70,7 @@ test("a WSL window waits for desktop settings schemas during startup", async () 
     .mockRejectedValueOnce(Object.assign(new Error("Not found"), { code: "FileNotFound" }))
     .mockImplementation(async (uri) =>
       Buffer.from(
-        uri.endsWith("/user")
+        uri.endsWith("/default")
           ? '{"properties":{"shared":{},"font":{}}}'
           : '{"properties":{"font":{}}}',
       ),
@@ -90,12 +90,79 @@ test("permanently unavailable schemas stop the command within a bounded wait", a
   await Promise.all([result, vi.advanceTimersByTimeAsync(4000)]);
 });
 
-test("a schema access error is reported immediately", async () => {
+test("a persistent schema read error is retried and reported with recovery advice", async () => {
   const { api } = await wslWindow();
   vi.useFakeTimers();
   host.workspace.fs.readFile.mockRejectedValue(new Error("Access denied"));
-  await expect(api.environment()).rejects.toThrow(/Access denied/);
+  const result = expect(api.environment()).rejects.toThrow(/Access denied.*refresh/i);
+  await Promise.all([result, vi.advanceTimersByTimeAsync(4000)]);
+  expect(host.workspace.fs.readFile.mock.calls.length).toBeGreaterThan(2);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each(["local", "wsl", "ssh-remote", "dev-container"])(
+  "the %s window includes application-machine settings without excluding machine settings",
+  async (kind) => {
+    const { api } = await wslWindow();
+    const previous = host.env.remoteName;
+    const remote = kind === "local" ? "" : kind;
+    host.env.remoteName = remote;
+    try {
+      const machine = ["security.allowedUNCHosts", "security.restrictUNCAccess"];
+      const application = [
+        "window.newWindowProfile",
+        "settingsSync.ignoredSettings",
+        "settingsSync.ignoredExtensions",
+        "security.workspace.trust.untrustedFiles",
+        "workbench.browser.searchEngine",
+      ];
+      const profile = ["editor.fontSize", "machine.example", "overridable.example", "[python]"];
+      const all = [...application, ...machine, ...profile];
+      host.workspace.fs.readFile.mockImplementation(async (uri) => {
+        const keys = uri.endsWith("/profile")
+          ? profile
+          : uri.endsWith("/user") && remote
+            ? [...application, "editor.fontSize"]
+            : all;
+        return Buffer.from(
+          JSON.stringify({ properties: Object.fromEntries(keys.map((k) => [k, {}])) }),
+        );
+      });
+      const env = await api.environment();
+      expect(new Set(env.application)).toEqual(new Set([...application, ...machine]));
+      expect(host.workspace.fs.readFile.mock.calls.flat().sort()).toEqual([
+        "vscode://schemas/settings/default",
+        "vscode://schemas/settings/profile",
+      ]);
+    } finally {
+      host.env.remoteName = previous;
+    }
+  },
+);
+
+test("schema retries read both catalogs again after malformed, empty or inconsistent responses", async () => {
+  const { api } = await wslWindow();
+  vi.useFakeTimers();
+  const responses = [
+    ["{", "{}"],
+    ['{"properties":{}}', '{"properties":{}}'],
+    ['{"properties":{"app":{}}}', '{"properties":{"old":{}}}'],
+    ['{"properties":{"font":{}}}', '{"properties":{"font":{}}}'],
+    ['{"properties":{"app":{},"font":{}}}', '{"properties":{"font":{}}}'],
+  ].flat();
+  host.workspace.fs.readFile.mockImplementation(async () => Buffer.from(responses.shift()!));
+  const result = expect(api.environment()).resolves.toMatchObject({ application: ["app"] });
+  await Promise.all([result, vi.runAllTimersAsync()]);
+  expect(responses).toEqual([]);
+});
+
+test("identical schemas never disable all application protections", async () => {
+  const { api } = await wslWindow();
+  vi.useFakeTimers();
+  host.workspace.fs.readFile.mockResolvedValue(Buffer.from('{"properties":{"font":{}}}'));
+  const result = expect(api.environment()).rejects.toThrow(/incomplete.*refresh/i);
+  await Promise.all([result, vi.runAllTimersAsync()]);
+  expect(host.workspace.fs.readFile).toHaveBeenCalledTimes(12);
 });
 
 test("a WSL workspace host cannot access desktop profiles", async () => {

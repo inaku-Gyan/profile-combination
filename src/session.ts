@@ -10,7 +10,14 @@ import {
 } from "./profileSettings.js";
 import { check, object } from "./config.js";
 import { prepare, preview, hasChanges, targetIds, type Batch, type PreviewCheck } from "./plan.js";
-import { fileOf, snapshot, type Environment, type Snapshot } from "./snapshot.js";
+import {
+  fileOf,
+  refreshApplication,
+  snapshot,
+  type Environment,
+  type Snapshot,
+} from "./snapshot.js";
+import { ProtectionChanged } from "./writes.js";
 import { display, effects, type View } from "./review.js";
 import { listings } from "./listings.js";
 import { settingsReference, type SettingsReference } from "./settingsReference.js";
@@ -71,14 +78,35 @@ export class Session {
     this.sentListings = true;
     return { view: this.view(), listings: metadata };
   }
-  async afterValidation(idle: () => boolean) {
+  private async settingsSnapshot() {
+    // A failed read must not leave the previous settings preview actionable.
+    if (this.batch.target?.resource === "settings") this.invalidated = true;
+    return snapshot(await refreshApplication(this.snap.env), "manage");
+  }
+  async afterValidation(idle: () => boolean, application?: string[]) {
     const before = this.snap;
     if (this.batch.target || !idle()) return;
-    const fresh = await snapshot(before.env, "manage");
+    const env = application ? { ...before.env, application } : await refreshApplication(before.env);
+    const fresh = await snapshot(env, "manage");
     if (!idle() || this.snap !== before) return;
     this.reset(fresh);
     const message = await this.panelMessage(true);
     if (idle() && this.snap === fresh) return message;
+  }
+  private async write<T>(work: () => Promise<T>, kind: "save" | "apply") {
+    const { env } = this.snap;
+    let result: T;
+    try {
+      result = await work();
+    } catch (error) {
+      // Apply may have completed earlier targets. A failed rules save, on
+      // the other hand, leaves the user's draft and saved reference intact.
+      if (error instanceof ProtectionChanged) this.reset(await snapshot(error.env, "manage"));
+      else if (kind === "apply") this.reset(await snapshot(env, "manage"));
+      throw error;
+    }
+    this.reset(await snapshot(env, "manage"));
+    return result;
   }
   async handle(
     message: unknown,
@@ -89,12 +117,7 @@ export class Session {
     const { action, id } = message;
     const snap = this.snap;
     if (action === "refresh") {
-      // VS Code can register application settings after the manager first opens.
-      const { env } = snap;
-      const fresh = env.readApplication
-        ? { ...env, application: await env.readApplication() }
-        : env;
-      this.reset(await snapshot(fresh, "manage"));
+      this.reset(await this.settingsSnapshot());
       this.results = [];
       return;
     }
@@ -107,11 +130,7 @@ export class Session {
       );
       // The scoped preview's confirmation button is the single consent step.
       this.invalidated = true;
-      try {
-        this.results = await apply(snap, batch, true, ui.activity);
-      } finally {
-        this.reset(await snapshot(snap.env, "manage"));
-      }
+      this.results = await this.write(() => apply(snap, batch, true, ui.activity), "apply");
       return;
     }
     check(typeof id === "string", "Invalid profile.");
@@ -145,8 +164,7 @@ export class Session {
     }
     check(item, "Unknown profile.");
     if (action === "saveGlobalRules") {
-      await saveGlobalRules(snap, id, message.config);
-      this.reset(await snapshot(snap.env, "manage"));
+      await this.write(() => saveGlobalRules(snap, id, message.config), "save");
       this.results = [{ ok: true, name: item.p.name, message: "Global rules saved." }];
       return;
     }
@@ -165,7 +183,7 @@ export class Session {
       return;
     }
     if (action === "validateSettings") {
-      const current = await snapshot(snap.env, "manage");
+      const current = await this.settingsSnapshot();
       this.reset(current);
       this.settingsReview = compareSettings(settingsPlan(current, id, "apply"));
       return;
@@ -191,7 +209,10 @@ export class Session {
           this.available.get(id)?.[resource].downstream)
       ) {
         this.invalidated = true;
-        const fresh = await snapshot(snap.env, "manage");
+        const fresh =
+          resource === "settings"
+            ? await this.settingsSnapshot()
+            : await snapshot(snap.env, "manage");
         const affected = targetIds(fresh, target);
         check(
           [...affected].some((key) => key !== id),
@@ -213,27 +234,26 @@ export class Session {
         return;
       }
       let batch: Batch;
+      let reviewed = snap;
       if (action === "applyExtensions") {
         ui.activity?.("Checking the full extension list for " + item.p.name + "…");
         batch = await prepare(snap, undefined, { id, resource: "extensions" });
         check(!batch.errors.size, batch.errors.get(id) ?? "Cannot resolve extensions.");
       } else {
-        batch = settingsPlan(snap, id, action === "applySettings" ? "apply" : "import");
+        reviewed = await this.settingsSnapshot();
+        check(this.snap === snap, "The profile changed. Review again.");
+        this.reset(reviewed);
+        batch = settingsPlan(reviewed, id, action === "applySettings" ? "apply" : "import");
         if (!batch.plans.some(hasChanges)) return;
         check(ui.reviewSettings, "Open the settings diff in VS Code to continue.");
-        const diff = await settingsDiff(snap, batch);
+        const diff = await settingsDiff(reviewed, batch);
         ui.activity?.(
           "Review the settings diff. Use the check mark in the editor title to confirm, or close the diff to cancel.",
         );
         if (!(await ui.reviewSettings(diff))) return;
       }
-      check(this.snap === snap, "The profile changed. Review again.");
-      let results: Result[];
-      try {
-        results = await apply(snap, batch, false, ui.activity);
-      } finally {
-        this.reset(await snapshot(snap.env, "manage"));
-      }
+      check(this.snap === reviewed, "The profile changed. Review again.");
+      const results = await this.write(() => apply(reviewed, batch, false, ui.activity), "apply");
       this.results = results.length
         ? results
         : [{ name: item.p.name, ok: true, message: "Already up to date." }];
@@ -253,8 +273,10 @@ export class Session {
         part === undefined || part === "metadata" || part === "settings" || part === "extensions",
         "Unknown profile section.",
       );
-      await saveConfig(snap, id, message.config, action === "rebind", message.empty, part);
-      this.reset(await snapshot(snap.env, "manage"));
+      await this.write(
+        () => saveConfig(snap, id, message.config, action === "rebind", message.empty, part),
+        "save",
+      );
       this.results = [
         {
           ok: true,

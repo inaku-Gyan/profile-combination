@@ -318,6 +318,12 @@ export function planId(snap: Snapshot, batch: Batch) {
   return fingerprint({
     target: batch.target,
     user: snap.env.user,
+    // Default's file stamp already covers its explicit sharing list. A newly
+    // registered application key can be on that list and still expire the plan.
+    applicationSettings:
+      batch.target?.resource === "extensions"
+        ? undefined
+        : [...new Set(snap.env.application)].sort(),
     extensions: snap.env.extensions,
     bindings: snap.bindings,
     inputs: [...snap.items]

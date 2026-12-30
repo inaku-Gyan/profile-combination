@@ -60,6 +60,44 @@ test("the reference separates fixed, application and explicitly shared names wit
     expect(text.split("\n")[key]).toContain(Object.keys(parseSettings(text))[i]);
 });
 
+test("count protected declarations even when Default has no matching value, without counting other Ignore rules", async () => {
+  const key = "window.newWindowProfile";
+  const paths = [
+    key,
+    [key],
+    "mcp",
+    ["[python]", "files.exclude", "**/dist"],
+    "files.exclude.**/dist",
+    "ordinary",
+  ];
+  const f = await fixture({
+    Default: {
+      [shared]: ["files.exclude", key],
+      [local]: { ignore: paths },
+      [global]: { ignore: ["ordinary", shared, key], mergeRules: { "files.exclude": "shallow" } },
+    },
+  });
+  const s = await Session.start({ ...f.env, application: [key, shared] });
+  expect(s.view().referenceCounts).toEqual({
+    settingsIgnore: { user: 3, builtin: 5, overlaps: 2 },
+    ignore: { user: 6, builtin: 3, overlaps: 4 },
+    mergeRules: { user: 1, builtin: 10 },
+  });
+  const { text, sections } = referenceDocument(s.reference!);
+  const doc = parseSettings(text);
+  expect(doc.defaultExclusions).toMatchObject({
+    savedIgnore: paths,
+    applicationSettings: [],
+    sharedByVSCode: [],
+  });
+  const localText = text.split("\n").slice(sections.ignore).join("\n");
+  expect(localText.match(/Already protected/g)).toHaveLength(4);
+  expect(localText).toMatch(/"window.newWindowProfile".*Already protected.*application/i);
+  expect(localText).toMatch(/"mcp".*Already protected.*MCP/);
+  expect(localText).toMatch(/"\*\*\/dist".*Already protected.*shared/i);
+  expect(localText).not.toMatch(/"ordinary".*Already protected/);
+});
+
 test("refresh picks up late application registrations for the reference and comparison together", async () => {
   const key = "window.newWindowProfile";
   const f = await fixture({
@@ -156,7 +194,7 @@ test("only successful saves and refreshed files change the reference, without wr
   };
   const changes: string[] = [];
   s.onReferenceChange = (ref) => changes.push(ref ? referenceDocument(ref).text : "unavailable");
-  expect(s.view().referenceCounts?.ignore).toEqual({ user: 0, builtin: 3 });
+  expect(s.view().referenceCounts?.ignore).toEqual({ user: 0, builtin: 3, overlaps: 0 });
   await expect(save("{")).rejects.toThrow();
   expect(changes).toHaveLength(0);
   const value = '{/* secret comment */ "files.exclude": "replace"}';

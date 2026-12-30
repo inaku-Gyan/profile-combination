@@ -34,9 +34,15 @@ export const pathOf = (key: string) => JSON.parse(key) as string[];
 export const unit = (path: string | string[]) =>
   JSON.stringify(typeof path === "string" ? [path] : path);
 export const showKey = (key: string) => (setting(key) ? pathOf(key).join(" › ") : key);
+// A setting can be shared by name, or as part of a shared language block.
+export function sharedSetting(path: string[], shared: ReadonlySet<string>) {
+  const name = settingName(path);
+  if (name !== undefined && shared.has(name)) return name;
+  if (shared.has(path[0]!)) return path[0];
+}
 export function managed(path: string[], shared: Set<string>) {
   const name = settingName(path);
-  return name !== undefined && !controlKey(name) && !shared.has(name) && !shared.has(path[0]!);
+  return name !== undefined && !controlKey(name) && sharedSetting(path, shared) === undefined;
 }
 function strategyOf(rule: Rule) {
   return typeof rule === "string" ? rule : rule.strategy;

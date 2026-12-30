@@ -305,20 +305,37 @@ suite("Resource rules in a desktop host", () => {
       assert.ok(env.application.includes(prefix + "global." + resource));
       assert.ok(!env.application.includes(prefix + resource));
     }
+    const registered = await env.readApplication();
+    assert.ok(registered.includes("security.workspace.trust.untrustedFiles"));
+    assert.ok(registered.includes("settingsSync.ignoredSettings"));
+    assert.ok(registered.includes("settingsSync.ignoredExtensions"));
+    assert.ok(registered.includes("window.newWindowProfile"));
+    assert.ok(!registered.includes("editor.fontSize"));
+    if (process.platform === "win32") {
+      assert.ok(registered.includes("security.allowedUNCHosts"));
+      assert.ok(registered.includes("security.restrictUNCAccess"));
+    }
     const base = join(env.user, "profiles", "aa11", "settings.json");
     const work = join(env.user, "profiles", "bb22", "settings.json");
     const originals = await Promise.all([readFile(base, "utf8"), readFile(work, "utf8")]);
     const current = async () => JSON.parse(await readFile(work, "utf8"));
     const key = "editor.minimap.enabled";
+    const appKey = "settingsSync.ignoredExtensions";
     try {
       await writeFile(
         base,
-        JSON.stringify({ "profileCombination.root": true, [key]: false, "editor.fontSize": 14 }),
+        JSON.stringify({
+          "profileCombination.root": true,
+          [key]: false,
+          [appKey]: ["example.base"],
+          "editor.fontSize": 14,
+        }),
       );
       await writeFile(
         work,
         JSON.stringify({
           [key]: true,
+          [appKey]: ["example.work"],
           [prefix + "sources"]: [{ profile: "Base", settings: true, extensions: false }],
         }),
       );
@@ -344,6 +361,7 @@ suite("Resource rules in a desktop host", () => {
       await panel.handle({ action: "applySettings", id: "bb22" }, ui);
       const saved = await current();
       assert.deepEqual(saved[prefix + "settings"], { ignore: [key] });
+      assert.deepEqual(saved[appKey], ["example.work"]);
       assert.equal(saved[key], true);
       assert.equal(saved["editor.fontSize"], 14);
       delete saved[key];
@@ -353,6 +371,8 @@ suite("Resource rules in a desktop host", () => {
       await panel.handle({ action: "applySettings", id: "bb22" }, ui);
       assert.equal((await current())[key], undefined);
       assert.equal((await current())["editor.fontSize"], 18);
+      assert.deepEqual((await current())[appKey], ["example.work"]);
+      assert.deepEqual((await current())[prefix + "settings"].override, { "editor.fontSize": 18 });
       assert.deepEqual(await vscode.commands.executeCommand("profileCombination.validate"), {
         checked: 3,
         errors: 0,
@@ -447,9 +467,18 @@ suite("Profile settings review", () => {
         ),
       );
     try {
-      const saved = JSON.stringify({ "extensions.autoUpdate": false, mcp: { secret: "private" } });
+      const saved = JSON.stringify({
+        "extensions.autoUpdate": false,
+        mcp: { secret: "private" },
+        "profileCombination.global.settings": {
+          ignore: ["extensions.autoUpdate", "editor.fontSize"],
+        },
+        "profileCombination.settings": { ignore: ["mcp", "extensions.autoUpdate"] },
+      });
       await writeFile(file, saved);
       await refresh();
+      assert.equal(session.view().referenceCounts.settingsIgnore.overlaps, 1);
+      assert.equal(session.view().referenceCounts.ignore.overlaps, 2);
       await assert.rejects(api.showReference("../settings.json"), /Unknown settings section/);
       let uri;
       for (const [section, name] of [
@@ -468,7 +497,8 @@ suite("Profile settings review", () => {
         assert.equal(vscode.workspace.fs.isWritableFileSystem(doc.uri.scheme), undefined);
         assert.ok(doc.lineAt(editor.selection.active).text.includes('"' + name + '"'));
         assert.doesNotMatch(doc.getText(), /secret|private/);
-        assert.match(doc.getText(), /extensions\.autoUpdate/);
+        assert.match(doc.getText(), /"extensions\.autoUpdate".*Already protected.*application/);
+        assert.equal(doc.getText().match(/Already protected/g)?.length, 3);
       }
       assert.equal(references().length, 1);
       assert.equal(await readFile(file, "utf8"), saved);
@@ -500,7 +530,7 @@ suite("Profile settings review", () => {
       );
       await refresh();
       await waitFor(/example\.local/);
-      assert.doesNotMatch(doc.getText(), /Saved rule uses replace/);
+      assert.doesNotMatch(doc.getText(), /Saved rule uses replace|Already protected/);
       assert.equal(doc.isDirty, false);
       assert.equal(references().length, 1);
     } finally {

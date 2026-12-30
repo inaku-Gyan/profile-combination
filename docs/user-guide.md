@@ -110,7 +110,11 @@ The numbers on each button mean **your saved entries + built-in entries**. For e
 
 In any profile’s **Settings** tab, expand **Global rules** to reach both global views. The number on the foldout counts only your saved global ignore paths and custom merge rules.
 
-![Default’s Settings tab with its own exclusions and the two global reference buttons in the expanded Global rules section.](images/default-exclusions.png)
+**What does an overlap mean?** In the example below, **2 + 4 · 1 overlap** means Default has two saved ignore paths and four automatic exclusions. One saved path, `window.newWindowProfile`, already has global protection. Open **View exclusions** and look for `Already protected` beside the path in `savedIgnore`. You can leave the entry in place. Each saved path counts separately, even when Default has no value for that key. A match between two handwritten ignore lists alone does not count.
+
+![Default’s Settings tab shows one automatically protected path in Ignore and two in the expanded Global rules summary.](images/default-exclusions.png)
+
+The list depends on the settings registered in the current VS Code window. Local, WSL, SSH and container windows all protect application settings, including machine-specific application settings such as `security.allowedUNCHosts` when Windows registers it. Ordinary machine settings and unregistered keys still follow your inheritance rules.
 
 ### Enter JSONC values
 
@@ -339,6 +343,10 @@ An ignored item can still reach a descendant from an earlier ancestor. A removal
 
 Keep the three choices disjoint, including parent and child paths. A global ignore also conflicts with a local override, install or removal. Clearing an ignore rule brings the item back into the next comparison for that resource.
 
+**If validation flags a protected setting**, remove the conflicting entry from `override` or `remove`. Earlier versions could silently skip a protected entry in `remove`. The manager now keeps the file intact and blocks settings Apply and Import for the affected profiles until you fix the conflict. You can still manage extensions and independent branches.
+
+**Check the remaining rules before applying.** With no settings source, a lone `remove` list can clear every managed setting, even when the list is empty. An empty `override` has the same effect. To [stop managing settings](#choose-what-to-manage), omit both fields or clear both boxes and uncheck **Keep managing settings even with empty declarations**. Save, validate and review the changes.
+
 ### Merge rules
 
 Local ignore lists add to the global lists. This example shows both global keys in **Default’s user settings**. File associations move together, while the fields of the `Dev Bash` terminal profile merge independently.
@@ -426,6 +434,8 @@ Run **Profile Combination: Validate Configuration**. Select an issue in **Proble
 | A source was recreated                    | Confirm that the new profile is the one you intend. Use **Review binding** on the target to accept the current direct sources.                                           |
 | Changes do not appear                     | Save the file, refresh the manager and check the resource switches. Import settings edits or update extension rules on the target before applying to descendants.        |
 | Validation reports a blocker              | Save pending user settings edits. Check which file, extension list or desktop tool the operation needs.                                                                  |
+| Cannot verify protected settings          | VS Code may still be registering settings. The manager retries automatically. If the message persists, refresh the manager and validate again.                           |
+| Settings protection changed               | Open a fresh preview and review the changes. The previous confirmation expired because VS Code’s list of application settings changed.                                   |
 | Apply is disabled                         | Check that the resource is managed and save or discard drafts. An up-to-date scope has no changes. Check any reported problems in the affected profiles.                 |
 | A downstream profile has errors           | Fix the listed rules or references and refresh. On a target, you can use **Apply to this profile only** if its own inputs are valid.                                     |
 | A write stopped partway through           | Inspect completed, failed and skipped steps. Earlier changes remain. Check actual settings and installations before retrying.                                            |
