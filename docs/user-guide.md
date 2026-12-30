@@ -25,6 +25,33 @@ The top-level **Apply definitions** and **Import current settings** tabs preview
 
 Use **×** at the right of a notification to dismiss it. If you dismiss progress, the operation continues and its final results still appear. You can dismiss each result separately.
 
+## Start managing a profile
+
+In **Profile Combination: Manage Profiles**, select a profile under **Unmanaged**. Choose a role and click **Start managing**.
+
+- **Use as a root** writes only `"profileCombination.root": true`. Other profiles can use this profile’s current settings and extensions as a source.
+- **Use as a target** writes only `"profileCombination.sources": []`. Both resources stay outside sync until you [enable them](#choose-what-to-manage).
+
+![Work under Unmanaged with Use as a target selected and the Start managing and Cancel buttons.](images/start-managing.png)
+
+Add a custom ID or sources later in **Metadata**. Starting management leaves your settings and installed extensions in place and creates no local rules or sync state. To keep existing content when you enable a resource, [import it before applying](#keep-existing-settings).
+
+## Stop managing a profile
+
+Open the profile’s **Metadata** tab, scroll to **Stop managing this profile** and click **Stop managing…**. Review the warning and click **Stop managing** to confirm. **Cancel** or **Esc** closes the warning without saving. After confirmation, the same profile stays open under **Unmanaged**.
+
+![Work’s confirmation explains what will be removed and what will stay.](images/stop-managing.png)
+
+**This cannot be undone.** The manager removes every top-level `profileCombination.*` field from this profile’s user settings, including rules, sync state, unknown fields and variants with different capitalization. It also clears this profile’s local source bindings. The VS Code profile, current settings (including previously applied values), comments, nested keys and installed extensions stay in place. Other profiles are unchanged.
+
+If **Stop managing…** is unavailable, check the message beside it.
+
+- Save or discard edits on each listed tab and resolve pending edits in the settings file.
+- If [other profiles use this one as a source](images/source-in-use.png), open each listed profile, remove that source and select **Save metadata**. Return to the original profile to try again.
+- Fix malformed JSONC, duplicate keys or ambiguous profile names and IDs, then refresh. The manager must be able to verify which profiles depend on this one.
+
+You can stop managing a root, a target or a **Rules only** profile even if its rules or sync state are invalid. If the tabs are unavailable, look at the bottom of the profile details. Default and profiles sharing Default’s entire settings file are read-only.
+
 ## Work on one profile
 
 In **Manage Profiles**, **● Current** identifies the profile this VS Code window is using. Look for it beside the profile name in the sidebar, on its tree card and in its details. In a [narrow view](images/current-profile-narrow.png), hover over the dot for the same information. The Apply and Import sidebars show the marker only when that profile is already listed.
@@ -106,7 +133,7 @@ The same rule applies to settings. With no settings source, an empty `override` 
 
 ## Keep existing settings
 
-Select the profile under **Unmanaged**, choose **Use as a target** and click **Start managing**. This saves only `"profileCombination.sources": []`. Both resources stay outside sync until you [enable them](#choose-what-to-manage).
+[Start managing the profile](#start-managing-a-profile) as a target.
 
 In **Metadata**, add the sources you want to follow and save. To manage a resource without a source, select **Keep managing … even with empty declarations** on its tab and save. **Import before the first apply**, especially with an empty declaration. Applying first can clear that resource. Use **Settings → Import…** for this target’s settings or **Import current settings** to review settings and extensions across all managed targets.
 
@@ -129,13 +156,13 @@ In the target’s **Metadata** tab, click **Add source** and choose a profile. T
 
 Review the new row before selecting **Save metadata**. Both **Settings** and **Extensions** start checked unless the target shares Default’s extensions. In that case, only **Settings** is available. To add another source, open the menu again. It omits sources already in the list. **Add source** is disabled when no choices remain.
 
-| Profile        | How to use it                                                                                                                                                                      |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Default**    | Reference it explicitly using `"builtin": "default"`. The extension reads its current settings and installed extensions. It needs no root flag or ID.                              |
-| **Root**       | Select **Use as a root** on an unmanaged profile, or set `profileCombination.root` to `true`. Edit its ordinary settings and extensions directly. Apply to update its descendants. |
-| **Target**     | Add one or more sources, or set `profileCombination.sources` to `[]` to manage it independently. Other targets can inherit from it.                                                |
-| **Rules only** | An ID or ignore list alone leaves a profile outside target writes. Declare a root or target before using it as a source.                                                           |
-| **Unmanaged**  | Browsing leaves the profile outside validation, apply and import. Choose a role and save to start managing it.                                                                     |
+| Profile        | How to use it                                                                                                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Default**    | Reference it explicitly using `"builtin": "default"`. The extension reads its current settings and installed extensions. It needs no root flag or ID.                                     |
+| **Root**       | [Start managing it as a root](#start-managing-a-profile) or set `profileCombination.root` to `true`. Edit its ordinary settings and extensions directly. Apply to update its descendants. |
+| **Target**     | Add one or more sources, or set `profileCombination.sources` to `[]` to manage it independently. Other targets can inherit from it.                                                       |
+| **Rules only** | An ID or ignore list alone leaves a profile outside target writes. Declare a root or target before using it as a source.                                                                  |
+| **Unmanaged**  | Browsing leaves the profile outside validation, apply and import. Choose a role and click **Start managing** to add it.                                                                   |
 
 **Default is optional.** A target with independent settings only inherits Default’s ordinary settings through a source relationship. A copy made when creating a profile is a one-time snapshot. [VS Code’s own sharing options](https://code.visualstudio.com/docs/configure/profiles#_apply-a-setting-to-all-profiles) and Profile Combination’s global rules work even without a source relationship.
 
