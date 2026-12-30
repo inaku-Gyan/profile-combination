@@ -370,7 +370,7 @@ export function activate(context: vscode.ExtensionContext) {
         application = env.application;
         return env;
       });
-      await editors.validate(application);
+      if (result) await editors.validate(application);
       const active = session;
       const current = panel;
       if (active && current && application && result) {

@@ -22,7 +22,7 @@ Vite+ 统一格式化、静态分析、类型检查、单元测试、构建与�
 
 ## D4 验证、打包与协作
 
-单元测试可独立运行。按需单独启用在线测试，使用隔离安装目录验证预览、商店安装、重复应用和卸载。官方 VS Code 测试工具在隔离的 1.100.0 桌面宿主内验证管理命令按需激活、诊断定位与过期清除、Webview 加载、下游应用与单个目标设置导入、指定 Profile 的 CLI 卸载。VSIX 只含清单、宿主与页面资源、英文 README、许可证及第三方声明，不带源码、开发依赖、测试、源映射或内部文档。
+单元测试可独立运行。按需单独启用在线测试，使用隔离安装目录验证预览、商店安装、重复应用和卸载。官方 VS Code 测试工具在隔离的 1.100.0 桌面宿主内验证打开用户设置后按需激活、分栏管理入口、悬停追溯、差异警告与开关、配置诊断定位与过期清除、Webview 加载、下游应用与单个目标设置导入、指定 Profile 的 CLI 卸载。VSIX 只含清单、宿主与页面资源、英文 README、许可证及第三方声明，不带源码、开发依赖、测试、源映射或内部文档。
 
 公开文档、扩展商店描述和界面文案使用英文。[README](../README.md) 通过真实管理页截图介绍安装、首次继承、应用与导入，提示操作范围及隐私影响。[用户指南](user-guide.md) 提供配置参考、同步方向、排错及升级步骤。[CONTRIBUTING.md](../CONTRIBUTING.md) 说明开发、测试、本地打包和发布。内部设计与迭代记录使用中文。
 
@@ -366,7 +366,7 @@ VS Code 的[原生资源共享](https://code.visualstudio.com/docs/configure/pro
 | 警告     | 最终设置文件可能超过账号同步容量、将应用级规则写入普通 Profile、将控制项放进语言块                                                                       |
 | 同步阻碍 | 文件尚未保存、无法核验安装清单、当前装卸操作所需的 CLI 不可用                                                                                            |
 
-除 D16 保留的旧字段外，未知的 `profileCombination.*` 字段和控制对象里的拼写错误按配置错误处理。比如把 `profileCombination.sources` 写成 `profileCombination.source`，不能继续按没有来源清理继承内容。普通设置名以及 `override` 中的普通设置取值仍交给 VS Code 处理。
+除 D16 保留的旧字段及 D29 的偏好外，未知的 `profileCombination.*` 字段和控制对象里的拼写错误按配置错误处理。比如把 `profileCombination.sources` 写成 `profileCombination.source`，不能继续按没有来源清理继承内容。普通设置名以及 `override` 中的普通设置取值仍交给 VS Code 处理。
 
 只读校验检查实际读取的设置文件大小。应用和导入预检按准备写入的完整 JSONC 文本计算 UTF-8 字节数，包含定义、普通设置、遗留字段及注释。超过 [Settings Sync 的 100 KB 限制](https://code.visualstudio.com/docs/configure/settings-sync#_resolve-data-limits)时，报告对应 Profile 和大小，提示可能影响账号同步，允许继续本地操作。
 

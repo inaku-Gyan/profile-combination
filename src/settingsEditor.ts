@@ -50,7 +50,7 @@ export function settingsEditors(
     );
   }
 
-  async function update(application?: string[]) {
+  async function update(application?: string[] | null) {
     const run = ++generation;
     const tracked = new Map<vscode.TextDocument, string>();
     try {
@@ -145,6 +145,6 @@ export function settingsEditors(
   refresh();
   return {
     resources: () => published,
-    validate: update,
+    validate: (application?: string[]) => update(application ?? null),
   };
 }

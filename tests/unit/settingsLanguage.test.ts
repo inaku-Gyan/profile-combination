@@ -61,7 +61,8 @@ test("a forced check uses fresh metadata, includes Default drafts and supersedes
   const promise = new Promise<string[]>((done) => {
     resolve = done;
   });
-  const service = settingsLanguage(f.env, () => promise);
+  const readApplication = vi.fn(() => promise);
+  const service = settingsLanguage(f.env, readApplication);
   try {
     const pending = service.track(open);
     await service.track(open, ["font"]);
@@ -74,6 +75,10 @@ test("a forced check uses fresh metadata, includes Default drafts and supersedes
     expect(host.report).toHaveBeenLastCalledWith(doc.uri, [
       expect.objectContaining({ message: expect.stringContaining("update") }),
     ]);
+    readApplication.mockRejectedValueOnce(new Error("Schema unavailable"));
+    await service.track(open, null);
+    expect(readApplication).toHaveBeenCalledTimes(2);
+    expect(host.report).toHaveBeenLastCalledWith(doc.uri, []);
     const draft = file(
       "Default",
       { "profileCombination.global.settings": { ignore: ["font"] } },

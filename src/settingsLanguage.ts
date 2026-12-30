@@ -166,9 +166,11 @@ export function settingsLanguage(
   }
 
   return {
-    track(next: Documents, keys?: string[]) {
+    track(next: Documents, keys?: string[] | null) {
       documents = next;
-      if (keys) application = keys;
+      // A failed Validate has no verified schema. Discard the previous scope
+      // and require a successful fresh read before reporting any differences.
+      if (keys !== undefined) application = keys ?? undefined;
       return refresh();
     },
     dispose() {
