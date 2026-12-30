@@ -1,6 +1,6 @@
 # Contributing to Profile Combination
 
-For installation, see the [quick start](README.md). For configuration and troubleshooting, see the [user guide](docs/user-guide.md). To report a problem, include the VS Code version, operating system, steps to reproduce and the expected and actual results. Use fictional profile names and settings. Omit `profileCombination.state`, which can contain earlier setting values.
+For installation, see the [quick start](README.md). For configuration and troubleshooting, see the [user guide](docs/user-guide.md). To report a problem, include the VS Code version, operating system, steps to reproduce and the expected and actual results. Use fictional profile names and settings. Omit private paths and any legacy `profileCombination.state` field, which can contain earlier setting values.
 
 ## Development
 
@@ -14,7 +14,7 @@ pnpm test
 
 Open the folder in VS Code and press **F5**. The **Run Profile Combination** configuration builds the extension and launches an Extension Development Host. Its user data and installed extensions live under `.vscode-test/development/`. Create sample profiles there and run **Profile Combination: Validate Configuration** to activate the extension. You can set breakpoints in `src/extension.ts`.
 
-Run `pnpm watch` in another terminal for repeated builds. After a rebuild, run **Developer: Reload Window** in the development host. Use synthetic data and isolated directories for all tests, including CLI subprocesses.
+Run `pnpm watch` in another terminal for repeated builds. After a rebuild, run **Developer: Reload Window** in the development host. Use synthetic data and isolated directories for all tests, including any subprocesses that invoke the VS Code CLI.
 
 ### Build and test
 
@@ -45,13 +45,18 @@ The default unit suite uses synthetic extension manifests and a simulated deskto
 PROFILE_COMBINATION_LIVE_TEST=1 pnpm test tests/unit/marketplace.test.ts
 ```
 
-It previews a Remote SSH installation, submits the returned plan ID, checks the installed package and members, applies again and clears the requirement. The test uses temporary user data and extension directories. The Marketplace can change the compatible version between requests. Inspect the returned plan or failure before rerunning.
+It prepares an extension plan for one target, rechecks it before installing Remote SSH, verifies the installed package and members, applies again and clears the requirement. The test uses temporary user data and extension directories. The Marketplace can change the compatible version between requests. Inspect the returned plan or failure before rerunning.
 
-### Testing the CLI integration
+### Testing the manager
 
-The extension bundles the read-only guide and registers an `onUri` handler. The unit suite tests the file protocol with temporary directories, duplicate notifications, rejected inputs, interrupted calls and mock launchers. The host suite opens the guide and submits synthetic requests directly to the registered handler. These tests never send URLs to your personal VS Code installation.
+Use **Profile Combination: Manage Profiles** in the isolated development host. Create three independent profiles. Use one as a root, make the second inherit its settings, then make the third inherit from the second. Change a setting in the root and refresh the manager.
 
-For an end-to-end check, install the VSIX in a separate desktop instance with isolated `--user-data-dir` and `--extensions-dir` paths. Use the same paths for the launcher. Enable the extension and trust its links only in that test instance. Check `response.json` for each new request. Use synthetic settings, and keep real profile data and credentials out of logs and fixtures.
+1. In the middle profile’s **Settings** tab, open **Apply…**. Check both targets, cancel, and verify that their files are unchanged.
+2. Choose **Apply to this profile only** from the arrow menu. Confirm the native settings diff. The middle profile should match. The main button should still offer to update its child.
+3. Apply again and confirm the downstream preview. The main button should now be disabled.
+4. Change the middle profile’s user setting directly. Refresh, use **Import…**, and check that only its local settings rules change. The child should still need an update.
+
+Use **Validate Configuration** to check every managed profile. The host suite also exercises the native diff controls, diagnostics, the window profile marker and the desktop CLI used internally for extension changes.
 
 ## Publish a release
 

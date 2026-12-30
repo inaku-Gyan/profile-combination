@@ -13,15 +13,15 @@ Combine settings and Marketplace extensions from multiple VS Code profiles. Let 
 
 **● Current** marks the profile this VS Code window is using. Here, Work stays current while the tree highlights Python, the last profile you viewed. Selecting a profile in the manager opens its details without switching the window’s profile.
 
-Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensions: Install from VSIX...** in the Command Palette. [Using an older comparison state?](docs/user-guide.md#upgrade-an-older-configuration)
+Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensions: Install from VSIX...** in the Command Palette. [Upgrading?](docs/user-guide.md#upgrade-an-older-configuration)
 
 ## Inherit settings from Default
 
-**Default is an optional, read-only source.** Add it to each profile that should follow it, or inherit through another profile that already does. Default needs no setup.
+**Default is an optional source.** Work can inherit its settings, its extensions or both. You can edit Default’s ignore lists in the manager. Applying from Default updates only profiles that inherit the selected resource.
 
-> **Check the scope before applying.** A profile’s Settings and Extensions tabs update that profile only. The top-level Apply and Import tabs, Command Palette commands and terminal requests cover every managed target, including closed profiles. Import local changes you want to keep before applying.
+> **Check the scope before applying.** Apply updates the selected profile and all profiles that inherit that resource from it, including through intermediate profiles. It can replace local settings and remove extra Marketplace extensions. Use the arrow next to Apply to update just the selected target.
 
-Create an empty **Work** profile with independent settings in the [VS Code Profiles editor](https://code.visualstudio.com/docs/configure/profiles#_create-a-profile). If Work already has settings or extensions, [import them before applying](docs/user-guide.md#keep-existing-settings).
+Create an empty **Work** profile with independent settings and extensions in the [VS Code Profiles editor](https://code.visualstudio.com/docs/configure/profiles#_create-a-profile). For an existing profile, [review what to keep](docs/user-guide.md#keep-existing-settings) before applying.
 
 Suppose Default has `"editor.fontSize": 16`. Work will inherit all eligible settings from Default and keep its own tab size.
 
@@ -36,17 +36,21 @@ Suppose Default has `"editor.fontSize": 16`. Work will inherit all eligible sett
 
 ![Work’s Settings tab with the local tab size, rule lists and controls for saving, validating, applying and importing.](docs/images/profile-settings.png)
 
-Under **Manage → Work → Open JSON**, look for `"editor.fontSize": 16` and `"editor.tabSize": 2`. Change Default’s font size to `18`, refresh the manager and apply again. Work follows it to `18` and keeps its tab size of `2`.
+Under **Work → Open JSON**, look for `"editor.fontSize": 16` and `"editor.tabSize": 2`. Change Default’s font size to `18`, refresh the manager and apply again. Work follows it to `18` and keeps its tab size of `2`.
 
 ## Apply or import?
 
-| What changed?                                                                        | What to do                                                                                                              |
-| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| You edited a root, a source list or a local override.                                | **Apply Definitions** updates targets from their definitions.                                                           |
-| You changed a target’s ordinary settings or installed or removed an extension there. | **Import Current Settings** records those edits in the target’s definition. Apply separately to update its descendants. |
-| You want to check the configuration without writing.                                 | **Validate Configuration** lists issues in **Problems** and the **Profile Combination** output channel.                 |
+| Goal                                            | In **Profile Combination: Manage Profiles**                                                                                                                 |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Update settings or extensions from saved rules  | Select a profile, open **Settings** or **Extensions** and choose **Apply**. When there are downstream profiles, review changes by profile and confirm once. |
+| Update only the selected target                 | Open the arrow next to **Apply** and choose **Apply to this profile only**. A target without downstream profiles has a single button.                       |
+| Keep edits made directly to a target’s settings | Choose **Settings → Import…** and review the rule changes. Apply separately when you want to update downstream profiles.                                    |
+| Keep a manually installed Marketplace tool      | In **Extensions**, select the tool, choose **Move to → Install** or **Ignore**, then save the rules.                                                        |
+| Check configuration across the desktop          | Select **Validate** at the top or run **Profile Combination: Validate Configuration**. Check **Problems** and the **Profile Combination** output channel.   |
 
-In **Manage Profiles**, use [the profile tabs](docs/user-guide.md#work-on-one-profile) for a single resource or the top-level tabs for a batch preview. The Command Palette runs **Apply Definitions** and **Import Current Settings** directly when checks pass. If you see [older sync state](docs/user-guide.md#upgrade-an-older-configuration), you can still apply. Import opens a review first. Saving a file or switching profiles never starts a sync.
+![Work can apply settings to itself and Review, or use the menu to update Work alone.](docs/images/apply-options.png)
+
+**Import uses every current settings difference.** If a setting is missing locally, importing can block inheritance or clear a newly saved override. Check the diff before confirming. Each action is disabled when it has nothing to change. Saving a file or switching profiles never starts an update.
 
 ## Combine two sources
 
@@ -54,7 +58,7 @@ To build the tree above, select an unmanaged **Python** profile, choose **Use as
 
 In Work’s **Extensions** tab, hover over a row to reveal its checkbox. Select extensions across groups and choose **Move to** on the left above the list to change their rules together. Use **Add by ID** for a tool that’s missing from the list. Select **Save rules**.
 
-**Apply all extensions** covers every managed extension in Work, including unchecked and filtered-out rows. It installs missing requirements and removes extras as soon as the checks pass, without a confirmation prompt. [Review the groups and protection rules](docs/user-guide.md#edit-extension-rules) before applying.
+**Apply** covers every managed extension in scope, including unchecked and filtered-out rows. For Work alone, it installs missing requirements and removes extras as soon as the checks pass, without a confirmation prompt. [Review the groups and protection rules](docs/user-guide.md#edit-extension-rules) before applying.
 
 You can also edit Work’s user `settings.json` directly. This example adds a local exception for the minimap.
 
@@ -73,15 +77,14 @@ You can also edit Work’s user `settings.json` directly. This example adds a lo
 
 The `ignore` rule lets you toggle the minimap in Work without tracking the change. Each source switch controls only what that source contributes. Later explicit values take priority, and Work’s overrides win.
 
-To [stop managing a profile](docs/user-guide.md#stop-managing-a-profile), open **Metadata**, select **Stop managing…** at the bottom and confirm. This clears the profile’s definition, sync state and local source bindings. Its current settings and installed extensions stay in place.
+To [stop managing a profile](docs/user-guide.md#stop-managing-a-profile), open **Metadata**, select **Stop managing…** at the bottom and confirm. This clears the profile’s rules and local source bindings. Its current settings and installed extensions stay in place.
 
-- **Batch preview** — Review [installs, dependency changes and removals](docs/user-guide.md#extension-requirements) while VS Code checks missing packages in a temporary folder. You can stop the checks and keep reading the preview. VSIX installations and globally shared extensions stay under your control.
+- **Downstream preview** — Review [installs, dependency changes and removals](docs/user-guide.md#extension-requirements) while VS Code checks missing packages in a temporary folder. You can stop the checks and keep reading the preview.
 - **Scope** — A source or local declaration enables [strict management of that resource](docs/user-guide.md#choose-what-to-manage). With no extension source or install list, even a single `remove` rule requests removal of **every managed extension**.
+- **Shared profiles** — Profiles using Default’s entire settings file or extension list appear under **Unmanaged**. [Give them independent resources in VS Code](docs/user-guide.md#profiles-that-share-resources-with-default) to manage them here.
 - **Remote windows** — Only desktop profiles change. When VS Code on Windows connects to WSL, you manage Windows profiles.
-- **Privacy** — Leave `profileCombination.state` untouched. It can contain readable settings and [sync across devices](docs/user-guide.md#privacy-and-settings-sync). There is no undo.
+- **Privacy** — The extension no longer saves sync history. An old `profileCombination.state` field stays in place until you remove it. It can contain [earlier settings](docs/user-guide.md#privacy-and-settings-sync).
 
 ## Learn more
 
-[Configuration reference](docs/user-guide.md#configuration-reference) · [Resolve conflicts](docs/user-guide.md#resolve-conflicts) · [Troubleshooting](docs/user-guide.md#troubleshooting)
-
-For scripts and agents, run **Profile Combination: Show CLI Guide** to get [terminal examples](docs/user-guide.md#use-a-terminal-or-an-agent) with paths for this desktop. Send `{"op":"apply","preview":true}` for a read-only plan.
+[Configuration reference](docs/user-guide.md#configuration-reference) · [Apply scope](docs/user-guide.md#choose-the-apply-scope) · [Troubleshooting](docs/user-guide.md#troubleshooting)
