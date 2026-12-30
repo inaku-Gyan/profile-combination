@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { Drafts } from "./ui/drafts.js";
-import { profileEditor } from "./ui/profileEditor.js";
+import { profileEditor, referenceButton } from "./ui/profileEditor.js";
+import type { ReferenceSection } from "./settingsReference.js";
 import { roleLabel, stopManagement } from "./ui/management.js";
 import type { Listings } from "./listings.js";
 import type { CheckProgress } from "./plan.js";
@@ -56,7 +57,8 @@ let disconnectPage: (() => void) | undefined;
 let enrollment: "root" | "target" | undefined;
 const openExtension = (id: string) => inspect("extension", id);
 let extensions = extensionBrowser({}, openExtension);
-function inspect(action: "validate" | "json" | "extension", id?: string) {
+const showReference = (section: ReferenceSection) => inspect("settingsReference", section);
+function inspect(action: "validate" | "json" | "extension" | "settingsReference", id?: string) {
   api.postMessage({ action, id });
 }
 function endPreview(cancel: boolean) {
@@ -339,7 +341,7 @@ function globalRules(p: Profile, kind: "settings" | "extensions") {
   groupInfo(
     panel.querySelector("summary")!,
     (kind === "settings"
-      ? "The settings ignore list and merge rules"
+      ? "The number counts your saved ignore paths and custom merge rules. Global rules"
       : "The extension ignore rules") +
       " in Default apply to every managed profile, even without a source link to Default.",
   );
@@ -351,7 +353,9 @@ function globalRules(p: Profile, kind: "settings" | "extensions") {
     ? "Open Default’s JSON to resolve its configuration issues."
     : items.length || rules.length
       ? "These rules apply to every managed profile."
-      : "No global rules for " + kind + ".";
+      : kind === "settings"
+        ? "No custom rules saved for settings."
+        : "No global rules for extensions.";
   panel.append(
     div(
       "line global-summary",
@@ -377,6 +381,14 @@ function globalRules(p: Profile, kind: "settings" | "extensions") {
     group.append(el("pre", "value", JSON.stringify(state.mergeRules, null, 2)));
     panel.append(group);
   }
+  if (kind === "settings")
+    panel.append(
+      div(
+        "line reference-actions",
+        referenceButton(state, "settingsIgnore", showReference),
+        referenceButton(state, "mergeRules", showReference),
+      ),
+    );
   return panel;
 }
 
@@ -416,6 +428,7 @@ function manage(p: Profile) {
   if (writable) {
     profileEditor(panel, p, state, editor, extensions, {
       send,
+      showReference,
       scratch() {
         scratch();
         stop?.update();

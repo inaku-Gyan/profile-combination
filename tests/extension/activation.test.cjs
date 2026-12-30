@@ -424,6 +424,93 @@ suite("Desktop extension CLI", () => {
 });
 
 suite("Profile settings review", () => {
+  test("one read-only JSONC tab follows the selected section and saved settings", async () => {
+    const { readFile, writeFile, unlink } = require("node:fs/promises");
+    const { join } = require("node:path");
+    const api = await vscode.extensions.getExtension("inaku-Gyan.profile-combination")?.activate();
+    await vscode.commands.executeCommand("profileCombination.manage");
+    const env = await api.environment();
+    assert.match(env.user, /isolated-[^/\\]+[/\\]user-data[/\\]User$/);
+    const file = join(env.user, "settings.json");
+    const original = await readFile(file, "utf8").catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    const session = api.session();
+    const refresh = () => session.handle({ action: "refresh" }, {});
+    const tabs = vscode.window.tabGroups;
+    const references = () =>
+      tabs.all.flatMap((group) =>
+        group.tabs.filter(
+          ({ input }) =>
+            input instanceof vscode.TabInputText &&
+            input.uri.scheme === "profile-combination-rules",
+        ),
+      );
+    try {
+      const saved = JSON.stringify({ "extensions.autoUpdate": false, mcp: { secret: "private" } });
+      await writeFile(file, saved);
+      await refresh();
+      await assert.rejects(api.showReference("../settings.json"), /Unknown settings section/);
+      let uri;
+      for (const [section, name] of [
+        ["settingsIgnore", "globalExclusions"],
+        ["mergeRules", "mergeRules"],
+        ["ignore", "defaultExclusions"],
+      ]) {
+        await api.showReference(section);
+        const editor = vscode.window.activeTextEditor;
+        assert.ok(editor);
+        const doc = editor.document;
+        uri ??= doc.uri.toString();
+        assert.equal(doc.uri.toString(), uri);
+        assert.equal(doc.uri.scheme, "profile-combination-rules");
+        assert.equal(doc.languageId, "jsonc");
+        assert.equal(vscode.workspace.fs.isWritableFileSystem(doc.uri.scheme), undefined);
+        assert.ok(doc.lineAt(editor.selection.active).text.includes('"' + name + '"'));
+        assert.doesNotMatch(doc.getText(), /secret|private/);
+        assert.match(doc.getText(), /extensions\.autoUpdate/);
+      }
+      assert.equal(references().length, 1);
+      assert.equal(await readFile(file, "utf8"), saved);
+      const doc = vscode.window.activeTextEditor?.document;
+      assert.ok(doc);
+      const base = session
+        .view()
+        .profiles.find((/** @type {{ builtin: boolean }} */ p) => p.builtin);
+      await session.handle(
+        {
+          action: "saveGlobalRules",
+          id: base.id,
+          config: {
+            ...base.globalFields,
+            values: { ...base.globalFields.values, mergeRules: '{"files.exclude":"replace"}' },
+          },
+        },
+        {},
+      );
+      const waitFor = async (/** @type {RegExp} */ expected) => {
+        for (let i = 0; i < 80 && !expected.test(doc.getText()); i++)
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        assert.match(doc.getText(), expected);
+      };
+      await waitFor(/Saved rule uses replace/);
+      await writeFile(
+        file,
+        JSON.stringify({ "profileCombination.settings": { ignore: ["example.local"] } }),
+      );
+      await refresh();
+      await waitFor(/example\.local/);
+      assert.doesNotMatch(doc.getText(), /Saved rule uses replace/);
+      assert.equal(doc.isDirty, false);
+      assert.equal(references().length, 1);
+    } finally {
+      await tabs.close(references());
+      if (original === undefined) await unlink(file);
+      else await writeFile(file, original);
+      await refresh();
+    }
+  });
+
   test("native readonly JSON diff is tied to the active review and closes on confirm or cancel", async () => {
     const api = await vscode.extensions.getExtension("inaku-Gyan.profile-combination")?.activate();
     await vscode.commands.executeCommand("profileCombination.manage");

@@ -24,6 +24,7 @@ import {
 } from "./config.js";
 
 export const builtIn = "__default__profile__";
+export const fixedSharedSettings = [sharedKey, "mcp"] as const;
 export interface Profile {
   id: string;
   name: string;
@@ -46,6 +47,8 @@ export interface Catalog {
   rules: Rules;
   globalIgnore: ItemList;
   shared: Set<string>;
+  // Keep the saved file for the read-only reference when discovery uses a draft.
+  savedDefault?: { text: string | undefined };
 }
 
 // Enrollment compares the complete Profile record. Icon changes are display-only.
@@ -177,7 +180,7 @@ export async function readProfiles(user: string, report?: (message: string) => v
 }
 
 export function sharedSettings(data: Document, application: Iterable<string> = []) {
-  const shared = new Set([...application, sharedKey, "mcp"]);
+  const shared = new Set([...application, ...fixedSharedSettings]);
   const common = data[sharedKey];
   if (common !== undefined) {
     check(
@@ -263,8 +266,9 @@ export async function discover(
 ): Promise<Catalog> {
   const profiles = await readProfiles(user);
   const unmanaged = purpose === "manage" ? new Map(profiles) : undefined;
-  const drafts = selectProfiles(profiles, buffer, bindings);
   const base = profiles.get(builtIn)!;
+  const savedText = base.text;
+  const drafts = selectProfiles(profiles, buffer, bindings);
   const aliases = new Map<string, number>();
   for (const p of profiles.values()) {
     try {
@@ -299,13 +303,19 @@ export async function discover(
       p.problems.push("Duplicate custom ID: " + p.config.id);
     }
   const scope = unmanaged ? { profiles, unmanaged } : { profiles };
+  const saved = drafts.has(base) ? { savedDefault: { text: savedText } } : {};
   try {
-    return { ...scope, shared: sharedSettings(base.data, application), ...globalConfig(base.data) };
+    return {
+      ...scope,
+      ...saved,
+      shared: sharedSettings(base.data, application),
+      ...globalConfig(base.data),
+    };
   } catch (error) {
     if (!unmanaged) throw error;
     // Keep the JSON repair entry accessible. The error blocks the entire batch.
     base.problems.push(reason(error));
-    return { ...scope, shared: sharedSettings({}, application), ...globalConfig({}) };
+    return { ...scope, ...saved, shared: sharedSettings({}, application), ...globalConfig({}) };
   }
 }
 

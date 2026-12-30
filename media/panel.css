@@ -1380,6 +1380,21 @@ main > .heading .filter {
   margin-top: 8px;
   flex-wrap: wrap;
 }
+.view-rules {
+  color: var(--vscode-textLink-foreground, var(--fg));
+  border-color: transparent;
+  padding: 3px 5px;
+  min-height: 28px;
+  font-size: 0.94em;
+}
+.view-rules .count {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.json-field .view-rules,
+.reference-actions {
+  margin-top: 5px;
+}
 .profile-section .check .glyph {
   color: var(--subtle);
   margin-left: 4px;

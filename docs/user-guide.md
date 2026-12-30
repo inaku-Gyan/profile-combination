@@ -86,7 +86,7 @@ Default and ordinary roots supply their current eligible settings and Marketplac
 
 Select **Default → Global rules**. You can also expand **Global rules** at the bottom of **Settings** or **Extensions** to see the saved rules for that resource and choose **Edit global rules**.
 
-![Default’s Global rules tab with two ignore arrays and a custom merge rule for a terminal profile.](images/global-rules.png)
+![Default’s Global rules tab shows View exclusions below Ignored settings and View merge rules below Custom merge rules.](images/global-rules.png)
 
 - **Ignored settings** keeps each profile’s own values. Enter an array of setting names or paths, such as `["editor.minimap.enabled", ["files.exclude", "**/dist"]]`.
 - **Ignored extensions** keeps each profile’s installed or missing extensions as they are for the listed IDs, such as `["example.scratch"]`.
@@ -95,6 +95,22 @@ Select **Default → Global rules**. You can also expand **Global rules** at the
 Choose **Save global rules** to save all three fields in Default’s user settings. The manager recalculates differences for every managed profile, including those that do not inherit from Default. Apply changes separately. Save or discard the global draft before applying either resource from Default.
 
 If a change creates a conflict, the manager lists the affected profiles and fields and keeps your draft. For example, if Work requires `example.scratch` in its `install` list, remove the ID from the proposed global ignore list or resolve Work’s requirement first. No other profile’s rules are rewritten.
+
+### Inspect built-in settings rules
+
+Choose **View exclusions** or **View merge rules** to open **Built-in settings.jsonc**. Both buttons jump to the relevant section of the same read-only tab. You can search, fold and copy rules there. The extension creates no file on disk. The tab shows saved rules and setting names only. Saving or refreshing the manager updates it and leaves unsaved edits out.
+
+The numbers on each button mean **your saved entries + built-in entries**. For example, **2 + 10** means you saved two top-level merge rules and the extension supplies ten. A saved rule can override a built-in rule, so the same key can appear in both counts. The general `replace` fallback adds nothing to the count.
+
+![The read-only tab shows that files.associations normally uses shallow merging and the saved rule changes it to replace.](images/builtin-settings.png)
+
+- **Default → Global rules → View exclusions** lists your global ignore paths and everything outside ordinary settings inheritance. Three entries always appear. They cover the extension’s own `profileCombination.*` keys, the VS Code sharing list `workbench.settings.applyToAllProfiles` and legacy `mcp` server configuration. The other entries depend on which application settings VS Code has registered and which settings you share across profiles. **Refresh** picks up newly registered settings.
+- **Default → Settings → View exclusions** lists Default’s own ignore paths, the three fixed entries and the application or shared settings found in Default. Ignoring a key here stops Default from supplying it. If no other source or override supplies that key, applying to a target can remove its previous value. Use a global ignore to preserve each profile’s local value or absence.
+- **View merge rules** shows the [built-in strategies](#merge-rules) and your saved rules, including exceptions for nested keys. Comments beside the built-in entries identify saved overrides.
+
+In any profile’s **Settings** tab, expand **Global rules** to reach both global views. The number on the foldout counts only your saved global ignore paths and custom merge rules.
+
+![Default’s Settings tab with its own exclusions and the two global reference buttons in the expanded Global rules section.](images/default-exclusions.png)
 
 ### Enter JSONC values
 

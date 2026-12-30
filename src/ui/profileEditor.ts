@@ -1,4 +1,5 @@
 import type { View } from "../review.js";
+import type { ReferenceSection } from "../settingsReference.js";
 import {
   alertBox,
   button,
@@ -25,9 +26,37 @@ type Profile = View["profiles"][number];
 type Controls = {
   render: () => void;
   send: (action: string, data: Record<string, unknown>) => void;
+  showReference: (section: ReferenceSection) => void;
   scratch: () => void;
   select: (p: Profile) => void;
 };
+export function referenceButton(
+  state: View,
+  section: ReferenceSection,
+  show: Controls["showReference"],
+) {
+  const totals = state.referenceCounts?.[section];
+  const merge = section === "mergeRules";
+  const scope = section === "ignore" ? "Default" : "global";
+  const name = merge ? "merge rules" : "exclusions";
+  const label = "View " + name;
+  const b = button(label, () => show(section), "view-rules", "View " + scope + " " + name);
+  b.prepend(profileIcon("file-code"));
+  if (!totals) {
+    b.disabled = true;
+    return explain(b, "Check Default’s settings and refresh the manager.");
+  }
+  const amount = totals.user + " + " + totals.builtin;
+  b.append(el("span", "count", amount));
+  const saved = merge ? "custom rules" : "ignore paths";
+  const automatic = merge ? "built-in strategies" : "automatic exclusions";
+  const hint = merge ? "Custom rules take priority." : "An entry can count on both sides.";
+  return explain(
+    b,
+    `Open ${scope} ${name} in a read-only JSONC tab. Saved ${saved} (${totals.user}) + ${automatic} (${totals.builtin}). ${hint}`,
+  );
+}
+
 function tool(label: string, glyph: string, run: () => void, cls = "") {
   const b = button("", run, cls, label);
   b.append(profileIcon(glyph), el("span", "tool-label", label));
@@ -78,6 +107,8 @@ export function profileEditor(
     });
     if (editor.dirty.has(tab)) control.validate();
     inputs.push(control);
+    if (key === "mergeRules" || key === "settingsIgnore" || (key === "ignore" && p.builtin))
+      control.panel.append(referenceButton(state, key, controls.showReference));
     return control.panel;
   }
   const extensionUI =

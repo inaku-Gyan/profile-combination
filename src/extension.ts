@@ -6,6 +6,7 @@ import { ValidationCommand } from "./diagnostics.js";
 import { builtinIds, desktopProbe } from "./marketplace.js";
 import { desktopRunner } from "./extensions.js";
 import { reviewSettings } from "./settingsDiff.js";
+import { ReferenceEditor } from "./referenceEditor.js";
 import { windowProfile } from "./windowProfile.js";
 import { Session, type Interaction } from "./session.js";
 import type { Environment } from "./snapshot.js";
@@ -53,10 +54,14 @@ function localPaths(context: vscode.ExtensionContext) {
   return { user, storage };
 }
 
-async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
-  const { user, storage } = localPaths(context);
+async function applicationSettings() {
   const [all, profile] = await Promise.all([schemaKeys("user"), schemaKeys("profile")]);
   check(all.size > 0 && profile.size > 0, "Unable to read the local settings schema.");
+  return [...all].filter((k) => !profile.has(k));
+}
+
+async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
+  const { user, storage } = localPaths(context);
   const extensions = basename(context.extensionPath)
     .toLowerCase()
     .startsWith(extensionId + "-")
@@ -82,7 +87,8 @@ async function desktop(context: vscode.ExtensionContext): Promise<Environment> {
     user,
     storage,
     extensions,
-    application: [...all].filter((k) => !profile.has(k)),
+    application: await applicationSettings(),
+    readApplication: applicationSettings,
     builtin: await builtinIds(vscode.env.appRoot),
     probe: extensions
       ? (signal) => desktopProbe(extensions, vscode.env.appRoot, process.execPath, signal)
@@ -164,6 +170,17 @@ export async function inspect(message: Record<string, unknown>, session: Session
 export function activate(context: vscode.ExtensionContext) {
   let panel: vscode.WebviewPanel | undefined;
   let session: Session | undefined;
+  let reference: ReferenceEditor | undefined;
+  async function showReference(section: unknown) {
+    check(
+      section === "settingsIgnore" || section === "mergeRules" || section === "ignore",
+      "Unknown settings section.",
+    );
+    check(session?.reference, "Check Default's settings and refresh the manager.");
+    reference ??= new ReferenceEditor(context);
+    reference.update(session.reference);
+    await reference.show(section);
+  }
   let validation: ValidationCommand | undefined;
   let busy = false;
   let activity = "";
@@ -208,6 +225,8 @@ export function activate(context: vscode.ExtensionContext) {
     try {
       const env = await desktop(context);
       session = await Session.start(env);
+      reference?.update(session.reference);
+      session.onReferenceChange = (data) => reference?.update(data);
       cancelPreview();
       const root = context.extensionUri;
       const current = vscode.window.createWebviewPanel(
@@ -239,16 +258,20 @@ export function activate(context: vscode.ExtensionContext) {
         cancelPreview();
         ready = false;
         panel = undefined;
+        if (session) delete session.onReferenceChange;
         session = undefined;
       });
       current.webview.onDidReceiveMessage(async (message: unknown) => {
         if (!session || panel !== current) return;
         if (
           object(message) &&
-          ["validate", "json", "extension"].some((action) => message.action === action)
+          ["validate", "json", "extension", "settingsReference"].some(
+            (action) => message.action === action,
+          )
         ) {
           try {
-            await inspect(message, session);
+            if (message.action === "settingsReference") await showReference(message.id);
+            else await inspect(message, session);
           } catch (error) {
             void vscode.window.showErrorMessage("Profile Combination · " + reason(error));
           }
@@ -353,6 +376,7 @@ export function activate(context: vscode.ExtensionContext) {
       ready: () => ready,
       reviewSettings: (diff: Parameters<typeof reviewSettings>[0]) => reviewSettings(diff, panel!),
       session: () => session,
+      showReference,
       environment: () => desktop(context),
     };
 }

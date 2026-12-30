@@ -13,6 +13,7 @@ import { prepare, preview, hasChanges, targetIds, type Batch, type PreviewCheck 
 import { fileOf, snapshot, type Environment, type Snapshot } from "./snapshot.js";
 import { display, effects, type View } from "./review.js";
 import { listings } from "./listings.js";
+import { settingsReference, type SettingsReference } from "./settingsReference.js";
 export type { View } from "./review.js";
 export interface Interaction {
   confirm: (title: string, detail: string, label?: string) => Promise<boolean>;
@@ -30,6 +31,8 @@ export class Session {
   private settingsReview: SettingsReview | undefined;
   private invalidated = false;
   private results: Result[] = [];
+  reference: SettingsReference | undefined;
+  onReferenceChange?: (reference: SettingsReference | undefined) => void;
   constructor(snap: Snapshot) {
     this.snap = snap;
     this.reset(snap);
@@ -45,6 +48,8 @@ export class Session {
     this.available = effects(snap);
     this.missing = new Map(this.batch.plans.map((plan) => [plan.item.p.id, plan.ops.missing]));
     this.sentListings = false;
+    this.reference = settingsReference(snap);
+    this.onReferenceChange?.(this.reference);
   }
   view() {
     return display(
@@ -55,6 +60,7 @@ export class Session {
       this.missing,
       this.available,
       this.settingsReview,
+      this.reference,
     );
   }
   profileIds() {
@@ -83,7 +89,12 @@ export class Session {
     const { action, id } = message;
     const snap = this.snap;
     if (action === "refresh") {
-      this.reset(await snapshot(snap.env, "manage"));
+      // VS Code can register application settings after the manager first opens.
+      const { env } = snap;
+      const fresh = env.readApplication
+        ? { ...env, application: await env.readApplication() }
+        : env;
+      this.reset(await snapshot(fresh, "manage"));
       this.results = [];
       return;
     }

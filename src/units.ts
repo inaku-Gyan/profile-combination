@@ -9,22 +9,26 @@ import {
   type ItemList,
   type Rule,
   type Rules,
+  type Strategy,
 } from "./config.js";
 import { fingerprint, setting, type Units } from "./graph.js";
 
-const shallow = new Set([
-  "files.exclude",
-  "files.associations",
-  "files.watcherExclude",
-  "search.exclude",
-  "editor.codeActionsOnSave",
-  "notebook.codeActionsOnSave",
-  ...["linux", "osx", "windows"].map((os) => "terminal.integrated.profiles." + os),
-]);
+export const defaultStrategy = "replace";
+export const builtinMergeRules: Readonly<Record<string, Strategy>> = {
+  "files.exclude": "shallow",
+  "files.associations": "shallow",
+  "files.watcherExclude": "shallow",
+  "search.exclude": "shallow",
+  "editor.codeActionsOnSave": "shallow",
+  "notebook.codeActionsOnSave": "shallow",
+  "terminal.integrated.profiles.linux": "shallow",
+  "terminal.integrated.profiles.osx": "shallow",
+  "terminal.integrated.profiles.windows": "shallow",
+  "workbench.colorCustomizations": "deep",
+};
 function ruleFor(name: string, rules: Rules): Rule {
   if (Object.hasOwn(rules, name)) return rules[name]!;
-  if (name === "workbench.colorCustomizations") return "deep";
-  return shallow.has(name) ? "shallow" : "replace";
+  return Object.hasOwn(builtinMergeRules, name) ? builtinMergeRules[name]! : defaultStrategy;
 }
 export const pathOf = (key: string) => JSON.parse(key) as string[];
 export const unit = (path: string | string[]) =>

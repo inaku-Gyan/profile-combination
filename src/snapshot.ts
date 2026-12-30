@@ -20,6 +20,7 @@ export interface Environment {
   storage: string;
   extensions?: string | undefined;
   application?: string[] | undefined;
+  readApplication?: () => Promise<string[]>;
   run?: Runner | undefined;
   probe?: ((signal?: AbortSignal) => Probe) | undefined;
   builtin?: ReadonlySet<string> | undefined;

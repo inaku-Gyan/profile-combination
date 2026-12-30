@@ -18,6 +18,7 @@ import { showKey } from "./units.js";
 import type { Result } from "./apply.js";
 import { unmanageStatus } from "./management.js";
 import { editorSource } from "./ruleEditor.js";
+import { settingsReference } from "./settingsReference.js";
 
 // Compare each saved target once per resource. Branch buttons aggregate
 // the very same local effects, even when the profile itself already matches.
@@ -77,6 +78,7 @@ export function display(
   missing = new Map<string, string[]>(),
   available = effects(snap),
   settingsReview?: SettingsReview,
+  reference = settingsReference(snap),
 ) {
   const name = (id: string) => snap.items.get(id)?.p.name ?? id;
   const ready = batch.plans.filter(hasChanges);
@@ -87,8 +89,12 @@ export function display(
     planId: batch.planId,
     target: batch.target,
     tree: inheritance(snap.catalog, snap.bindings),
-    globalIgnore: snap.catalog.globalIgnore,
-    mergeRules: snap.catalog.rules,
+    referenceCounts: reference?.counts,
+    globalIgnore: {
+      settings: reference?.global.user ?? [],
+      extensions: snap.catalog.globalIgnore.extensions,
+    },
+    mergeRules: reference?.rules ?? {},
     globalExtensions: [...snap.globalExtensions].sort(),
     provided: providedExtensions(snap),
     unmanaged: Array.from(snap.catalog.unmanaged?.values() ?? [], (p) => ({
