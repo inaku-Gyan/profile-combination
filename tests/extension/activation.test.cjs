@@ -431,6 +431,16 @@ suite("Profile settings review", () => {
     const api = await vscode.extensions.getExtension("inaku-Gyan.profile-combination")?.activate();
     await vscode.commands.executeCommand("profileCombination.manage");
     const tabs = vscode.window.tabGroups;
+    // VS Code can publish the diff tab before the editor has taken focus.
+    const activeReview = () => {
+      const input = tabs.activeTabGroup.activeTab?.input;
+      if (
+        input instanceof vscode.TabInputTextDiff &&
+        input.modified.scheme === "profile-combination-diff" &&
+        vscode.window.activeTextEditor?.document.uri.toString() === input.modified.toString()
+      )
+        return input;
+    };
     for (const action of ["close", "cancelSettings", "confirmSettings"]) {
       const result = api.reviewSettings({
         profile: "Synthetic",
@@ -439,11 +449,9 @@ suite("Profile settings review", () => {
         right: { font: 14 },
         warnings: [],
       });
-      const lookup = () => tabs.activeTabGroup.activeTab?.input;
-      for (let i = 0; i < 100 && !(lookup() instanceof vscode.TabInputTextDiff); i++)
-        await new Promise((r) => setTimeout(r, 50));
-      const input = lookup();
-      assert.ok(input instanceof vscode.TabInputTextDiff);
+      for (let i = 0; i < 100 && !activeReview(); i++) await new Promise((r) => setTimeout(r, 50));
+      const input = activeReview();
+      assert.ok(input, "The settings diff must be active before " + action);
       const left = await vscode.workspace.openTextDocument(input.original);
       const right = await vscode.workspace.openTextDocument(input.modified);
       assert.equal(input.original.scheme, "profile-combination-diff");
@@ -455,6 +463,7 @@ suite("Profile settings review", () => {
         await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
       else await vscode.commands.executeCommand("profileCombination." + action);
       assert.equal(await result, action === "confirmSettings");
+      assert.equal(activeReview(), undefined);
     }
   });
 });
