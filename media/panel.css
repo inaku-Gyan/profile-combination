@@ -393,7 +393,6 @@ nav {
   padding: 2px 5px;
 }
 .option,
-.enrollment,
 .track,
 .change {
   width: 100%;
@@ -417,12 +416,8 @@ nav {
 .option .note {
   margin-bottom: 1px;
 }
-.enrollment {
-  margin-block: 20px;
-}
-.enrollment code {
-  display: block;
-  margin: 9px 0 16px;
+.enroll-actions {
+  margin-top: 16px;
 }
 .track {
   gap: 14px;

@@ -9,7 +9,7 @@ import { builtIn, profileIconId, role, scope } from "./profiles.js";
 import { eligible, type Snapshot } from "./snapshot.js";
 import type { RebuildStatus } from "./rebuild.js";
 import { showKey } from "./units.js";
-import type { Initialization, Result } from "./apply.js";
+import type { Result } from "./apply.js";
 
 export function display(
   snap: Snapshot,
@@ -18,7 +18,6 @@ export function display(
   invalidated: boolean,
   missing = new Map<string, string[]>(),
   checks = new Map<string, RebuildStatus>(),
-  initial?: Initialization,
   settingsReview?: SettingsReview,
 ) {
   const name = (id: string) => snap.items.get(id)?.p.name ?? id;
@@ -28,9 +27,6 @@ export function display(
   );
   return {
     settingsReview,
-    initial: initial
-      ? { id: initial.id, include: initial.include, definition: initial.definition }
-      : undefined,
     ready: ready.length,
     prepared: !!batch.planId,
     mode: batch.mode,

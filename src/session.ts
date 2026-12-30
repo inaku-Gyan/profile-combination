@@ -1,12 +1,4 @@
-import {
-  initialize,
-  type Initialization,
-  apply,
-  enroll,
-  preflight,
-  saveConfig,
-  type Result,
-} from "./apply.js";
+import { apply, enroll, preflight, saveConfig, type Result } from "./apply.js";
 import {
   settingsPlan,
   settingsDiff,
@@ -41,7 +33,6 @@ export class Session {
   private checks = new Map<string, RebuildStatus>();
   private sentListings = false;
   private settingsReview: SettingsReview | undefined;
-  private initial: Initialization | undefined;
   private invalidated = false;
   private results: Result[] = [];
   constructor(snap: Snapshot, mode: Direction = "apply") {
@@ -56,7 +47,6 @@ export class Session {
   }
   private reset(snap: Snapshot) {
     this.snap = snap;
-    this.initial = undefined;
     this.settingsReview = undefined;
     this.invalidated = false;
     this.force = false;
@@ -93,7 +83,6 @@ export class Session {
       this.invalidated,
       this.missing,
       this.checks,
-      this.initial,
       this.settingsReview,
     );
   }
@@ -201,16 +190,11 @@ export class Session {
       await ui.open(fileOf(p), p.text !== undefined);
       return;
     }
-    if (action === "initialize") {
-      this.initial = await initialize(snap, id, message.include);
-      return;
-    }
     if (action === "enroll") {
       const candidate = snap.catalog.unmanaged?.get(id);
       check(candidate, "Unknown unmanaged profile.");
-      if (message.initialize)
-        check(this.initial && this.initial.id === id, "Preview initialization first.");
-      await enroll(snap, id, message.role, message.initialize ? this.initial : undefined);
+      check(!message.initialize, "Reopen the manager to choose a role.");
+      await enroll(snap, id, message.role);
       this.reset(await snapshot(snap.env, "manage"));
       this.results = [
         {
@@ -218,8 +202,8 @@ export class Session {
           name: candidate.name,
           message:
             message.role === "root"
-              ? "Root definition saved."
-              : "Target definition saved. Review the managed resources before applying.",
+              ? "Saved as a root."
+              : "Saved as a target. Add sources in Metadata or set up local rules.",
         },
       ];
       return;

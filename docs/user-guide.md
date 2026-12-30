@@ -6,7 +6,7 @@ A **source** supplies settings, extension requirements or both. A **target** nam
 
 ## Start with JSON
 
-**Apply replaces local edits within each managed resource.** Back up existing profiles and [check the state format](#upgrade-an-older-configuration) before you begin. To keep a populated profile’s current settings or tools, [initialize or import them](#keep-existing-settings) before applying.
+**Apply replaces local edits within each managed resource.** Back up existing profiles and [check the state format](#upgrade-an-older-configuration) before you begin. To keep a populated profile’s current settings or tools, [import them](#keep-existing-settings) before applying.
 
 1. Create a profile named **Work** with independent settings in the [VS Code Profiles editor](https://code.visualstudio.com/docs/configure/profiles#_create-a-profile).
 2. With Work active, run **Preferences: Open User Settings (JSON)**. Merge the key below into the top-level object and save. Keep any existing settings and comments.
@@ -106,9 +106,9 @@ The same rule applies to settings. With no settings source, an empty `override` 
 
 ## Keep existing settings
 
-For a profile under **Unmanaged**, select **Use as a target**. Under **Initialize from current content**, choose **Settings**, **Extensions** or both. Click **Preview definition**, check the proposed overrides and Marketplace IDs, then **Save definition**. This writes only the definition for that profile. The selected items become explicit personal requirements, even if you add a matching source later.
+Select the profile under **Unmanaged**, choose **Use as a target** and click **Start managing**. This saves only `"profileCombination.sources": []`. Both resources stay outside sync until you [enable them](#choose-what-to-manage).
 
-To let matching items follow their sources instead, save the target without initialization. Add the sources you want to follow, save the definition, then open **Import current settings** in the manager. Do this **before the first apply**. Import compares each item with what its sources supply.
+In **Metadata**, add the sources you want to follow and save. To manage a resource without a source, select **Keep managing … even with empty declarations** on its tab and save. **Import before the first apply**, especially with an empty declaration. Applying first can clear that resource. Use **Settings → Import…** for this target’s settings or **Import current settings** to review settings and extensions across all managed targets.
 
 | What Work has before its first import       | What happens to an item without a local rule                                                     |
 | ------------------------------------------- | ------------------------------------------------------------------------------------------------ |
@@ -260,7 +260,7 @@ Ignore a child only when the merge rules allow it to change independently. If a 
 
 - **Requirements** come from enabled sources and personal `install` lists. A root supplies its actual Marketplace installations, including disabled extensions. A target supplies its definition. Existing versions, channels and enablement stay as they are. A missing tool gets a compatible stable version selected by the local VS Code CLI.
 - **Dependencies** follow the extensions that require them. Removing a required dependency is a configuration error. **Extension pack members** are included by default. Use `remove` to exclude an optional member or `ignore` to leave it untouched. Once the last requirement disappears, Apply can remove the dependency or member.
-- **Import and initialization** omit newly discovered dependencies and members when the local manifests prove that the main extension accounts for them. Ambiguous additions stay listed individually. Existing personal requirements keep their place.
+- **Import** omits newly discovered dependencies and members when the local manifests prove that the main extension accounts for them. Ambiguous additions stay listed individually. Existing personal requirements keep their place.
 - **Provided locally** covers VSIX, development and unknown installations. They stay local. If one matches a required Marketplace ID, it satisfies that ID here. Apply leaves the local copy in place. A separately declared Marketplace requirement still reaches descendants.
 - **Provided globally** covers extensions that VS Code [applies to all profiles](https://code.visualstudio.com/docs/configure/profiles#_apply-an-extension-to-all-profiles). Clear a conflicting `remove` rule or disable sharing in VS Code. Personal requirements can take effect again when sharing ends. Built-in extensions and Profile Combination itself are protected.
 

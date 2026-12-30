@@ -26,7 +26,7 @@ Create an empty **Work** profile with independent settings in the [VS Code Profi
 Suppose Default has `"editor.fontSize": 16`. Work will inherit all eligible settings from Default and keep its own tab size.
 
 1. In a window with the extension enabled, run **Profile Combination: Manage Profiles**.
-2. Select **Work** under **Unmanaged**, choose **Use as a target**, leave both initialization options unchecked for this empty profile, then select **Save definition**.
+2. Select **Work** under **Unmanaged**, choose **Use as a target**, then select **Start managing**. This saves an empty source list. Work’s current settings and extensions stay in place.
 3. In Work’s **Metadata** tab, click **Add source** and choose **Default** from the menu. In the new row, keep **Settings** checked, clear **Extensions** and select **Save metadata**.
 
    ![Work inherits settings from Default. Each source has its own Settings and Extensions switches.](docs/images/profile-metadata.png)
@@ -50,7 +50,7 @@ In **Manage Profiles**, use [the profile tabs](docs/user-guide.md#work-on-one-pr
 
 ## Combine two sources
 
-To build the tree above, select an unmanaged **Python** profile, choose **Use as a root** and save. In Work, add Python as a second source with only **Extensions** checked. Choose **Save metadata** and open **Inheritance tree** to verify both connections.
+To build the tree above, select an unmanaged **Python** profile, choose **Use as a root** and select **Start managing**. In Work, add Python as a second source with only **Extensions** checked. Choose **Save metadata** and open **Inheritance tree** to verify both connections.
 
 In Work’s **Extensions** tab, hover over a row to reveal its checkbox. Select extensions across groups and choose **Move to** on the left above the list to change their rules together. Use **Add by ID** for a tool that’s missing from the list. Select **Save rules**.
 

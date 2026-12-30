@@ -53,7 +53,6 @@ let error = "";
 let focusId = "";
 let editor = new Drafts();
 const dirty = () => !!enrollment || editor.dirty.size > 0;
-let include = { settings: false, extensions: false };
 let treeOpen = true;
 let filter: Filter = "all";
 let disconnectPage: (() => void) | undefined;
@@ -282,16 +281,9 @@ function onboard(p: Candidate) {
     );
     return pane;
   }
-  pane.append(
-    note(
-      p.name +
-        " is outside validation, apply and import. Browsing keeps its settings and extensions untouched.",
-    ),
-  );
   if (p.problems.length) return pane;
-  if (p.sharedExtensions)
-    pane.append(note("Extensions are shared with Default. Only settings can be updated."));
-  pane.append(el("h3", "section-title", "Start managing " + p.name));
+  if (p.sharedExtensions) pane.append(note("Extensions are shared with Default."));
+  pane.append(el("h3", "section-title", "Choose a role"));
   for (const role of ["root", "target"] as const) {
     const root = role === "root";
     const active = enrollment === role;
@@ -300,7 +292,6 @@ function onboard(p: Candidate) {
       "",
       () => {
         enrollment = role;
-        include = { settings: false, extensions: false };
         scratch();
         render();
       },
@@ -308,8 +299,8 @@ function onboard(p: Candidate) {
       label,
     );
     const caption = root
-      ? "Share current settings and installed extensions with other profiles. A root has no sources."
-      : "Inherit from other profiles and keep local overrides. Start with an empty source list.";
+      ? "Share current settings and extensions with other profiles. A root has no sources."
+      : "Start with no sources. Add sources and local rules after saving.";
     option.append(
       icon(root ? "root" : "profile"),
       div("grow", el("strong", "", label), note(caption)),
@@ -319,71 +310,15 @@ function onboard(p: Candidate) {
     option.setAttribute("aria-description", caption);
     pane.append(option);
   }
-  if (enrollment) {
-    const root = enrollment === "root";
-    if (!root) {
-      const selectResource = (name: "settings" | "extensions") =>
-        checkbox(name === "settings" ? "Settings" : "Extensions", include[name], (checked) => {
-          include[name] = checked;
-          render();
-        });
-      const options = div("line", selectResource("settings"));
-      if (!p.sharedExtensions) options.append(selectResource("extensions"));
-      pane.append(
-        el("h3", "section-title", "Initialize from current content"),
-        options,
-        note(
-          "Choose what to manage. Unchecked resources stay untouched. Only Marketplace extensions are imported.",
-        ),
-      );
-    }
-    const seed = !root && (include.settings || include.extensions);
-    const preview =
-      state.initial?.id === p.id &&
-      state.initial.include.settings === include.settings &&
-      state.initial.include.extensions === include.extensions
-        ? state.initial.definition
-        : undefined;
-    if (seed && !preview) {
-      pane.append(
-        div(
-          "tools",
-          button("Preview definition", () => send("initialize", { id: p.id, include }), "primary"),
-          button("Cancel", discard),
-        ),
-      );
-      return pane;
-    }
-    const data = seed
-      ? preview
-      : root
-        ? { "profileCombination.root": true }
-        : { "profileCombination.sources": [] };
+  if (enrollment)
     pane.append(
+      note("Only the role is saved. Your settings and installed extensions stay unchanged."),
       div(
-        "enrollment",
-        el("h3", "", "Definition to save"),
-        el("pre", "value", JSON.stringify(data, null, 2)),
-        note(
-          "Saving keeps current settings and extensions." +
-            (root
-              ? " Other profiles can use this root."
-              : seed
-                ? " Review these local declarations before saving."
-                : " No resources selected."),
-        ),
-      ),
-      div(
-        "tools",
-        button(
-          "Save definition",
-          () => send("enroll", { id: p.id, role: enrollment, initialize: seed }),
-          "primary",
-        ),
+        "tools enroll-actions",
+        button("Start managing", () => send("enroll", { id: p.id, role: enrollment }), "primary"),
         button("Cancel", discard),
       ),
     );
-  }
   return pane;
 }
 function discard() {
@@ -1098,17 +1033,6 @@ window.addEventListener(
     requestedMode = undefined;
     if (message.mode) mode = message.mode;
     if (message.listings) extensions = extensionBrowser(message.listings, openExtension);
-    if (
-      message.view?.initial &&
-      enrollment === "target" &&
-      message.view.initial.id === selected &&
-      !message.mode &&
-      !requestedMode
-    ) {
-      state = message.view;
-      render();
-      return;
-    }
     if (message.view) {
       if (
         message.view.settingsReview?.kind !== "import" ||
