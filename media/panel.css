@@ -945,9 +945,51 @@ main > .heading .filter {
   gap: 10px;
   padding: 40px 12px;
 }
+.tree-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 3px;
+  background: var(--nav);
+}
+.tree-zoom button {
+  border: 0;
+  font-size: 1.2em;
+  padding: 0;
+  height: 28px;
+  min-height: 28px;
+  width: 28px;
+}
+.tree-zoom .tree-percent {
+  font-size: 0.93em;
+  font-variant-numeric: tabular-nums;
+  width: 5ch;
+}
+.tree-frame {
+  max-height: clamp(210px, 100vh - 252px, 780px);
+  overflow-anchor: none;
+  user-select: none;
+}
+.profile-tree .tree-frame {
+  max-height: clamp(210px, 100vh - 332px, 780px);
+}
+.tree-stage {
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  overflow: clip;
+  cursor: grab;
+}
+.tree-frame.dragging,
+.tree-frame.dragging * {
+  cursor: grabbing;
+}
 .tree-canvas {
   width: max-content;
   min-width: 100%;
+  transform-origin: top left;
   position: relative;
   padding: 36px 8px;
 }

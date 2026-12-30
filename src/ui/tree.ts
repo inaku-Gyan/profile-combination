@@ -12,6 +12,7 @@ import {
   resources,
   svg,
 } from "./dom.js";
+import { treeViewport, type TreePosition } from "./treeViewport.js";
 import { roleLabel } from "./management.js";
 import { levels, treeEdges, type Filter } from "./layers.js";
 
@@ -47,16 +48,17 @@ function connect(canvas: HTMLElement, wires: Wire[]) {
   function draw() {
     const outer = canvas.getBoundingClientRect();
     if (!outer.width) return;
+    const scale = Number(canvas.style.scale) || 1;
     const boxes = new Map<HTMLElement, Box>();
     for (const { from, to, label } of wires)
       for (const item of [from, to, label]) {
         if (boxes.has(item)) continue;
         const b = item.getBoundingClientRect();
         boxes.set(item, {
-          x: b.left - outer.left + b.width / 2,
-          y: b.top - outer.top,
-          bottom: b.bottom - outer.top,
-          width: b.width,
+          x: (b.left - outer.left + b.width / 2) / scale,
+          y: (b.top - outer.top) / scale,
+          bottom: (b.bottom - outer.top) / scale,
+          width: b.width / scale,
         });
       }
     function port(w: Wire, key: "from" | "to") {
@@ -94,7 +96,7 @@ function connect(canvas: HTMLElement, wires: Wire[]) {
   return () => observer.disconnect();
 }
 
-export type TreeView = { filter: Filter };
+export type TreeView = { filter: Filter; position?: TreePosition };
 
 export function inheritanceTree(
   state: View,
@@ -117,6 +119,7 @@ export function inheritanceTree(
     const control = button(label, () => {
       if (view.filter === key) return;
       view.filter = key;
+      delete view.position;
       render();
     });
     control.setAttribute("aria-label", "Filter inheritance · " + label);
@@ -124,7 +127,8 @@ export function inheritanceTree(
     options.append(control);
   }
   const page = profile ? el("section", "profile-tree") : el("main");
-  const heading = div("line heading", el(profile ? "h3" : "h2", "", "Inheritance tree"), options);
+  const tools = div("tools", options);
+  const heading = div("line heading", el(profile ? "h3" : "h2", "", "Inheritance tree"), tools);
   page.append(heading);
   if (!profile) {
     page.append(note(treeHint(state)));
@@ -191,6 +195,7 @@ export function inheritanceTree(
       highlight();
     };
     b.onfocus = () => {
+      if (!b.matches(":focus-visible")) return;
       focused = id;
       hovered = undefined;
       highlight();
@@ -229,14 +234,15 @@ export function inheritanceTree(
     previous = controls;
   }
   if (!rows.length && profile) canvas.append(div("tree-row", card(profile.id)));
+  let viewport: ReturnType<typeof treeViewport> | undefined;
   if (rows.length || profile) {
-    const frame = div("tree-frame", canvas);
-    frame.setAttribute("role", "region");
-    frame.setAttribute("aria-label", "Profile inheritance");
-    frame.tabIndex = 0;
-    page.append(frame);
+    viewport = treeViewport(canvas, (view.position ??= { percent: 100 }));
+    tools.append(viewport.controls);
+    page.append(viewport.frame);
     if (rows.length)
-      page.append(note("Numbers show source order for each target. Later sources take priority."));
+      page.append(
+        note("Drag to pan. Use Ctrl + scroll to zoom. Higher source numbers take priority."),
+      );
   } else
     page.append(
       div(
@@ -250,5 +256,12 @@ export function inheritanceTree(
       el("h3", "section-title", "Standalone profiles"),
       div("tools", ...tree.standalone.map(card)),
     );
-  return { page, disconnect: connect(canvas, wires) };
+  const disconnect = connect(canvas, wires);
+  return {
+    page,
+    disconnect: () => {
+      viewport?.disconnect();
+      disconnect();
+    },
+  };
 }
