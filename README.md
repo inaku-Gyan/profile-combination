@@ -9,11 +9,15 @@ Combine settings and Marketplace extensions from multiple VS Code profiles. Let 
 
 [Install from the Marketplace](https://marketplace.visualstudio.com/items?itemName=inaku-Gyan.profile-combination) · [Download a VSIX](https://github.com/inaku-Gyan/profile-combination/releases/latest) · [User guide](docs/user-guide.md) · [Build from source](CONTRIBUTING.md#development)
 
+> **Upgrading from 1.0?** Run **Profile Combination: Validate Configuration** and [review your rules and downstream profiles](docs/user-guide.md#upgrade-an-older-configuration) before your first Apply. For a single target, **Extensions → Apply** installs missing Marketplace extensions and removes managed extras without a second prompt. It includes unchecked and hidden rows. To keep an extra, choose **Move to → Install** or **Ignore** and save the rules.
+>
+> With no extension source, a lone `remove` rule can [uninstall every managed extension](docs/user-guide.md#choose-what-to-manage). The same risk applies to settings.
+
 ![Work is the current profile. It inherits settings from Default and extensions from Python.](docs/images/inheritance-tree.png)
 
 **● Current** marks the profile this VS Code window is using. Hover over a profile or focus it with the keyboard to [trace its sources and downstream targets](docs/user-guide.md#trace-inheritance-paths). Select a profile to open its details without switching the window’s profile.
 
-Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensions: Install from VSIX...** in the Command Palette. [Upgrading?](docs/user-guide.md#upgrade-an-older-configuration)
+Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensions: Install from VSIX...** in the Command Palette.
 
 ## Inherit settings from Default
 
