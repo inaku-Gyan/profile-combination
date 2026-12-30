@@ -63,7 +63,7 @@ export function editedRules(p: Profile, part: TextSection, draft: unknown) {
     if (empty && (field === "override" || field === "remove")) {
       // Only synthesize a positive declaration when neither key was present.
       keep = !!draft.keep && (exists || (field === "override" && !options?.remove));
-    } else if (input.text === source.values[field]) continue;
+    } else if (draft.values[field] === source.values[field]) continue;
     else if (input.empty) keep = false;
     if (keep) {
       if (exists && input.text === source.values[field]) continue;

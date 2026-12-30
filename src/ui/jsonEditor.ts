@@ -23,7 +23,7 @@ export function jsonEditor(field: Field, draft: FieldSource, onChange: () => voi
   const input = el("textarea", "json-input");
   input.id = "json-" + field;
   input.spellcheck = false;
-  input.value = draft.values[field] ?? initialText(spec);
+  input.value = draft.values[field] || initialText(spec);
   const minimum =
     field === "mergeRules"
       ? 7
@@ -45,7 +45,8 @@ export function jsonEditor(field: Field, draft: FieldSource, onChange: () => voi
   function validate(submit = false) {
     if (submit && !input.value.trim()) {
       input.value = initialText(spec);
-      draft.values[field] = input.value;
+      // Keep an explicit clear distinguishable from an untouched [] or {}.
+      draft.values[field] = "";
     }
     try {
       const { value } = parseField(input.value, spec);

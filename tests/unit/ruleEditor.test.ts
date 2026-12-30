@@ -179,6 +179,24 @@ test("global saves recheck the file and keep a refreshed snapshot from accepting
   expect((await f.get("Default"))[globalSettings]).toBe(true);
 });
 
+test("clearing a pre-existing empty field removes only that field", async () => {
+  const f = await fixture({
+    Default: {
+      [globalSettings]: { ignore: [], mergeRules: {} },
+      [globalExtensions]: { ignore: [] },
+    },
+    Work: { ...sources(), [settings]: { ignore: [] } },
+  });
+  const s = await Session.start(f.env);
+  await globalSave(s, { settingsIgnore: "", mergeRules: "  " });
+  expect(await f.get("Default")).toEqual({
+    [globalSettings]: {},
+    [globalExtensions]: { ignore: [] },
+  });
+  await localSave(s, "Work", { ignore: "" });
+  expect((await f.get("Work"))[settings]).toEqual({});
+});
+
 test("empty editors do not create a file or enroll a resource", async () => {
   const f = await fixture({ Work: { ...sources(), font: 10 } });
   const s = await Session.start(f.env);

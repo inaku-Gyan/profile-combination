@@ -5,7 +5,7 @@ export type JsonField = { type: "object" | "array"; empty: "keep" | "omit" };
 export const initialText = (field: JsonField) => (field.type === "object" ? "{}" : "[]");
 
 export function parseField(raw: string, field: JsonField) {
-  const text = raw.trim() || initialText(field);
+  const text = raw.trim() ? raw.replace(/^\uFEFF/, "") : initialText(field);
   const node = jsonTree(text, (span, message) => {
     const lines = text.slice(0, span.offset).split("\n");
     throw new Error(
