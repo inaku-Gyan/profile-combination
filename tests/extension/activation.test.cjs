@@ -243,6 +243,55 @@ suite("Desktop profiles", () => {
 });
 
 suite("Resource rules in a desktop host", () => {
+  test("Default saves global JSONC from another profile without changing the target", async () => {
+    const { readFile, writeFile, unlink } = require("node:fs/promises");
+    const { join } = require("node:path");
+    const api = await vscode.extensions.getExtension("inaku-Gyan.profile-combination")?.activate();
+    const env = await api.environment();
+    assert.match(env.user, /isolated-[^/\\]+[/\\]user-data[/\\]User$/);
+    const path = join(env.user, "settings.json");
+    const work = join(env.user, "profiles", "bb22", "settings.json");
+    const original = await readFile(path, "utf8").catch((error) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+    const before = await readFile(work, "utf8");
+    await vscode.commands.executeCommand("profileCombination.manage");
+    const panel = api.session();
+    const ui = { confirm: async () => false };
+    await panel.handle({ action: "refresh" }, ui);
+    const base = () =>
+      panel.view().profiles.find((/** @type {{ builtin: boolean }} */ p) => p.builtin);
+    const values = {
+      settingsIgnore: '[/* editor */"editor.minimap.enabled",]',
+      extensionsIgnore: '["example.local"]',
+      mergeRules: '{"files.associations":"replace",}',
+    };
+    try {
+      const config = { ...base().globalFields, values };
+      await assert.rejects(
+        panel.handle({ action: "saveGlobalRules", id: "bb22", config }, ui),
+        /Default/,
+      );
+      await panel.handle({ action: "saveGlobalRules", id: base().id, config }, ui);
+      assert.deepEqual(base().globalFields.values, values);
+      assert.match(await readFile(path, "utf8"), /\/\* editor \*\//);
+      assert.equal(await readFile(work, "utf8"), before);
+      assert.deepEqual(await vscode.commands.executeCommand("profileCombination.validate"), {
+        checked: 3,
+        errors: 0,
+        warnings: 0,
+        blockers: 0,
+      });
+    } finally {
+      if (original === undefined)
+        await unlink(path).catch((error) => {
+          if (error.code !== "ENOENT") throw error;
+        });
+      else await writeFile(path, original);
+      await panel.handle({ action: "refresh" }, ui);
+    }
+  });
+
   test("the host separates application keys and preserves ignored settings through apply and import", async () => {
     const { readFile, writeFile } = require("node:fs/promises");
     const { join } = require("node:path");
@@ -277,7 +326,19 @@ suite("Resource rules in a desktop host", () => {
       const ui = { confirm: async () => true, reviewSettings: async () => true };
       await panel.handle({ action: "refresh" }, ui);
       await panel.handle(
-        { action: "save", id: "bb22", part: "settings", config: { settings: { ignore: [key] } } },
+        {
+          action: "save",
+          id: "bb22",
+          part: "settings",
+          config: {
+            version: panel
+              .view()
+              .profiles.find((/** @type {{ id: string }} */ p) => p.id === "bb22").settingsFields
+              .version,
+            values: { override: "{}", ignore: JSON.stringify([key]), remove: "[]" },
+            keep: false,
+          },
+        },
         ui,
       );
       await panel.handle({ action: "applySettings", id: "bb22" }, ui);

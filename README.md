@@ -17,7 +17,7 @@ Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensi
 
 ## Inherit settings from Default
 
-**Default is an optional source.** Work can inherit its settings, its extensions or both. You can edit Default’s ignore lists in the manager. Applying from Default updates only profiles that inherit the selected resource.
+**Default is an optional source.** Work can inherit its settings, its extensions or both. Applying from Default updates only profiles that inherit the selected resource. To set ignore lists or merge strategies for every managed profile, open [Default → Global rules](docs/user-guide.md#edit-global-rules).
 
 > **Check the scope before applying.** Apply updates the selected profile and all profiles that inherit that resource from it, including through intermediate profiles. It can replace local settings and remove extra Marketplace extensions. Use the arrow next to Apply to update just the selected target.
 
@@ -31,10 +31,10 @@ Suppose Default has `"editor.fontSize": 16`. Work will inherit all eligible sett
 
    ![Work inherits settings from Default. Each source has its own Settings and Extensions switches.](docs/images/profile-metadata.png)
 
-4. In **Settings**, enter `{ "editor.tabSize": 2 }` in the local overrides box and select **Save settings**. Saving a definition leaves Work’s current values unchanged.
+4. In **Settings**, enter `{ "editor.tabSize": 2 }` in **Setting overrides** and select **Save settings**. Saving a definition leaves Work’s current values unchanged.
 5. Choose **Validate** next to **Settings** to compare the current values with the saved definition. Choose **Apply…** to review Work’s settings in VS Code’s diff editor. Click the check mark in the editor title to confirm or close the diff to cancel.
 
-![Work’s Settings tab with the local tab size, rule lists and controls for saving, validating, applying and importing.](docs/images/profile-settings.png)
+![Work’s Settings tab with a tab size override, two JSONC arrays and controls for saving, validating, applying and importing.](docs/images/profile-settings.png)
 
 Under **Work → Open JSON**, look for `"editor.fontSize": 16` and `"editor.tabSize": 2`. Change Default’s font size to `18`, refresh the manager and apply again. Work follows it to `18` and keeps its tab size of `2`.
 

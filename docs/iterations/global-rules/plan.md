@@ -2,10 +2,10 @@
 
 ## Iteration State
 
-- Phase: Implementation
+- Phase: Review
 - Status: Active
-- Current: 步骤 3 已验证，步骤 4 更新文档与集成验证。
-- Next: 更新操作指引和截图，验证隔离宿主与 VSIX 后复核。
+- Current: 步骤 1–4 已完成，复核已确认设计、测试与归档独立性。
+- Next: 检查空声明、原文保护和全局冲突边界，核对文档与归档链接。
 
 ## 步骤 1 · JSONC 输入与字段原文（D6、D11、D16、D25）
 
@@ -21,7 +21,7 @@
 
 ## 步骤 4 · 文档与集成验证（D3、D4、D21、D24、D25）
 
-待实施。更新英文 README、用户指南和实际管理页截图。运行 `pnpm check`、`pnpm test`、隔离的 `pnpm test:extension`、`pnpm package`，检查页面打包、图片和链接。记录失败与恢复及实际结果。
+已验证。更新英文 README 和用户指南，新增 Global rules 截图并更新 4 张真实管理页截图。新增宿主测试首次类型检查发现命令返回值为 unknown，改为核对完整校验报告后通过。`pnpm check` 通过，`pnpm test` 通过 229 项，默认跳过 1 项联网测试。隔离的 VS Code 1.100.0 下 `pnpm test:extension` 通过 10 项，含从其他窗口 Profile 保存 Default 全局规则。`pnpm package` 通过，核对 VSIX 完整性和打包内容、69 个本地链接与锚点、17 张截图和 JSON 示例。
 
 ## 复核与归档
 

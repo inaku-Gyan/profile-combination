@@ -1,6 +1,6 @@
 # Profile Combination user guide
 
-[Quick start](../README.md#inherit-settings-from-default) · [Sources](#choose-a-source) · [Configuration](#configuration-reference) · [Extensions](#extension-requirements) · [Apply scope](#choose-the-apply-scope) · [Import](#keep-existing-settings) · [Privacy](#privacy-and-settings-sync) · [Troubleshooting](#troubleshooting)
+[Quick start](../README.md#inherit-settings-from-default) · [Sources](#choose-a-source) · [Configuration](#configuration-reference) · [Global rules](#edit-global-rules) · [Extensions](#extension-requirements) · [Apply scope](#choose-the-apply-scope) · [Import](#keep-existing-settings) · [Privacy](#privacy-and-settings-sync) · [Troubleshooting](#troubleshooting)
 
 A **source** supplies settings, extension requirements or both. A **target** names its sources and decides what to keep locally. A target can supply other targets, so you can share a base across several profiles and add more specific choices at each level.
 
@@ -73,12 +73,32 @@ Switching profiles in VS Code can restart the extension host. If an old manager 
 Ordinary targets have three tabs. A dot **on a tab** marks unsaved changes. Saving or discarding one tab preserves the other drafts, including incomplete JSON.
 
 - **Metadata** controls the custom ID, root role and [ordered sources](#names-ids-and-order). Use **Save metadata** after changing a source or its resource switches.
-- **Settings** contains the local overrides JSON object, ignored paths and removal rules. **Save settings** changes the definition only. Delete a local override to follow a source again.
+- **Settings** contains a JSONC object for local overrides and two arrays for ignored paths and removal rules. **Save settings** changes the definition only. Delete a local override to follow a source again.
 - **Extensions** shows current requirements and actual installations together. [Edit extension rules](#edit-extension-rules) and save them separately from installing or removing tools.
 
 Save or discard the metadata and the current tab’s edits before syncing. For example, a draft extension rule can stay open while you apply settings. Handle pending edits before refreshing or switching profiles.
 
-Default and ordinary roots supply their current eligible settings and Marketplace extensions. Use VS Code to edit their contents. The manager lets you edit **Ignore** in either resource tab and apply to downstream profiles. An ordinary root also has **Metadata**. Default has a fixed identity and no Metadata tab.
+Default and ordinary roots supply their current eligible settings and Marketplace extensions. Use VS Code to edit their contents. The manager lets you edit **Ignore** in either resource tab and apply to downstream profiles. An ordinary root also has **Metadata**. Default has a fixed identity and a dedicated **Global rules** tab.
+
+### Edit global rules
+
+Select **Default → Global rules**. You can also expand **Global rules** at the bottom of **Settings** or **Extensions** to see the saved rules for that resource and choose **Edit global rules**.
+
+![Default’s Global rules tab with two ignore arrays and a custom merge rule for a terminal profile.](images/global-rules.png)
+
+- **Ignored settings** keeps each profile’s own values. Enter an array of setting names or paths, such as `["editor.minimap.enabled", ["files.exclude", "**/dist"]]`.
+- **Ignored extensions** keeps each profile’s installed or missing extensions as they are for the listed IDs, such as `["example.scratch"]`.
+- **Custom merge rules** controls how settings from multiple sources combine. Enter an object such as `{ "files.associations": "replace" }`. Expand **Merge rule example** for nested rules or see [merge strategies](#merge-rules).
+
+Choose **Save global rules** to save all three fields in Default’s user settings. The manager recalculates differences for every managed profile, including those that do not inherit from Default. Apply changes separately. Save or discard the global draft before applying either resource from Default.
+
+If a change creates a conflict, the manager lists the affected profiles and fields and keeps your draft. For example, if Work requires `example.scratch` in its `install` list, remove the ID from the proposed global ignore list or resolve Work’s requirement first. No other profile’s rules are rewritten.
+
+### Enter JSONC values
+
+In **Settings** and **Global rules**, enter just the value for each field. Use braces for an object and brackets for an array. You can include comments and trailing commas inside the brackets or braces. The manager checks each field when you leave it and checks the whole tab when you save. You can save a different tab while the current draft is incomplete.
+
+If you clear a box, saving restores `{}` or `[]` in the editor. Clearing an ignore list or custom merge rules removes that field and its internal comments from the file. When both **Setting overrides** and **Remove & block inheritance** are empty, **Keep managing settings even with empty declarations** controls whether the file retains an empty declaration. **With no settings source, applying an empty declaration clears all managed settings.** See [how to release a resource](#choose-what-to-manage).
 
 ### Choose the Apply scope
 
@@ -235,7 +255,7 @@ Edit the profile’s **user** `settings.json`. Keep `profileCombination.*` keys 
 | `profileCombination.global.settings`   | Default          | Set `ignore` and `mergeRules` across profiles.                |
 | `profileCombination.global.extensions` | Default          | Set `ignore` across profiles.                                 |
 
-Roots and Default use only `ignore` in their own settings and extension rules. Edit the `profileCombination.global.*` keys directly in Default’s user JSON. The manager displays global rules for reference.
+Roots and Default use only `ignore` in their own settings and extension rules. Edit the `profileCombination.global.*` keys in [Default → Global rules](#edit-global-rules) or use **Open JSON** in Default. If the file cannot be parsed, repair it in VS Code and refresh the manager.
 
 ### Keep, ignore or remove
 
@@ -281,7 +301,7 @@ Keep the three choices disjoint, including parent and child paths. A global igno
 
 ### Merge rules
 
-Write global rules in **Default’s user settings**. Local ignore lists add to the global lists. In this example, file associations move together, while the fields of the `Dev Bash` terminal profile merge independently.
+Local ignore lists add to the global lists. This example shows both global keys in **Default’s user settings**. File associations move together, while the fields of the `Dev Bash` terminal profile merge independently.
 
 ```json
 {
