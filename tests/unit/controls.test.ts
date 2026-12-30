@@ -2,6 +2,7 @@ import { expect, test } from "vite-plus/test";
 import { apply, saveConfig } from "../../src/apply.js";
 import { config, globalConfig, patch, parseSettings } from "../../src/config.js";
 import { preview } from "../../src/plan.js";
+import { Session } from "../../src/session.js";
 import { snapshot } from "../../src/snapshot.js";
 const stateKey = "profileCombination.state";
 import { validate } from "../../src/validation.js";
@@ -207,5 +208,52 @@ test("neighboring JSONC edits preserve the exact legacy field including comments
     ]);
     expect(updated).toContain(field);
     expect(parseSettings(updated)).toEqual({ [stateKey]: { old: 1, values: [1, 2] }, next: 2 });
+  }
+});
+
+test("the application preference never enrolls a profile, contributes settings or disappears on exit", async () => {
+  const flag = "profileCombination.enableLanguageService";
+  const f = await fixture({
+    Default: { [flag]: false },
+    Base: { ...root, [flag]: false, font: 12 },
+    Work: { ...sources("Base"), [flag]: true, font: 16 },
+    Scratch: { [flag]: false },
+  });
+  const env = { ...f.env, application: [flag] };
+  const snap = await snapshot(env, "manage");
+  expect([...snap.catalog.unmanaged!.keys()]).toEqual(["Scratch"]);
+  expect(await validate(env)).toMatchObject({ checked: 3, findings: [] });
+  expect(preview(snap).plans[0]!.rows.map((row) => row.key)).toEqual(['["font"]']);
+  const session = await Session.start(env);
+  const interaction = {
+    confirm: async () => true,
+    open: async () => {},
+    reviewSettings: async () => true,
+  };
+  await session.handle({ action: "importSettings", id: "Work" }, interaction);
+  expect((await f.get("Work"))["profileCombination.settings"]).toEqual({ override: { font: 16 } });
+  await session.handle({ action: "unmanage", id: "Work", confirmed: true }, interaction);
+  expect(await f.get("Work")).toEqual({ [flag]: true, font: 16 });
+  expect(await f.get("Default")).toEqual({ [flag]: false });
+  expect((await validate(env)).checked).toBe(2);
+  await f.put("Scratch", { [flag + "s"]: true });
+  expect((await validate(env)).findings).toContainEqual(
+    expect.objectContaining({
+      category: "error",
+      profile: "Scratch",
+      message: expect.stringContaining("Unknown"),
+    }),
+  );
+});
+
+test("a preference cannot be targeted by inheritance rules", async () => {
+  const key = "profileCombination.enableLanguageService";
+  for (const value of [{ ignore: [key] }, { remove: [key] }, { override: { [key]: true } }]) {
+    const f = await fixture({ Work: { "profileCombination.settings": value } });
+    expect(
+      (await validate({ ...f.env, application: [key] })).findings.some(
+        (f) => f.category === "error",
+      ),
+    ).toBe(true);
   }
 });

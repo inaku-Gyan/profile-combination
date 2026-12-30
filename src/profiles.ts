@@ -255,10 +255,10 @@ export async function discover(
   application: Iterable<string> = [],
   bindings: Record<string, string> = {},
   buffer?: (file: string) => string | undefined,
-  purpose: "sync" | "manage" = "sync",
+  purpose: "sync" | "manage" | "inspect" = "sync",
 ): Promise<Catalog> {
   const profiles = await readProfiles(user);
-  const unmanaged = purpose === "manage" ? new Map(profiles) : undefined;
+  const unmanaged = purpose === "sync" ? undefined : new Map(profiles);
   const base = profiles.get(builtIn)!;
   const savedText = base.text;
   const drafts = selectProfiles(profiles, buffer, bindings);
@@ -267,7 +267,8 @@ export async function discover(
     try {
       if (drafts.has(p)) {
         p.unsaved = true;
-        p.problems.push("Unsaved settings. Save or discard changes first.");
+        if (purpose !== "inspect")
+          p.problems.push("Unsaved settings. Save or discard changes first.");
       }
       if (p.text !== undefined) p.data = parseSettings(p.text);
       for (const name of Object.keys(p.data))

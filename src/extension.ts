@@ -370,6 +370,7 @@ export function activate(context: vscode.ExtensionContext) {
         application = env.application;
         return env;
       });
+      await editors.validate(application);
       const active = session;
       const current = panel;
       if (active && current && application && result) {
@@ -384,7 +385,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("profileCombination.manage", () => open()),
     { dispose: () => panel?.dispose() },
   );
-  const editors = settingsEditors(context, () => localPaths(context), open);
+  const editors = settingsEditors(context, () => localPaths(context), open, applicationSettings);
   if (context.extensionMode === vscode.ExtensionMode.Test)
     return {
       settingsFiles: editors.resources,

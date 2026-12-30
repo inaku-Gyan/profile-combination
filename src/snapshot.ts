@@ -97,6 +97,7 @@ export async function readSnapshot(
   env: Environment,
   catalog: Catalog,
   bindings: Bindings,
+  resources: "all" | "settings" = "all",
 ): Promise<Snapshot> {
   const items = new Map<string, Local>();
   const global: Inventory = new Map();
@@ -122,6 +123,7 @@ export async function readSnapshot(
       extensionIssue: "",
     };
     items.set(p.id, item);
+    if (resources === "settings") continue;
     if (env.dirty?.(fileOf(p))) {
       p.unsaved = true;
       p.problems.push("Save or discard pending user settings edits first.");

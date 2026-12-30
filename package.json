@@ -118,6 +118,12 @@
     "configuration": {
       "title": "Profile Combination",
       "properties": {
+        "profileCombination.enableLanguageService": {
+          "type": "boolean",
+          "default": true,
+          "scope": "application",
+          "description": "Show setting origins on hover and warn about differences from profile definitions in open user settings files. Turning this off keeps the management button and manual configuration checks available."
+        },
         "profileCombination.id": {
           "type": "string",
           "default": "",

@@ -208,9 +208,12 @@ export const controlNames = new Set(
 );
 export const controlKey = (name: string) => name.toLowerCase().startsWith(prefix.toLowerCase());
 
-// Legacy sync data stays opaque, including when a profile leaves management.
+// Editor preferences and legacy sync data belong to neither the definition
+// nor the user's inheritable settings. Preserve them on Stop managing.
 const legacyKey = prefix + "state";
-export const managedControl = (name: string) => name !== legacyKey && controlKey(name);
+export const languageServiceKey = prefix + "enableLanguageService";
+export const managedControl = (name: string) =>
+  name !== legacyKey && name !== languageServiceKey && controlKey(name);
 
 // Probe keys even in malformed JSONC. A comment or string mentioning the extension
 // is never authorization to manage the profile that contains it.

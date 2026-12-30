@@ -2,12 +2,9 @@ import { join, relative, sep } from "node:path";
 import * as vscode from "vscode";
 import { registeredProfiles, type Profile } from "./profiles.js";
 import { fileOf } from "./snapshot.js";
+import { pathKey, settingsLanguage } from "./settingsLanguage.js";
 
 const menuKey = "profileCombination.settingsFiles";
-
-export function pathKey(file: string) {
-  return process.platform === "win32" ? file.toLowerCase() : file;
-}
 
 // Avoid touching the profile registry just because someone opened a JSON file.
 export function candidate(user: string, uri: vscode.Uri) {
@@ -36,10 +33,12 @@ export function settingsEditors(
   context: vscode.ExtensionContext,
   paths: () => { user: string; storage: string },
   open: (id: string) => Promise<void>,
+  readApplication: () => Promise<string[]>,
 ) {
   let generation = 0;
   let registry: vscode.FileSystemWatcher | undefined;
   let published: string[] = [];
+  let service: ReturnType<typeof settingsLanguage> | undefined;
   const { tabGroups } = vscode.window;
   function documents(user: string) {
     const tabs = new Set<string>();
@@ -51,9 +50,9 @@ export function settingsEditors(
     );
   }
 
-  async function update() {
+  async function update(application?: string[]) {
     const run = ++generation;
-    let resources: string[] = [];
+    const tracked = new Map<vscode.TextDocument, string>();
     try {
       const { user } = paths();
       const docs = documents(user);
@@ -70,7 +69,10 @@ export function settingsEditors(
           registry.onDidDelete(refresh);
         }
         const profiles = await registeredProfiles(user);
-        resources = docs.filter((d) => owner(profiles, d.uri.fsPath)).map((d) => d.uri.toString());
+        for (const d of docs) {
+          const id = owner(profiles, d.uri.fsPath);
+          if (id) tracked.set(d, id);
+        }
       } else {
         registry?.dispose();
         registry = undefined;
@@ -78,21 +80,39 @@ export function settingsEditors(
     } catch {
       // An unverified catalog cannot identify the file's owner.
     }
-    if (
-      run !== generation ||
-      (published.length === resources.length && resources.every((uri, i) => uri === published[i]))
-    )
-      return;
-    published = resources;
-    await vscode.commands.executeCommand("setContext", menuKey, resources);
+    if (run !== generation) return;
+    if (tracked.size) service ??= settingsLanguage(paths(), readApplication);
+    else {
+      service?.dispose();
+      service = undefined;
+    }
+    const checking = service?.track(tracked, application);
+    const resources = [...tracked.keys()].map((d) => d.uri.toString());
+    if (published.length !== resources.length || resources.some((uri, i) => uri !== published[i])) {
+      published = resources;
+      await vscode.commands.executeCommand("setContext", menuKey, resources);
+    }
+    await checking;
   }
   function refresh() {
     void update();
   }
   context.subscriptions.push(
-    tabGroups.onDidChangeTabs(refresh),
-    vscode.workspace.onDidOpenTextDocument(refresh),
-    vscode.workspace.onDidCloseTextDocument(refresh),
+    tabGroups.onDidChangeTabs(({ opened, closed }) => {
+      if (
+        [...opened, ...closed].some(
+          ({ input }) =>
+            input instanceof vscode.TabInputText && input.uri.fsPath.endsWith("settings.json"),
+        )
+      )
+        refresh();
+    }),
+    vscode.workspace.onDidOpenTextDocument((d) => {
+      if (d.uri.fsPath.endsWith("settings.json")) refresh();
+    }),
+    vscode.workspace.onDidCloseTextDocument((d) => {
+      if (d.uri.fsPath.endsWith("settings.json")) refresh();
+    }),
     vscode.commands.registerCommand(
       "profileCombination.manageSettings",
       async (uri?: vscode.Uri) => {
@@ -118,9 +138,13 @@ export function settingsEditors(
       dispose: () => {
         ++generation;
         registry?.dispose();
+        service?.dispose();
       },
     },
   );
   refresh();
-  return { resources: () => published };
+  return {
+    resources: () => published,
+    validate: update,
+  };
 }

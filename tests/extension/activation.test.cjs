@@ -10,13 +10,23 @@ async function eventually(predicate) {
   assert.fail("Timed out waiting for " + predicate.toString());
 }
 
+function openUserSettings() {
+  // Keep the native editor result in the workbench. It cannot be serialized
+  // through the 1.100 extension host command bridge.
+  return vscode.commands.executeCommand("runCommands", {
+    commands: ["workbench.action.openSettingsJson"],
+  });
+}
+
 suite("Profile Combination", () => {
   test("opening user settings activates the extension and scopes title actions to profile files", async () => {
     const { join } = require("node:path");
     const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
     assert.ok(extension, "The extension must be discoverable before activation");
-    assert.equal(extension.isActive, false);
-    await vscode.commands.executeCommand("workbench.action.openSettingsJson");
+    // VS Code may have requested JSONC language features during startup.
+    assert.ok(extension.packageJSON.activationEvents.includes("onLanguage:jsonc"));
+    if (extension.isActive) assert.equal(extension.exports.session(), undefined);
+    await openUserSettings();
     await eventually(() => extension.isActive);
     const api = extension.exports;
     const { user } = await api.environment();
@@ -48,6 +58,105 @@ suite("Profile Combination", () => {
     const result = await vscode.commands.executeCommand("profileCombination.validate");
     assert.ok((await vscode.commands.getCommands()).includes("workbench.actions.view.problems"));
     assert.deepEqual(result, { checked: 3, errors: 0, warnings: 0, blockers: 0 });
+  });
+});
+
+suite("Settings editor language service", () => {
+  test("compares unsaved entries, rechecks sources and separates warnings from validation", async () => {
+    const { join } = require("node:path");
+    const { readFile, writeFile } = require("node:fs/promises");
+    const api = await vscode.extensions.getExtension("inaku-Gyan.profile-combination")?.activate();
+    const env = await api.environment();
+    assert.match(env.user, /isolated-[^/\\]+[/\\]user-data[/\\]User$/);
+    const flag = "profileCombination.enableLanguageService";
+    assert.ok(env.application.includes(flag));
+    const base = join(env.user, "profiles", "aa11", "settings.json");
+    const before = await readFile(base, "utf8");
+    const file = join(env.user, "profiles", "bb22", "settings.json");
+    const original = await readFile(file, "utf8");
+    const config = () => vscode.workspace.getConfiguration();
+    assert.equal(config().get(flag), true);
+    await openUserSettings();
+    const editor = vscode.window.activeTextEditor;
+    assert.ok(editor);
+    const doc = editor.document;
+    const uri = doc.uri;
+    const warnings = () =>
+      vscode.languages
+        .getDiagnostics(uri)
+        .filter((d) => d.source === "Profile Combination · Settings");
+    const hover = async (/** @type {string} */ name) => {
+      const position = doc.positionAt(doc.getText().indexOf(name));
+      /** @type {vscode.Hover[]} */
+      const all = await vscode.commands.executeCommand(
+        "vscode.executeHoverProvider",
+        uri,
+        position,
+      );
+      return all
+        .flatMap((h) => h.contents)
+        .map((c) => (typeof c === "string" ? c : c.value))
+        .filter((s) => s.includes("**Profile Combination**"))
+        .join(" ");
+    };
+    const replace = async (/** @type {string} */ text) => {
+      const range = new vscode.Range(doc.positionAt(0), doc.positionAt(doc.getText().length));
+      assert.ok(await editor.edit((edits) => edits.replace(range, text)));
+    };
+    const validate = () => vscode.commands.executeCommand("profileCombination.validate");
+    try {
+      await eventually(() => warnings().some((d) => d.message.includes("editor.fontSize")));
+      assert.equal(doc.getText(warnings()[0]?.range), "{");
+      const value = {
+        ...JSON.parse(original),
+        "editor.fontSize": 17,
+        "editor.tabSize": 4,
+        "profileCombination.settings": { override: { "editor.tabSize": 4 } },
+      };
+      await replace(JSON.stringify(value, null, 2));
+      await eventually(() => warnings().some((d) => doc.getText(d.range) === '"editor.fontSize"'));
+      assert.equal(warnings().length, 1);
+      assert.equal(warnings()[0]?.severity, vscode.DiagnosticSeverity.Warning);
+      assert.match(
+        await hover("editor.fontSize"),
+        /Inherited from Base[\s\S]+Differs[\s\S]+Work ← Base[\s\S]+unsaved/,
+      );
+      assert.match(await hover("17"), /Inherited from Base/);
+      assert.match(await hover("editor.tabSize"), /Local override[\s\S]+Matches/);
+      assert.match(await hover("4\n    }"), /Local override/);
+      assert.equal(await hover("profileCombination.sources"), "");
+      await writeFile(base, JSON.stringify({ ...JSON.parse(before), "editor.fontSize": 17 }));
+      await eventually(() => warnings().length === 0);
+      assert.match(await hover("editor.fontSize"), /Matches/);
+      await writeFile(base, before);
+      await eventually(() => warnings().length === 1);
+      assert.deepEqual(await validate(), { checked: 3, errors: 0, warnings: 0, blockers: 1 });
+      assert.equal(warnings().length, 1);
+
+      await config().update(flag, false, vscode.ConfigurationTarget.Global);
+      await eventually(() => !config().get(flag) && warnings().length === 0);
+      assert.equal(await hover("editor.fontSize"), "");
+      assert.ok(api.settingsFiles().includes(uri.toString()));
+      assert.deepEqual(await validate(), { checked: 3, errors: 0, warnings: 0, blockers: 1 });
+      assert.equal(warnings().length, 0);
+      await config().update(flag, undefined, vscode.ConfigurationTarget.Global);
+      await eventually(() => warnings().length === 1);
+      assert.match(await hover("editor.fontSize"), /Differs/);
+      await replace('{"profileCombination.sources": [');
+      await eventually(() => warnings().length === 0);
+      assert.equal(await hover("profileCombination.sources"), "");
+      assert.equal(await readFile(file, "utf8"), original);
+      await replace(original);
+      await eventually(() => warnings().length === 1);
+    } finally {
+      if (!config().get(flag))
+        await config().update(flag, undefined, vscode.ConfigurationTarget.Global);
+      await writeFile(base, before);
+      await vscode.window.showTextDocument(doc);
+      await vscode.commands.executeCommand("workbench.action.files.revert");
+      await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    }
+    await eventually(() => warnings().length === 0);
   });
 });
 
@@ -166,9 +275,8 @@ suite("Desktop profiles", () => {
     assert.ok(extension);
     await vscode.commands.executeCommand("profileCombination.manage");
     const api = extension.exports;
-    for (let count = 0; count < 100 && !api.ready(); count++)
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    assert.ok(api.ready(), "The packaged Webview must load its script and send ready.");
+    assert.ok(api.session(), "Manage Profiles must open a session.");
+    await eventually(() => api.ready());
     /** @type {import("../../src/review.js").View} */
     const managed = api.session().view();
     assert.deepEqual(

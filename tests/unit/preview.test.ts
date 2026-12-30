@@ -38,7 +38,14 @@ const host = vi.hoisted(() => ({
   signal: vi.fn<(signal: AbortSignal) => void>(),
   run: vi.fn(),
   execute: vi.fn(),
+  navigate: vi.fn<(id: string) => Promise<void>>(),
   commands: new Map<string, () => Promise<unknown>>(),
+}));
+vi.mock("../../src/settingsEditor.js", () => ({
+  settingsEditors: (_context: unknown, _paths: unknown, open: (id: string) => Promise<void>) => {
+    host.navigate.mockImplementation(open);
+    return { resources: () => [], validate: vi.fn() };
+  },
 }));
 vi.mock("vscode", () => ({
   ExtensionMode: { Test: 3 },
@@ -47,7 +54,6 @@ vi.mock("vscode", () => ({
   env: { uiKind: 1, appRoot: "test-app" },
   Uri: { parse: String, joinPath: (...args: string[]) => args.join("/") },
   window: {
-    tabGroups: { all: [], onDidChangeTabs: vi.fn() },
     createWebviewPanel: host.create,
     registerUriHandler: vi.fn(),
     showErrorMessage: vi.fn(),
@@ -57,8 +63,6 @@ vi.mock("vscode", () => ({
     registerCommand: (id: string, run: () => Promise<unknown>) => host.commands.set(id, run),
   },
   workspace: {
-    onDidOpenTextDocument: vi.fn(),
-    onDidCloseTextDocument: vi.fn(),
     textDocuments: [],
     registerTextDocumentContentProvider: vi.fn(),
     fs: {
@@ -119,6 +123,39 @@ async function start(ids = ["org.tool"]) {
   }
   return { open, first, finish, signal, api };
 }
+
+test("a settings shortcut only reveals the panel while checking a preview or saving", async () => {
+  const { first, signal, finish } = await start();
+  const post = first.webview.postMessage;
+  post.mockClear();
+  await host.navigate("Vue");
+  expect(first.reveal).toHaveBeenCalledOnce();
+  expect(post).not.toHaveBeenCalled();
+  expect(signal.aborted).toBe(false);
+  await finish();
+  await first.send({ action: "refresh" });
+  post.mockClear();
+  const saving = first.send({
+    action: "save",
+    id: "Vue",
+    part: "metadata",
+    config: { id: "vue", root: false, sources: base["profileCombination.sources"] },
+  });
+  await host.navigate("Base");
+  await saving;
+  expect(first.reveal).toHaveBeenCalledTimes(2);
+  expect(post).toHaveBeenCalledOnce();
+  expect(post).toHaveBeenCalledWith(
+    expect.objectContaining({
+      view: expect.objectContaining({
+        results: [{ name: "Vue", ok: true, message: "Metadata saved." }],
+      }),
+    }),
+  );
+  await host.navigate("Base");
+  expect(post).toHaveBeenLastCalledWith({ openSettings: "Base" });
+  first.dispose();
+});
 
 test.each([true, false])(
   "Manage Profiles reopens when closing an Apply preview (probe finished: %s)",

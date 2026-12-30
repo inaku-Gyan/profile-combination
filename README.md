@@ -42,6 +42,12 @@ Suppose Default has `"editor.fontSize": 16`. Work will inherit all eligible sett
 
 Under **Work → Open JSON**, look for `"editor.fontSize": 16` and `"editor.tabSize": 2`. Change Default’s font size to `18`, refresh the manager and apply again. Work follows it to `18` and keeps its tab size of `2`.
 
+## Trace a setting in the editor
+
+Open a profile’s user `settings.json` and hover over a key or value. In Work, the font size shows **Inherited from Default** and the tab size shows **Local override**. Yellow warnings mark differences from the definition. Hover to see what Apply would change, or select **Manage This Profile** at the right of the editor tabs to open the matching profile.
+
+Run **Profile Combination: Validate Configuration** to refresh the warnings immediately. To turn off [setting hovers and warnings](docs/user-guide.md#trace-settings-in-the-editor) across profiles, set `"profileCombination.enableLanguageService": false` in Default’s user settings. The management button and manual checks stay available.
+
 ## Apply or import?
 
 | Goal                                            | In **Profile Combination: Manage Profiles**                                                                                                                 |

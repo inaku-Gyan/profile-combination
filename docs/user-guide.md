@@ -1,6 +1,6 @@
 # Profile Combination user guide
 
-[Quick start](../README.md#inherit-settings-from-default) · [Sources](#choose-a-source) · [Configuration](#configuration-reference) · [Global rules](#edit-global-rules) · [Extensions](#extension-requirements) · [Apply scope](#choose-the-apply-scope) · [Import](#keep-existing-settings) · [Privacy](#privacy-and-settings-sync) · [Troubleshooting](#troubleshooting)
+[Quick start](../README.md#inherit-settings-from-default) · [Settings editor](#trace-settings-in-the-editor) · [Sources](#choose-a-source) · [Configuration](#configuration-reference) · [Global rules](#edit-global-rules) · [Extensions](#extension-requirements) · [Apply scope](#choose-the-apply-scope) · [Import](#keep-existing-settings) · [Privacy](#privacy-and-settings-sync) · [Troubleshooting](#troubleshooting)
 
 A **source** supplies settings, extension requirements or both. A **target** names its sources and decides what to keep locally. A target can supply other targets, so you can share a base across several profiles and add more specific choices at each level.
 
@@ -17,13 +17,35 @@ A **source** supplies settings, extension requirements or both. A **target** nam
 }
 ```
 
-3. In a window where Profile Combination is enabled, run **Profile Combination: Manage Profiles**. If the page was already open, select **Refresh**. Work now appears as a target.
+3. In a window where Profile Combination is enabled, select **Manage This Profile** at the right of the editor tabs. Work opens as a target.
 4. Select **Work → Settings → Validate** to compare Work’s current settings with the definition. For an empty Work profile, choose **Apply…**. Check the native diff and use the check mark in the editor title to confirm.
 5. Inspect Work’s user settings. If Default sets `editor.fontSize` to `16`, Work now contains `"editor.fontSize": 16`. The relationship stays in `profileCombination.sources`. This example leaves Work’s extensions alone.
 
 For a profile with downstream targets, [check the scope of Apply](#choose-the-apply-scope) before confirming. The manager operates on the local desktop, even in WSL, SSH or Dev Container windows.
 
 Use **×** at the right of a notification to dismiss it. If you dismiss progress, the operation continues and its final results still appear. You can dismiss each result separately.
+
+## Trace settings in the editor
+
+Open a profile’s `settings.json` with **Preferences: Open User Settings (JSON)** or **Open JSON** in the manager. **Manage This Profile** takes you to the file owner’s **Settings** tab, even when another profile is active. If the tab is unavailable, you’ll see the profile details. Save or discard manager drafts before switching profiles. During a preview or write, the button brings you back to that operation.
+
+Hover over a setting name or value, including a setting inside `profileCombination.settings.override`. For example, suppose Work inherits from Python, which inherits a font size from Base. A hover on `editor.fontSize` shows **Work ← Python ← Base**. If Work declares its own override, that takes priority even when the values match.
+
+| What the hover shows                               | What Apply does                                                                                                 |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| Inherited from a source or set by a local override | Adds a missing setting or updates a different value. Matching values stay in place.                             |
+| Removed by a rule                                  | Removes the current entry. A later explicit declaration can restore it.                                         |
+| Extra local setting                                | Removes the entry because no definition supplies it. [Import](#keep-existing-settings) can keep a local change. |
+| Ignored, protected or outside settings management  | Leaves the entry alone.                                                                                         |
+| Local source                                       | Uses the root’s or Default’s current setting to calculate downstream definitions.                               |
+
+For merged objects, hover over the parent for a summary or a child for its own source. Arrays and objects using `replace` are compared as a whole. Language blocks retain their exact grouping. The hover explains the current profile definition. It cannot identify past edits or account for workspace settings and VS Code defaults.
+
+**Yellow warnings** underline current keys that Apply would change or remove. Missing entries are listed at the opening brace of the nearest existing object. Check **Problems** for **Profile Combination · Settings**. These warnings do not block Apply or Import and are separate from configuration checks.
+
+The comparison includes unsaved settings in this window, including source profiles and Default. It excludes manager drafts. Warnings update after edits and source changes, and disappear when you close the file. Run **Profile Combination: Validate Configuration** or select **Validate** at the top of the manager to refresh them immediately. If a source cannot be resolved, fix the configuration before relying on the comparison.
+
+Unmanaged profiles have the button only. Workspace and remote settings files have neither feature. To turn off hovers and difference warnings for all profiles, set `"profileCombination.enableLanguageService": false` in Default’s user settings. The button and manual checks remain available. Turning the preference back on rechecks open settings files.
 
 ## Start managing a profile
 
@@ -52,7 +74,7 @@ Open the profile’s **Metadata** tab and scroll below the inheritance tree. Cli
 
 ![Work’s confirmation explains what will be removed and what will stay.](images/stop-managing.png)
 
-**This cannot be undone.** The manager removes the top-level `profileCombination.*` controls, including unknown controls and spelling variants, and clears the profile’s local source bindings. It preserves the legacy `profileCombination.state` field for manual cleanup. The profile, its ordinary settings (including applied values), comments, nested keys and installed extensions stay in place. Other profiles are unchanged.
+**This cannot be undone.** The manager removes the top-level `profileCombination.*` controls, including unknown controls and spelling variants, and clears the profile’s local source bindings. It preserves the `profileCombination.enableLanguageService` preference and the legacy `profileCombination.state` field. The profile, its ordinary settings (including applied values), comments, nested keys and installed extensions stay in place. Other profiles are unchanged.
 
 If **Stop managing…** is disabled, hover over the button to see the reasons.
 
@@ -289,17 +311,20 @@ To turn a target into a root, clear and save its overrides, install requirements
 
 Edit the profile’s **user** `settings.json`. Keep `profileCombination.*` keys at the top level. Workspace, folder and remote settings do not define inheritance.
 
-| Key                                    | Where it belongs | Purpose                                                       |
-| -------------------------------------- | ---------------- | ------------------------------------------------------------- |
-| `profileCombination.root`              | Ordinary profile | Use current settings and installations as a read-only source. |
-| `profileCombination.id`                | Ordinary profile | Give other profiles a stable reference.                       |
-| `profileCombination.sources`           | Target           | List sources in order and choose resources for each.          |
-| `profileCombination.settings`          | Target           | Set `override`, `ignore` and `remove` for settings.           |
-| `profileCombination.extensions`        | Target           | Set `install`, `ignore` and `remove` for extension IDs.       |
-| `profileCombination.global.settings`   | Default          | Set `ignore` and `mergeRules` across profiles.                |
-| `profileCombination.global.extensions` | Default          | Set `ignore` across profiles.                                 |
+| Key                                        | Where it belongs | Purpose                                                                           |
+| ------------------------------------------ | ---------------- | --------------------------------------------------------------------------------- |
+| `profileCombination.root`                  | Ordinary profile | Use current settings and installations as a read-only source.                     |
+| `profileCombination.id`                    | Ordinary profile | Give other profiles a stable reference.                                           |
+| `profileCombination.sources`               | Target           | List sources in order and choose resources for each.                              |
+| `profileCombination.settings`              | Target           | Set `override`, `ignore` and `remove` for settings.                               |
+| `profileCombination.extensions`            | Target           | Set `install`, `ignore` and `remove` for extension IDs.                           |
+| `profileCombination.global.settings`       | Default          | Set `ignore` and `mergeRules` across profiles.                                    |
+| `profileCombination.global.extensions`     | Default          | Set `ignore` across profiles.                                                     |
+| `profileCombination.enableLanguageService` | Default          | Show setting origins and difference warnings across profiles. Defaults to `true`. |
 
 Roots and Default use only `ignore` in their own settings and extension rules. Edit the `profileCombination.global.*` keys in [Default → Global rules](#edit-global-rules) or use **Open JSON** in Default. If the file cannot be parsed, repair it in VS Code and refresh the manager.
+
+The language service preference is an application setting. It never starts management, participates in inheritance or gets copied by Apply or Import.
 
 ### Keep, ignore or remove
 
