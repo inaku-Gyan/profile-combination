@@ -12,7 +12,7 @@ Profile Combination 为桌面版 VS Code 提供多来源 Profile 合并与继承
 
 扩展图标用青绿和靛青两张卡片围出中央菱形，表示多份 Profile 的组合。商店、VS Code 扩展列表、管理页标题和编辑器标签共用透明的 `media/icon.png`（256 × 256）。保留 `media/icon.svg` 作为可编辑源文件，仅打包 PNG。各 Profile 自身的图标按 D23 显示。
 
-扩展声明 `extensionKind` 为 `ui`，在桌面版 VS Code 的本机 Node.js 宿主中按需激活。命令面板提供 `Profile Combination: Manage Profiles` 打开管理页，以及 `Profile Combination: Validate Configuration` 独立执行全局校验。应用与导入从管理页发起，不要求打开工作区。原生设置差异编辑器保留确认和取消操作。
+扩展声明 `extensionKind` 为 `ui`，在桌面版 VS Code 的本机 Node.js 宿主中由命令或 JSONC 语言服务按需激活。命令面板提供 `Profile Combination: Manage Profiles` 打开管理页，以及 `Profile Combination: Validate Configuration` 独立执行全局校验。应用与导入从管理页发起，不要求打开工作区。原生设置差异编辑器保留确认和取消操作。
 
 ## D3 开发与构建
 
@@ -593,8 +593,6 @@ Default 的全局草稿与两个本地资源草稿分开维护。有未保存的
 编辑本机 Profile 的 `settings.json` 时，编辑器标签栏右侧提供管理按钮。按该编辑器的资源和 D8 的本机登记信息定位文件所属的原生 Profile，和窗口的 `Current` 标记互相独立。支持内置 Default、已管理和未管理的持久普通 Profile。共用 Default 设置时，实际打开的 Default 文件归 Default。工作区、远端设置、内部或临时 Profile、差异和其他同名文件不提供入口。
 
 点击按钮打开或唤回同一个管理页，选中文件所属的 Profile 并切到 `Settings`，没有这个分区时显示已有的详情或修复入口。沿用 D24 的草稿保护，同一 Profile 切换分区保留草稿，跨 Profile 切换须先保存或放弃草稿。预览或写入期间只唤回原页面。导航不切换窗口 Profile，不纳管、不保存、不应用。
-
-当前缺口：编辑器标题仅支持差异确认和取消，管理页尚无按文件定位的入口。
 
 ## D27 在设置条目上追溯来源
 

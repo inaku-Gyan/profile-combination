@@ -14,6 +14,9 @@ const host = vi.hoisted(() => ({
   env: { openExternal: vi.fn(), uiKind: 1, remoteName: "wsl", appRoot: "test-app" },
   Uri: { parse: (value: string) => value },
   workspace: {
+    textDocuments: [],
+    onDidOpenTextDocument: vi.fn(),
+    onDidCloseTextDocument: vi.fn(),
     registerTextDocumentContentProvider: vi.fn(),
     fs: { readFile: vi.fn<(uri: string) => Promise<Uint8Array>>() },
   },
@@ -22,6 +25,7 @@ const host = vi.hoisted(() => ({
     registerCommand: vi.fn<(id: string, run: () => unknown) => Disposable>(),
   },
   window: {
+    tabGroups: { all: [], onDidChangeTabs: vi.fn() },
     showWarningMessage: vi.fn(),
     registerUriHandler: vi.fn(),
     showInformationMessage: vi.fn(),
@@ -34,7 +38,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-test("activation registers only validation and management without starting any of them", () => {
+test("activation registers the commands without running validation or opening the manager", () => {
   const registration = { dispose: vi.fn() };
   host.commands.registerCommand.mockReturnValue(registration);
   const subscriptions: Disposable[] = [];
@@ -42,11 +46,10 @@ test("activation registers only validation and management without starting any o
 
   expect(host.window.showInformationMessage).not.toHaveBeenCalled();
   expect(subscriptions).toContain(registration);
-  expect(host.commands.registerCommand).toHaveBeenCalledTimes(2);
-
   expect(host.commands.registerCommand.mock.calls.map(([id]) => id)).toEqual([
     "profileCombination.validate",
     "profileCombination.manage",
+    "profileCombination.manageSettings",
   ]);
 });
 

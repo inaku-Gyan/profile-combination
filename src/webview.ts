@@ -38,6 +38,7 @@ const api = acquireVsCodeApi();
 const app = document.querySelector<HTMLElement>("#app")!;
 let state: View;
 let selected = "";
+let pendingSettings: string | undefined;
 let windowProfile: string | null = null;
 let profileExpiry: number | undefined;
 type Mode = "manage" | "apply";
@@ -736,9 +737,22 @@ window.addEventListener(
       activity?: string;
       validated?: boolean;
       windowProfile?: string | null;
+      openSettings?: string;
     }>,
   ) => {
     const message = event.data;
+    if (message.openSettings && !message.view) {
+      if (busy || mode !== "manage") return;
+      if (dirty()) {
+        if (selected === message.openSettings) document.getElementById("section-settings")?.click();
+        else warn("Save or discard your edits before switching profiles.");
+        return;
+      }
+      // The JSON editor may have changed a profile or its rules since this page opened.
+      pendingSettings = message.openSettings;
+      send("refresh");
+      return;
+    }
     if (message.windowProfile !== undefined) {
       // An orphaned tab cannot receive a new ID after the host restarts.
       window.clearTimeout(profileExpiry);
@@ -797,6 +811,13 @@ window.addEventListener(
       if ((!message.validated && !message.error) || changedGroup) enrollment = undefined;
     }
     editor.saving = undefined;
+    const target = message.openSettings ?? pendingSettings;
+    pendingSettings = undefined;
+    if (target && message.view && !error) {
+      const profile = [...state.profiles, ...state.unmanaged].find((p) => p.id === target);
+      if (profile) return select(profile, "settings");
+      error = "This profile is no longer available.";
+    }
     if (state) render(reset);
     else if (error)
       app.replaceChildren(

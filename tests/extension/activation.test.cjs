@@ -1,15 +1,51 @@
 const assert = require("node:assert/strict");
 const vscode = require("vscode");
 
+/** @param {() => boolean} predicate */
+async function eventually(predicate) {
+  for (let i = 0; i < 160; i++) {
+    if (predicate()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail("Timed out waiting for " + predicate.toString());
+}
+
 suite("Profile Combination", () => {
-  test("configuration validation activates the extension on demand", async () => {
+  test("opening user settings activates the extension and scopes title actions to profile files", async () => {
+    const { join } = require("node:path");
     const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
     assert.ok(extension, "The extension must be discoverable before activation");
     assert.equal(extension.isActive, false);
+    await vscode.commands.executeCommand("workbench.action.openSettingsJson");
+    await eventually(() => extension.isActive);
+    const api = extension.exports;
+    const { user } = await api.environment();
+    const current = vscode.window.activeTextEditor?.document.uri;
+    assert.ok(current);
+    assert.equal(current.fsPath, join(user, "profiles", "bb22", "settings.json"));
+    await eventually(() => api.settingsFiles().includes(current.toString()));
+    const base = vscode.Uri.file(join(user, "profiles", "aa11", "settings.json"));
+    await vscode.window.showTextDocument(base, {
+      viewColumn: vscode.ViewColumn.Beside,
+      preview: false,
+    });
+    await eventually(() => api.settingsFiles().includes(base.toString()));
+    assert.ok(api.settingsFiles().includes(current.toString()));
+    const other = vscode.Uri.file(join(user, ".vscode", "settings.json")).with({
+      scheme: "untitled",
+    });
+    await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(other));
+    await vscode.commands.executeCommand("profileCombination.manageSettings", other);
+    assert.equal(api.session(), undefined);
+    await vscode.commands.executeCommand("profileCombination.manageSettings", base);
+    await eventually(() => api.ready());
+    assert.ok(api.session());
+    await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+    await eventually(() => api.session() === undefined && api.settingsFiles().length === 0);
+  });
 
+  test("configuration validation remains available independently of the manager", async () => {
     const result = await vscode.commands.executeCommand("profileCombination.validate");
-
-    assert.equal(extension.isActive, true);
     assert.ok((await vscode.commands.getCommands()).includes("workbench.actions.view.problems"));
     assert.deepEqual(result, { checked: 3, errors: 0, warnings: 0, blockers: 0 });
   });

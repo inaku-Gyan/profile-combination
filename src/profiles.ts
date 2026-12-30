@@ -117,15 +117,14 @@ async function registry(user: string) {
   return entries as unknown[];
 }
 
-// Only read the registered local files here. Validation can inspect the remaining
-// profiles after an error, while sync requires an intact registry.
-export async function readProfiles(user: string, report?: (message: string) => void) {
+// Title actions only need the registry, even for profiles with invalid settings.
+export async function registeredProfiles(user: string, report?: (message: string) => void) {
   user = resolve(user);
   await checkDir(user);
   const profiles = new Map<string, Profile>();
   const names = new Map<string, number>([["Default", 1]]);
   const ids = new Set([builtIn]);
-  profiles.set(builtIn, await readProfile(builtIn, "Default", user, false, false));
+  profiles.set(builtIn, profile(builtIn, "Default", user, false, false));
   let entries: unknown[];
   try {
     entries = await registry(user);
@@ -155,16 +154,10 @@ export async function readProfiles(user: string, report?: (message: string) => v
         object(flags) && Object.values(flags).every((x) => typeof x === "boolean"),
         "Unknown sharing flags.",
       );
-      const profile = await readProfile(
-        id,
-        name,
-        dir,
-        flags.settings === true,
-        flags.extensions === true,
-      );
+      const p = profile(id, name, dir, flags.settings === true, flags.extensions === true);
       if (typeof entry.icon === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(entry.icon))
-        icons.set(profile, entry.icon);
-      profiles.set(id, profile);
+        icons.set(p, entry.icon);
+      profiles.set(id, p);
     } catch (error) {
       if (!report) throw error;
       report("Cannot verify registry entry " + (index + 1) + ". " + reason(error));
@@ -319,14 +312,14 @@ export async function discover(
   }
 }
 
-async function readProfile(
+function profile(
   id: string,
   name: string,
   dir: string,
   sharedSettings: boolean,
   sharedExtensions: boolean,
-): Promise<Profile> {
-  const p: Profile = {
+): Profile {
+  return {
     id,
     name,
     dir,
@@ -337,15 +330,23 @@ async function readProfile(
     config: config({}),
     problems: [],
   };
-  if (sharedSettings || sharedExtensions) return p;
-  try {
-    await checkDir(dir);
-    p.text = await readOptional(join(dir, "settings.json"));
-  } catch (e) {
-    p.uncertainScope = true;
-    p.problems.push(reason(e));
+}
+
+// Validation can inspect the remaining profiles after an error, while sync
+// requires an intact registry.
+export async function readProfiles(user: string, report?: (message: string) => void) {
+  const profiles = await registeredProfiles(user, report);
+  for (const p of profiles.values()) {
+    if (p.sharedSettings || p.sharedExtensions) continue;
+    try {
+      await checkDir(p.dir);
+      p.text = await readOptional(join(p.dir, "settings.json"));
+    } catch (e) {
+      p.uncertainScope = true;
+      p.problems.push(reason(e));
+    }
   }
-  return p;
+  return profiles;
 }
 
 export function writable(p: Profile) {

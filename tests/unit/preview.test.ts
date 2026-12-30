@@ -47,6 +47,7 @@ vi.mock("vscode", () => ({
   env: { uiKind: 1, appRoot: "test-app" },
   Uri: { parse: String, joinPath: (...args: string[]) => args.join("/") },
   window: {
+    tabGroups: { all: [], onDidChangeTabs: vi.fn() },
     createWebviewPanel: host.create,
     registerUriHandler: vi.fn(),
     showErrorMessage: vi.fn(),
@@ -56,6 +57,8 @@ vi.mock("vscode", () => ({
     registerCommand: (id: string, run: () => Promise<unknown>) => host.commands.set(id, run),
   },
   workspace: {
+    onDidOpenTextDocument: vi.fn(),
+    onDidCloseTextDocument: vi.fn(),
     textDocuments: [],
     registerTextDocumentContentProvider: vi.fn(),
     fs: {

@@ -6,6 +6,7 @@ import { ValidationCommand } from "./diagnostics.js";
 import { builtinIds, desktopProbe } from "./marketplace.js";
 import { desktopRunner } from "./extensions.js";
 import { reviewSettings } from "./settingsDiff.js";
+import { settingsEditors } from "./settingsEditor.js";
 import { ReferenceEditor } from "./referenceEditor.js";
 import { windowProfile } from "./windowProfile.js";
 import { Session, type Interaction } from "./session.js";
@@ -211,10 +212,15 @@ export function activate(context: vscode.ExtensionContext) {
     preview?.abort();
     preview = undefined;
   }
-  async function open() {
+  let initialSettings: string | undefined;
+  async function open(settingsId?: string) {
     if (panel) {
       if (panel.active) void updateWindowProfile();
       panel.reveal();
+      if (settingsId && !busy && !preview) {
+        if (!ready) initialSettings = settingsId;
+        else await panel.webview.postMessage({ openSettings: settingsId });
+      }
       return;
     }
     if (busy) {
@@ -244,6 +250,7 @@ export function activate(context: vscode.ExtensionContext) {
       );
       current.iconPath = vscode.Uri.joinPath(root, "media", "icon.png");
       panel = current;
+      initialSettings = settingsId;
       // A native profile switch can stop this host while its old webview
       // remains visible. Renew only the existing badge, without probing VS Code.
       const renew = setInterval(() => {
@@ -329,6 +336,7 @@ export function activate(context: vscode.ExtensionContext) {
           await send({
             ...(await active.panelMessage(initial)),
             mode: initial ? "manage" : undefined,
+            openSettings: initial ? initialSettings : undefined,
           });
         } catch (error) {
           await send({
@@ -373,11 +381,13 @@ export function activate(context: vscode.ExtensionContext) {
       }
       return result;
     }),
-    vscode.commands.registerCommand("profileCombination.manage", open),
+    vscode.commands.registerCommand("profileCombination.manage", () => open()),
     { dispose: () => panel?.dispose() },
   );
+  const editors = settingsEditors(context, () => localPaths(context), open);
   if (context.extensionMode === vscode.ExtensionMode.Test)
     return {
+      settingsFiles: editors.resources,
       windowProfile,
       ready: () => ready,
       reviewSettings: (diff: Parameters<typeof reviewSettings>[0]) => reviewSettings(diff, panel!),

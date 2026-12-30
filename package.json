@@ -56,6 +56,12 @@
         "title": "Manage Profiles"
       },
       {
+        "command": "profileCombination.manageSettings",
+        "category": "Profile Combination",
+        "title": "Manage This Profile",
+        "icon": "$(organization)"
+      },
+      {
         "command": "profileCombination.confirmSettings",
         "category": "Profile Combination",
         "title": "Confirm Settings Changes",
@@ -70,6 +76,10 @@
     ],
     "menus": {
       "commandPalette": [
+        {
+          "command": "profileCombination.manageSettings",
+          "when": "false"
+        },
         {
           "command": "profileCombination.manage",
           "when": "currentProfile in profileCombination.windowProfileIds"
@@ -88,6 +98,11 @@
         }
       ],
       "editor/title": [
+        {
+          "command": "profileCombination.manageSettings",
+          "when": "resource in profileCombination.settingsFiles && !isInDiffEditor",
+          "group": "navigation@1"
+        },
         {
           "command": "profileCombination.confirmSettings",
           "when": "resourceScheme == profile-combination-diff",
@@ -366,6 +381,9 @@
       }
     }
   },
+  "activationEvents": [
+    "onLanguage:jsonc"
+  ],
   "extensionKind": [
     "ui"
   ],
