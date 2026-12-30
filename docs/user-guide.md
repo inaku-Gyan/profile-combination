@@ -117,6 +117,12 @@ For example, suppose Default uses a font size of `16` and Work already uses `18`
 
 ## Choose a source
 
+In the target’s **Metadata** tab, click **Add source** and choose a profile. The menu closes and the new source appears at the end of the list. You can also use the arrow keys and press **Enter** to add a source or **Esc** to cancel.
+
+![Work’s Add source menu shows Default, Firmware with its custom ID, Python as a root and Web as a target.](images/add-source.png)
+
+Review the new row before selecting **Save metadata**. Both **Settings** and **Extensions** start checked unless the target shares Default’s extensions. In that case, only **Settings** is available. To add another source, open the menu again. It omits sources already in the list. **Add source** is disabled when no choices remain.
+
 | Profile        | How to use it                                                                                                                                                                      |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Default**    | Reference it explicitly using `"builtin": "default"`. The extension reads its current settings and installed extensions. It needs no root flag or ID.                              |

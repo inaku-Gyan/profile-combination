@@ -1132,8 +1132,50 @@ main > .heading .filter {
 .sources-head h3 {
   font-size: 1.04em;
 }
-.sources-head select {
-  flex: 0 1 180px;
+.add-source {
+  anchor-name: --add-source;
+}
+.add-source[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+.source-menu {
+  position: fixed;
+  position-anchor: --add-source;
+  inset: calc(anchor(bottom) + 4px) anchor(right) auto auto;
+  position-try-fallbacks: flip-block;
+  margin: 0;
+  width: min(274px, 100cqi);
+  /* Leave enough room for the trigger when the menu flips above it. */
+  max-height: min(300px, 50vh - 28px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  border: 1px solid var(--vscode-menu-border, var(--line));
+  border-radius: 7px;
+  background: var(--vscode-menu-background, var(--panel));
+  color: var(--vscode-menu-foreground, var(--fg));
+  box-shadow: 0 5px 18px var(--vscode-widget-shadow, #0006);
+}
+.source-menu button {
+  width: 100%;
+  min-height: 36px;
+  text-align: left;
+  padding: 5px 9px;
+  gap: 10px;
+  border: 0;
+  border-radius: 4px;
+}
+.source-menu .tag {
+  max-width: 50%;
+}
+.source-menu:not(:has(:focus-visible)) button:hover,
+.source-menu button:focus-visible {
+  background: var(--vscode-menu-selectionBackground, var(--selected));
+  color: var(--vscode-menu-selectionForeground, var(--fg));
+  outline-offset: -2px;
+}
+.source-menu button:is(:hover, :focus-visible) .tag {
+  color: inherit;
 }
 .source {
   margin: 0;
@@ -1508,14 +1550,10 @@ main > .heading .filter {
     gap: 6px;
     flex-wrap: nowrap;
   }
-  .sources-head select {
-    min-width: 0;
-    flex: 1;
-  }
-  .sources-head button {
+  .add-source {
     padding: 5px 6px;
   }
-  .sources-head .glyph {
+  .add-source .glyph {
     display: none;
   }
   .extension-rule {

@@ -1,4 +1,3 @@
-import type { Reference, Source } from "../config.js";
 import type { View } from "../review.js";
 import { alertBox, button, checkbox, count, div, el, icon, note, profileIcon, tag } from "./dom.js";
 import { labels, sections, type Drafts } from "./drafts.js";
@@ -6,6 +5,7 @@ import { extensionRows } from "./extensionRows.js";
 import { extensionEditor } from "./extensionEditor.js";
 import type { extensionBrowser } from "./extensions.js";
 import { comparison } from "./settingsComparison.js";
+import { refers, sourceChoices, sourceLabel, sourceMenu } from "./sourceMenu.js";
 
 type Profile = View["profiles"][number];
 type Controls = {
@@ -304,14 +304,6 @@ export function profileEditor(
       );
   }
 
-  function reference(p: Profile): Reference {
-    if (p.builtin) return { builtin: "default" };
-    return p.config.id ? { id: p.config.id } : { profile: p.name };
-  }
-  function refers(r: Reference, p: Profile) {
-    if ("builtin" in r) return p.builtin;
-    return !p.builtin && ("id" in r ? r.id === p.config.id : p.name === r.profile);
-  }
   function editSources() {
     const list = div("sources");
     function swap(index: number, direction: number) {
@@ -324,16 +316,6 @@ export function profileEditor(
     draft.sources.forEach((s, i) => {
       const linked = state.profiles.find((x) => refers(s, x));
       const label = linked?.name ?? "Missing source";
-      const info =
-        "builtin" in s
-          ? "Built-in"
-          : "id" in s
-            ? "ID · " + s.id
-            : linked?.config.root
-              ? "Root"
-              : linked
-                ? "Target"
-                : s.profile;
       const name = linked
         ? button(label, () => select(linked), "source-link", "Open source · " + label)
         : el("strong", "", label);
@@ -341,7 +323,7 @@ export function profileEditor(
         "source",
         el("span", "muted", String(i + 1)),
         profileIcon(linked?.icon),
-        div("line grow", name, tag(info)),
+        div("line grow", name, tag(sourceLabel(s, linked))),
       );
       for (const k of ["settings", "extensions"] as const) {
         row.append(
@@ -378,45 +360,19 @@ export function profileEditor(
       );
       list.append(row);
     });
-    const options = el("select");
-    options.setAttribute("aria-label", "Available sources");
-    for (const candidate of state.profiles) {
-      if (
-        candidate === p ||
-        candidate.role === "inactive" ||
-        candidate.problems.length ||
-        draft.sources.some((s) => refers(s, candidate))
-      )
-        continue;
-      const option = el(
-        "option",
-        "",
-        candidate.name +
-          (candidate.builtin
-            ? " (built-in)"
-            : candidate.config.id
-              ? " · " + candidate.config.id
-              : ""),
-      );
-      option.value = candidate.id;
-      options.append(option);
-    }
-    const add = tool("Add source", "add", () => {
-      const profile = state.profiles.find((n) => n.id === options.value);
-      if (!profile) return;
-      const s: Source = { ...reference(profile), settings: true, extensions: !p.sharedExtensions };
-      draft.sources.push(s);
+    const choices = sourceChoices(state.profiles, p, draft.sources);
+    const menu = sourceMenu(choices, (source) => {
+      draft.sources.push(source);
       changed();
+      const focus = choices.length > 1 ? ".add-source" : ".sources .source:last-child input";
+      document.querySelector<HTMLElement>(focus)?.focus();
     });
-    add.disabled = !options.length;
-    options.hidden = add.disabled;
     list.prepend(
       div(
         "line sources-head",
         el("h3", "", "Sources"),
         el("span", "muted grow", "Later sources take priority."),
-        options,
-        add,
+        ...menu,
       ),
     );
     if (!draft.sources.length)

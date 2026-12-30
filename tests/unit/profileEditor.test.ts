@@ -4,6 +4,7 @@ import { test, expect } from "vite-plus/test";
 import { Session, type View } from "../../src/session.js";
 import { Drafts } from "../../src/ui/drafts.js";
 import { extensionRows, moveRules, ruleMoves } from "../../src/ui/extensionRows.js";
+import { sourceChoices } from "../../src/ui/sourceMenu.js";
 import { fixture, root, source, sources } from "./fixtures.js";
 
 const ext = "profileCombination.extensions";
@@ -13,6 +14,42 @@ const inventory = (view: View) => {
   const p = work(view);
   return extensionRows(p.inventory, view.provided, p.config.extensions, p.scope.extensions);
 };
+test("source choices track the metadata draft without selecting a default or changing saved sources", async () => {
+  const f = await fixture({
+    Base: { ...root, "profileCombination.id": "base" },
+    Python: root,
+    Rules: { "profileCombination.id": "rules" },
+    Broken: { "profileCombination.root": 42 },
+    Sandbox: {},
+    Work: sources("Base"),
+  });
+  const view = (await Session.start(f.env)).view();
+  const target = work(view);
+  const editor = new Drafts();
+  editor.sync(target);
+  const entries = editor.config.sources;
+  const choices = () => sourceChoices(view.profiles, target, entries).map((c) => c.source);
+  const builtin = { builtin: "default", settings: true, extensions: true };
+  const python = source("Python", true, true);
+  expect(choices()).toEqual([builtin, python]);
+  expect(entries).toEqual([source("Base")]);
+  entries.push(choices()[1]!);
+  expect(choices()).toEqual([builtin]);
+  entries.push(choices()[0]!);
+  expect(choices()).toEqual([]);
+  expect(editor.payload().sources).toEqual([source("Base"), python, builtin]);
+  entries.shift();
+  expect(choices()).toEqual([{ id: "base", settings: true, extensions: true }]);
+  expect(target.config.sources).toEqual([source("Base")]);
+});
+test("adding a source to a profile sharing extensions enables only settings", async () => {
+  const f = await fixture({ Work: sources() });
+  await f.register([{ ...f.entries[0], useDefaultFlags: { extensions: true } }]);
+  const view = (await Session.start(f.env)).view();
+  expect(sourceChoices(view.profiles, work(view), []).map((c) => c.source)).toEqual([
+    { builtin: "default", settings: true, extensions: false },
+  ]);
+});
 test("drafts survive tab switches, discards and independent saves with invalid JSON in another tab", async () => {
   const f = await fixture({ Work: { ...sources(), [ext]: { ignore: ["dev.sample"] } } });
   const session = await Session.start(f.env);

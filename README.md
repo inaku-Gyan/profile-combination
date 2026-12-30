@@ -25,7 +25,7 @@ Suppose Default has `"editor.fontSize": 16`. Work will inherit all eligible sett
 
 1. In a window with the extension enabled, run **Profile Combination: Manage Profiles**.
 2. Select **Work** under **Unmanaged**, choose **Use as a target**, leave both initialization options unchecked for this empty profile, then select **Save definition**.
-3. In Work’s **Metadata** tab, choose **Default (built-in)** under **Sources** and click **Add source**. Keep **Settings** checked, clear **Extensions** and select **Save metadata**.
+3. In Work’s **Metadata** tab, click **Add source** and choose **Default** from the menu. In the new row, keep **Settings** checked, clear **Extensions** and select **Save metadata**.
 
    ![Work inherits settings from Default. Each source has its own Settings and Extensions switches.](docs/images/profile-metadata.png)
 
