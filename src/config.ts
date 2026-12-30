@@ -322,7 +322,7 @@ function validateTree(node: Node, report: ParseIssue, depth = 0) {
 }
 
 // Positions use the text as displayed by VS Code, without a leading BOM.
-export function settingsTree(text: string, report: ParseIssue) {
+export function jsonTree(text: string, report: ParseIssue) {
   const errors: ParseError[] = [];
   const tree = parseTree(text.replace(/^\uFEFF/, ""), errors, { allowTrailingComma: true });
   for (const e of errors) {
@@ -331,11 +331,7 @@ export function settingsTree(text: string, report: ParseIssue) {
       .toLowerCase();
     report(e, "Invalid JSONC. " + problem[0]!.toUpperCase() + problem.slice(1) + ".");
   }
-  if (errors.length) return;
-  if (tree?.type !== "object") {
-    report(tree ?? { offset: 0, length: 1 }, "Expected a JSONC object in settings.json.");
-    return;
-  }
+  if (errors.length || !tree) return;
   let valid = true;
   validateTree(tree, (span, message) => {
     valid = false;
@@ -344,7 +340,13 @@ export function settingsTree(text: string, report: ParseIssue) {
   return valid ? tree : undefined;
 }
 
-function checkedTree(text: string) {
+export function settingsTree(text: string, report: ParseIssue) {
+  const tree = jsonTree(text, report);
+  if (!tree || tree.type === "object") return tree;
+  report(tree, "Expected a JSONC object in settings.json.");
+}
+
+export function checkedTree(text: string) {
   return settingsTree(text, (_, message) => {
     throw new Error(message);
   })!;
@@ -354,9 +356,15 @@ export function parseSettings(text: string): Document {
   return getNodeValue(checkedTree(text)) as Document;
 }
 
+export function indentOf(text: string) {
+  return text.match(/^([ \t]+)"/m)?.[1] ?? "  ";
+}
+export function lineIndent(text: string, offset: number) {
+  return /^[ \t]*/.exec(text.slice(text.lastIndexOf("\n", offset - 1) + 1))![0];
+}
+
 // Append at the closing brace so an end-of-line comment stays with its setting.
-export function withRole(text: string, role: "root" | "target") {
-  const root = checkedTree(text);
+export function appendProperty(text: string, root: Node, key: string, value: string) {
   const bom = text.startsWith("\uFEFF") ? 1 : 0;
   const close = bom + root.offset + root.length - 1;
   const line = text.lastIndexOf("\n", close - 1) + 1;
@@ -372,17 +380,29 @@ export function withRole(text: string, role: "root" | "target") {
     trailing = text[scanner.getTokenOffset()] === ",";
     if (!trailing) edits.push({ offset, length: 0, content: "," });
   }
-  const indent = text.match(/^([ \t]+)"/m)?.[1] ?? "  ";
+  const base = lineIndent(text, bom + root.offset);
+  const indent = base + indentOf(text);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const key = role === "root" ? "root" : "sources";
-  const field =
-    JSON.stringify(prefix + key) + (role === "root" ? ": true" : ": []") + (trailing ? "," : "");
+  const field = JSON.stringify(key) + ": " + value + (trailing ? "," : "");
   edits.push({
     offset: multiline ? line : close,
     length: 0,
-    content: multiline ? indent + field + eol : field,
+    content: multiline
+      ? indent + field + eol
+      : field.includes("\n")
+        ? eol + indent + field + eol + base
+        : field,
   });
-  const result = applyEdits(text, edits);
+  return applyEdits(text, edits);
+}
+
+export function withRole(text: string, role: "root" | "target") {
+  const result = appendProperty(
+    text,
+    checkedTree(text),
+    prefix + (role === "root" ? "root" : "sources"),
+    role === "root" ? "true" : "[]",
+  );
   parseSettings(result);
   return result;
 }
@@ -441,7 +461,7 @@ export function patch(text: string, edits: Edit[]): string {
   const legacyField = (tree: Node) =>
     tree.children?.find((member) => member.children?.[0]?.value === legacyKey);
   const original = edits.length ? legacyField(checkedTree(body)) : undefined;
-  const indent = body.match(/^\n?([ \t]+)"/m)?.[1] ?? "  ";
+  const indent = indentOf(body);
   const formattingOptions = {
     insertSpaces: !indent.includes("\t"),
     tabSize: indent.length,
