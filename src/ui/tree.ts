@@ -12,7 +12,7 @@ import {
   resources,
   svg,
 } from "./dom.js";
-import { levels, type Filter } from "./layers.js";
+import { levels, treeEdges, type Filter } from "./layers.js";
 
 type Profile = View["profiles"][number];
 type Box = { x: number; y: number; bottom: number; width: number };
@@ -95,6 +95,7 @@ export function treePage(
   change: (f: Filter) => void,
 ) {
   const { tree } = state;
+  const edges = treeEdges(tree.edges, filter);
   const profiles = new Map(state.profiles.map((p) => [p.id, p]));
   const options = div("segments");
   options.setAttribute("role", "group");
@@ -133,8 +134,8 @@ export function treePage(
     const details = el("small", "", role);
     details.dataset.profileLabel = id;
     b.append(profileIcon(p.icon), div("grow", el("strong", "", p.name), details), icon("chevron"));
-    const descriptions = tree.edges
-      .filter((e) => e.target === id && (filter === "all" || e[filter]))
+    const descriptions = edges
+      .filter((e) => e.target === id)
       .map((e) => e.order + ". " + profiles.get(e.source)!.name + " · " + resources(e));
     if (descriptions.length)
       b.setAttribute("aria-description", "Sources in order. " + descriptions.join(". "));
@@ -142,7 +143,7 @@ export function treePage(
     b.onblur = b.onmouseleave = () => highlight("");
     return b;
   }
-  const rows = levels(tree.edges, filter);
+  const rows = levels(edges);
   const wires: Wire[] = [];
   let previous = new Map<string | Link, HTMLElement>();
   for (const row of rows) {

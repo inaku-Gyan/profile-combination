@@ -15,8 +15,29 @@ interface Level {
   incoming: Segment[];
 }
 
-export function levels(links: Link[], filter: Filter) {
-  const edges = links.filter((e) => filter === "all" || e[filter]);
+// Follow each direction separately. Joining the two sets of nodes would
+// also include shortcuts between ancestors and descendants that bypass id.
+export function treeEdges(links: Link[], filter: Filter, id?: string) {
+  const edges = filter === "all" ? links : links.filter((e) => e[filter]);
+  if (id === undefined) return edges;
+  function reachable(start: string, from: "source" | "target") {
+    const to = from === "source" ? "target" : "source";
+    const neighbors = new Map<string, string[]>();
+    for (const edge of edges) {
+      const list = neighbors.get(edge[from]);
+      if (list) list.push(edge[to]);
+      else neighbors.set(edge[from], [edge[to]]);
+    }
+    const seen = new Set([start]);
+    for (const node of seen) for (const next of neighbors.get(node) ?? []) seen.add(next);
+    return seen;
+  }
+  const upstream = reachable(id, "target");
+  const downstream = reachable(id, "source");
+  return edges.filter((e) => upstream.has(e.target) || downstream.has(e.source));
+}
+
+export function levels(edges: Link[]) {
   const parents = new Map<string, string[]>();
   for (const { source, target } of edges) {
     if (!parents.has(source)) parents.set(source, []);
