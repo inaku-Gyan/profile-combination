@@ -1,7 +1,8 @@
 import type { Config } from "../config.js";
 import { extensionId } from "../identifiers.js";
 import { expand } from "../requirements.js";
-import type { extensionSources, providedExtensions } from "../profileExtensions.js";
+import type { extensionSources } from "../profileExtensions.js";
+import type { View } from "../review.js";
 
 export const groups = [
   "Inherit",
@@ -20,7 +21,13 @@ export type ExtensionRow = {
   group: (typeof groups)[number];
   origin: string;
   status: "Missing" | "To remove" | "Extra" | "Pending" | "Blocked" | "";
-  local: boolean;
+};
+export type ProtectedRule = {
+  id: string;
+  rule: Rule;
+  state: "covered" | "protected" | "conflict";
+  reason: string;
+  hint: string;
 };
 
 // A dependency can appear in Install without an explicit rule. Compare the
@@ -53,17 +60,62 @@ export function moveRules(
 
 export function extensionRows(
   input: ReturnType<typeof extensionSources>,
-  provided: ReturnType<typeof providedExtensions>,
+  { provided, globalExtensions }: Pick<View, "provided" | "globalExtensions">,
   rules: Config["extensions"],
   managed: boolean,
 ) {
   const installed = new Map(input.installed.map((item) => [item.id, item]));
   const global = new Map(provided.protected.map((item) => [item.id, item]));
+  // Default's protected inventory also includes system and built-in extensions.
+  const shared = new Set(globalExtensions);
   const builtin = new Set([...provided.builtin, extensionId]);
   const install = new Set(rules.install),
     remove = new Set(rules.remove),
     ignore = new Set(rules.ignore);
+  const declared = { install, remove, ignore };
   const globalIgnore = new Set(provided.ignored);
+  function describeRule(id: string, rule: Rule, guarded: string, conflict: boolean): ProtectedRule {
+    let problem = "";
+    if (conflict) problem = "Conflicting rules";
+    else if (shared.has(id) && rule === "remove") problem = "Cannot remove a shared extension";
+    else if (globalIgnore.has(id) && rule !== "ignore") problem = "Conflicts with global ignore";
+    if (problem)
+      return {
+        id,
+        rule,
+        state: "conflict",
+        reason: problem,
+        hint: problem + ". Resolve this conflict before applying.",
+      };
+    if (shared.has(id))
+      return {
+        id,
+        rule,
+        state: "covered",
+        reason: guarded,
+        hint:
+          "VS Code provides this extension to all profiles. Your " +
+          rule +
+          " rule can take effect if sharing stops.",
+      };
+    if (globalIgnore.has(id))
+      return {
+        id,
+        rule,
+        state: "covered",
+        reason: "Ignored globally",
+        hint: "Global rules already ignore this extension. Your local rule keeps it ignored if the global rule changes.",
+      };
+    return {
+      id,
+      rule,
+      state: "protected",
+      reason: guarded,
+      hint:
+        guarded +
+        ". Apply leaves this installation alone. The rule can still affect downstream profiles.",
+    };
+  }
   const blocked = new Set([...input.removed.filter((id) => !install.has(id)), ...remove]);
   const direct = [...install, ...Object.keys(input.sources)];
   const required = expand(
@@ -108,12 +160,14 @@ export function extensionRows(
   for (const id of local)
     for (const child of children.get(id) ?? []) if (!input.sources[child]) local.add(child);
   const rows: ExtensionRow[] = [];
+  // Keep declarations separate so counts and bulk selection still use one row per ID.
+  const protectedRules: ProtectedRule[] = [];
   for (const id of ids) {
     const ext = installed.get(id);
-    const own = install.has(id) || remove.has(id) || ignore.has(id);
-    const guarded = global.has(id)
+    const localRules = ruleKeys.filter((key) => declared[key].has(id));
+    const guarded = shared.has(id)
       ? "Provided globally"
-      : builtin.has(id) || ext?.protected
+      : builtin.has(id) || global.has(id) || ext?.protected
         ? "Protected by VS Code"
         : ext?.origin === "manual"
           ? "Local installation"
@@ -124,11 +178,15 @@ export function extensionRows(
       .get(id)
       ?.map(({ kind, parent }) => (kind === "dependency" ? "Required by " : "Member of ") + parent);
     const origin =
-      via?.join(", ") || (!own && input.sources[id] ? "From " + input.sources[id] : "");
-    const row: ExtensionRow = { id, origin, group: "Unmanaged", status: "", local: own };
+      via?.join(", ") ||
+      (!localRules.length && input.sources[id] ? "From " + input.sources[id] : "");
+    const row: ExtensionRow = { id, origin, group: "Unmanaged", status: "" };
+    const problem = required.contradictions.get(id) ?? required.problems.get(id);
     if (guarded) {
       row.group = "Protected";
       row.origin = guarded;
+      for (const rule of localRules)
+        protectedRules.push(describeRule(id, rule, guarded, !!problem || localRules.length > 1));
     } else if (ignore.has(id)) row.group = "Ignore";
     else if (remove.has(id)) {
       row.group = "Remove";
@@ -140,7 +198,6 @@ export function extensionRows(
       row.group = pending ? "Awaiting checks" : "Extra";
       row.status = pending ? "Pending" : "Extra";
     }
-    const problem = required.contradictions.get(id) ?? required.problems.get(id);
     if (problem) {
       if (row.group === "Awaiting checks" || row.group === "Extra") row.group = "Remove";
       row.status = "Blocked";
@@ -150,6 +207,7 @@ export function extensionRows(
   }
   return {
     rows,
+    protectedRules,
     missing: rows.filter((r) => r.status === "Missing").length,
     removing: rows.filter((r) => r.status === "Extra" || r.status === "To remove").length,
     differences: rows.filter((r) => r.status).length,

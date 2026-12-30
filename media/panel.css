@@ -415,13 +415,11 @@ button.primary:hover:not(:disabled) {
   margin-top: 16px;
 }
 .stop-row {
-  gap: 15px;
+  display: flex;
+  justify-content: flex-end;
 }
-.stop-row .grow {
-  flex-basis: min(100%, 350px);
-}
-.stop-row .note {
-  margin-bottom: 0;
+.stop-target > button:disabled {
+  pointer-events: none;
 }
 .stop-button:not(:disabled) {
   color: var(--vscode-errorForeground, light-dark(#af2929, #ffa498));
@@ -539,8 +537,15 @@ summary .glyph {
   height: 14px;
   color: var(--subtle);
 }
-details[open] > summary .glyph {
+details[open] > summary > .glyph:first-child {
   transform: rotate(90deg);
+}
+summary .group-info {
+  font-size: 14px;
+  cursor: help;
+}
+summary .group-info:hover {
+  color: var(--highlight);
 }
 .change {
   margin-block: 12px;
@@ -1510,6 +1515,21 @@ main > .heading .filter {
 .extension-rule .extension:hover {
   background: transparent;
 }
+.protected-rule {
+  padding-left: 34px;
+}
+.protected-rule.covered .extension {
+  background: color-mix(in srgb, var(--subtle) 11%, transparent);
+  color: var(--subtle);
+  filter: grayscale(1);
+}
+.protected-rule.covered .extension:focus-visible {
+  filter: none;
+}
+.protected-rule .clear-rule {
+  white-space: nowrap;
+  flex: none;
+}
 .extension-rule .extension .grow {
   min-width: 0;
   flex-basis: 45%;
@@ -1607,6 +1627,9 @@ main > .heading .filter {
   }
 }
 @container (max-width: 735px) {
+  .protected-rule {
+    padding-left: 55px;
+  }
   .section-saves:has(button + button) .tool-label {
     display: none;
   }
@@ -1681,6 +1704,16 @@ main > .heading .filter {
   }
 }
 @container (max-width:500px) {
+  .protected-rule {
+    padding: 4px 0 8px;
+    flex-wrap: wrap;
+  }
+  .protected-rule .extension {
+    flex-basis: 100%;
+  }
+  .protected-rule .clear-rule {
+    margin-left: 46px;
+  }
   .section-actions .tool-label {
     display: none;
   }

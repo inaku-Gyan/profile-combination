@@ -48,16 +48,16 @@ An explicit source relationship with Default works with independent resources. I
 
 ## Stop managing a profile
 
-Open the profile’s **Metadata** tab, scroll to **Stop managing this profile** and click **Stop managing…**. Review the warning and click **Stop managing** to confirm. **Cancel** or **Esc** closes the warning without saving. After confirmation, the same profile stays open under **Unmanaged**.
+Open the profile’s **Metadata** tab and scroll below the inheritance tree. Click **Stop managing…** on the right. Review the warning and click **Stop managing** to confirm. **Cancel** or **Esc** closes the warning without saving. After confirmation, the same profile stays open under **Unmanaged**.
 
 ![Work’s confirmation explains what will be removed and what will stay.](images/stop-managing.png)
 
 **This cannot be undone.** The manager removes the top-level `profileCombination.*` controls, including unknown controls and spelling variants, and clears the profile’s local source bindings. It preserves the legacy `profileCombination.state` field for manual cleanup. The profile, its ordinary settings (including applied values), comments, nested keys and installed extensions stay in place. Other profiles are unchanged.
 
-If **Stop managing…** is unavailable, check the message beside it.
+If **Stop managing…** is disabled, hover over the button to see the reasons.
 
 - Save or discard edits on each listed tab and resolve pending edits in the settings file.
-- If [other profiles use this one as a source](images/source-in-use.png), open each listed profile, remove that source and select **Save metadata**. Return to the original profile to try again.
+- If [another profile uses this one as a source](images/source-in-use.png), open it from the tree or sidebar, remove the source and select **Save metadata**. Repeat for each profile named in the tooltip, then return to the original profile.
 - Fix malformed JSONC, duplicate keys or ambiguous profile names and IDs, then refresh. The manager must be able to verify which profiles depend on this one.
 
 You can stop managing a root, a target or a **Rules only** profile even if its rules are invalid. If the tabs are unavailable, look at the bottom of the profile details. Default and profiles that [share resources with Default](#profiles-that-share-resources-with-default) have no **Stop managing** action.
@@ -72,13 +72,15 @@ Switching profiles in VS Code can restart the extension host. If an old manager 
 
 Ordinary targets have three tabs. A dot **on a tab** marks unsaved changes. Saving or discarding one tab preserves the other drafts, including incomplete JSON.
 
-- **Metadata** controls the custom ID, root role and [ordered sources](#names-ids-and-order). Use **Save metadata** after changing a source or its resource switches, then [check the tree](#trace-inheritance-paths) at the bottom of the tab.
+- **Metadata** controls the custom ID, root role and [ordered sources](#names-ids-and-order). Use **Save metadata** after changing a source or its resource switches, then [check the tree](#trace-inheritance-paths) below **Sources**.
 - **Settings** contains a JSONC object for local overrides and two arrays for ignored paths and removal rules. **Save settings** changes the definition only. Delete a local override to follow a source again.
 - **Extensions** shows current requirements and actual installations together. [Edit extension rules](#edit-extension-rules) and save them separately from installing or removing tools.
 
 Save or discard the metadata and the current tab’s edits before syncing. For example, a draft extension rule can stay open while you apply settings. Handle pending edits before refreshing or switching profiles.
 
-Default and ordinary roots supply their current eligible settings and Marketplace extensions. Use VS Code to edit their contents. The manager lets you edit **Ignore** in either resource tab and apply to downstream profiles. An ordinary root also has **Metadata**. Default has a fixed identity and a dedicated **Global rules** tab.
+**Default** always refers to VS Code’s built-in profile. Choosing Work [for new windows](https://code.visualstudio.com/docs/configure/profiles#open-a-new-window-with-a-profile) leaves inheritance links and Default’s **Global rules** unchanged.
+
+Default and ordinary roots supply their current eligible settings and Marketplace extensions. Use VS Code to edit their contents. The manager lets you edit **Ignore** in either resource tab and apply to downstream profiles. An ordinary root also has **Metadata**.
 
 ### Edit global rules
 
@@ -135,9 +137,9 @@ Import always changes only this target’s rules. It leaves actual settings, ext
 
 ### Edit extension rules
 
-The status beside **Extensions** covers the whole profile. Both toolbar rows stay visible as you scroll. Use the search field and **Differences** on the right to narrow the list. In a narrow window, look for the funnel icon and the difference count.
+The status beside **Extensions** covers the selected profile. **Up to date** can appear while a downstream profile still needs an update. Hover over the info icon beside a group’s count to see what it means, even when the group is collapsed. Both toolbar rows stay visible as you scroll. Use the search field and **Differences** on the right to narrow the list. In a narrow window, look for the funnel icon and the difference count.
 
-1. Hover over an extension or a group heading to reveal its checkbox. You can also press Tab to focus a checkbox and Space to toggle it. On devices without hover, checkboxes stay visible. Selecting one extension reveals all available checkboxes across groups. A group checkbox selects or clears all matching rows in that group. A dash means some are selected. Click an extension’s name or icon to open its details.
+1. Hover over an editable extension or group heading to reveal its checkbox. You can also press Tab to focus a checkbox and Space to toggle it. On devices without hover, checkboxes stay visible. Selecting one extension reveals all available checkboxes across groups. A group checkbox selects or clears matching editable rows in that group. A dash means some are selected. Click an extension’s name or icon to open its details.
 2. Choose **Move to** on the left above the list and select **Install**, **Remove**, **Ignore** or **Clear local rules**. The menu shows how many rules each action will change. For example, if two of five selected extensions already have an explicit install rule, **Install (3)** adds the other three. Clearing a rule lets sources and actual installations determine the group again.
 3. Review the draft and choose **Save rules**. Moving clears the selection and keeps your filters and reading position. Saving rules leaves installed extensions unchanged.
 
@@ -153,11 +155,21 @@ Use **Add by ID** to enter a `publisher.extension` ID, including one that is mis
 | **Ignore**  | Keep the local state, including an absent extension.                                       |
 | **Extra**   | The managed installation has no remaining requirement. Applying removes it.                |
 
-Dependencies and pack members appear with the tool that brings them in. Choosing **Install** for a dependency gives it its own requirement, even if it already appears under **Install**. **Awaiting checks** holds possible extras while a missing package could still require them. You can select these rows. The **Protected** list is read-only and includes globally provided and manually installed extensions. Clearing an inactive local rule leaves the protected installation untouched.
+Dependencies and pack members appear with the tool that brings them in. Choosing **Install** for a dependency gives it its own requirement, even if it already appears under **Install**. **Awaiting checks** holds possible extras while a missing package could still require them. You can select these rows.
 
 ![Work’s Extensions tab with Python Debugger and Data Viewer checked in different groups. The toolbar shows Move to (2).](images/profile-extensions.png)
 
 **Apply** covers the full managed extension list for every target in scope, including unchecked rows and those hidden by filters or collapsed groups. When applying only to the selected target, the manager runs [installation and removal checks](#extension-requirements) and immediately installs or uninstalls tools when safe. **There is no second prompt for a single target.** If the scope includes downstream profiles, review the changes and confirm once. Settings stay unchanged.
+
+### Why an extension appears twice
+
+Suppose Work requires Data Viewer and VS Code also provides it to all profiles. Search for its ID with **Differences** off. **Protected** shows why Apply leaves it alone. **Install** shows Work’s rule in gray. You have one extension and a saved rule that can take effect again if sharing stops.
+
+![Data Viewer appears under Install with a gray background and under Protected as provided globally.](images/protected-rule.png)
+
+Hover over the rule for details. A local **Ignore** rule also appears in gray when VS Code shares the extension or **Global rules** already ignore it. Other protected entries, such as local VSIX installations, show their own reason. A request to remove a globally shared extension is a conflict.
+
+Neither row can be selected for **Move to**. **Clear local rule** edits the draft. Choose **Discard** to restore the rule or **Save rules** to remove it from the definition. Saving leaves the installation alone and can change what downstream profiles inherit.
 
 ## Choose what to manage
 
@@ -239,7 +251,7 @@ Hover over a profile or use **Tab** to focus it. The tree highlights every path 
 
 For example, Review inherits from Python both directly and through Work. [Hovering over Work](images/inheritance-hover.png) highlights the path through Work and dims the direct link from Python to Review.
 
-At the bottom of **Metadata**, the tree shows only saved paths through the profile you’re viewing. Its card stays highlighted. Here, Work is open while **● Current** marks Review as the profile active in VS Code.
+In **Metadata**, the tree shows only saved paths through the profile you’re viewing. Its card stays highlighted. Here, Work is open while **● Current** marks Review as the profile active in VS Code.
 
 ![Work’s tree shows Default and Python feeding Work, then Work feeding Review. The direct link from Python to Review is absent.](images/profile-paths.png)
 

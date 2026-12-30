@@ -5,6 +5,8 @@ import {
   details,
   div,
   el,
+  explain,
+  groupInfo,
   icon,
   note,
   profileIcon,
@@ -13,12 +15,40 @@ import {
   rememberExpansion,
 } from "./dom.js";
 import type { Drafts } from "./drafts.js";
-import { groups, moveRules, ruleKeys, type Rule, type extensionRows } from "./extensionRows.js";
+import {
+  groups,
+  moveRules,
+  ruleKeys,
+  type ProtectedRule,
+  type Rule,
+  type extensionRows,
+} from "./extensionRows.js";
 import { groupSelection, moveMenu, ruleLabels } from "./extensionSelection.js";
 import type { extensionBrowser } from "./extensions.js";
 
 type Entries = ReturnType<typeof extensionRows>;
 type Profile = View["profiles"][number];
+
+const groupHelp = {
+  Inherit:
+    "A source supplies these extensions. Move one to Install to keep it even if the source drops it.",
+  Install:
+    "This profile requires these extensions locally, including dependencies and pack members. Apply installs missing requirements.",
+  Remove: "Block these extensions from being inherited. Apply uninstalls managed copies when safe.",
+  Ignore:
+    "Leave each extension installed or absent as it is. This profile’s own copy won’t supply it to other profiles.",
+  Extra:
+    "These installed extensions have no remaining requirement. Apply removes them. Choose Install or Ignore to keep them.",
+  "Awaiting checks":
+    "Apply checks whether other extensions still need these installations before deciding what to remove.",
+  Unmanaged:
+    "These installations are outside extension management. Adding an extension source or an install or remove rule puts the whole category in scope.",
+  Installed:
+    "This root supplies these installed Marketplace extensions to profiles that inherit its extensions.",
+  Protected:
+    "Apply leaves these extensions alone. Check each row for the reason. Local rules appear in their own groups.",
+};
+
 function option(label: string, value: string) {
   const node = el("option", "", label);
   node.value = value;
@@ -37,7 +67,7 @@ export function extensionEditor(
   const root = p.builtin || p.config.root;
   editor.retainSelectable(entries.rows);
   const menu = moveMenu(editor, root, changed, filter);
-  const move = (id: string, rule: Rule | "clear") => {
+  const move = (id: string, rule: Rule) => {
     moveRules(editor.config.extensions, new Set([id]), rule);
     changed();
     const entry = document.querySelector<HTMLElement>('[data-extension="' + CSS.escape(id) + '"]');
@@ -96,6 +126,10 @@ export function extensionEditor(
   input.type = "search";
   input.placeholder = "Filter by name or ID";
   input.setAttribute("aria-label", "Filter extensions by name or ID");
+  explain(
+    input,
+    "Filter by name or ID. Hidden selections stay selected. Apply still covers all managed extensions in scope.",
+  );
   input.value = editor.search;
   const toggle = button(
     "",
@@ -111,6 +145,10 @@ export function extensionEditor(
     el("span", "tool-label", "Differences"),
     count(entries.differences),
   );
+  explain(
+    toggle,
+    "Show only differences for this profile. Filtering leaves the selection and Apply scope unchanged.",
+  );
   const tools = div(
     "line extension-tools",
     menu.actions,
@@ -124,32 +162,47 @@ export function extensionEditor(
   if (pending) counts.append(el("span", "muted", pending + " pending"));
   if (
     !entries.differences &&
+    !entries.protectedRules.some((item) => item.state === "conflict") &&
     !editor.dirty.has("extensions") &&
     p.scope.extensions &&
     !root &&
     !p.inventory.error
   )
-    counts.append(el("span", "muted", "Up to date"));
-  if (p.inventory.error && !p.problems.length && p.inventory.error !== p.blocked)
-    area.append(alertBox(p.inventory.error));
-  // Protected installations are read-only. A stale local declaration can
-  // still be cleared without changing ownership or touching an installation.
-  for (const row of entries.rows) {
-    if (row.group !== "Protected" || !row.local) continue;
-    const keys = ruleKeys.filter((key) => editor.config.extensions[key].includes(row.id));
-    area.append(
-      div(
-        "line inactive-rule",
-        el("code", "grow", row.id),
-        note("Inactive local rule · " + keys.join(", ")),
-        button(
-          "Clear local rule",
-          () => move(row.id, "clear"),
-          "",
-          "Clear local rule for " + row.id,
-        ),
+    counts.append(
+      explain(
+        el("span", "muted", "Up to date"),
+        "This profile has no managed extension changes. Downstream profiles may still need updates.",
       ),
     );
+  if (p.inventory.error && !p.problems.length && p.inventory.error !== p.blocked)
+    area.append(alertBox(p.inventory.error));
+  function protectedRule({ id, rule, reason, state, hint }: ProtectedRule) {
+    const info = div(
+      "line extension-info",
+      el("span", state === "conflict" ? "remove-status" : "muted", reason),
+    );
+    const entry = explain(browser.entry(id, info), hint);
+    entry.ariaLabel += " · Local " + rule + " rule";
+    const clear = button(
+      "Clear local rule",
+      () => {
+        const rules = editor.config.extensions;
+        rules[rule] = rules[rule].filter((key) => key !== id);
+        changed();
+        document
+          .querySelector<HTMLButtonElement>(".section-saves .primary")
+          ?.focus({ preventScroll: true });
+      },
+      "clear-rule",
+      "Clear local " + rule + " rule for " + id,
+    );
+    explain(
+      clear,
+      "Remove this rule from the draft. Saving may change downstream requirements without uninstalling the extension.",
+    );
+    const row = div("extension-rule protected-rule " + state, entry, clear);
+    row.dataset.localRule = id;
+    return row;
   }
   const list = div("groups");
   function filter() {
@@ -160,6 +213,9 @@ export function extensionEditor(
     const matches = entries.rows.filter(
       (row) => (!editor.differences || row.status) && browser.matches(row.id, query),
     );
+    const declarations = editor.differences
+      ? []
+      : entries.protectedRules.filter((item) => browser.matches(item.id, query));
     const update = () => {
       // A filter can hide every selected row while selection is still active.
       list.classList.toggle("has-selection", editor.selectedExtensions.size > 0);
@@ -173,8 +229,10 @@ export function extensionEditor(
     list.replaceChildren();
     for (const group of groups) {
       const rows = matches.filter((r) => r.group === group);
+      const rules = declarations.filter((item) => ruleLabels[item.rule] === group);
+      const size = rows.length + rules.length;
       if (
-        !rows.length &&
+        !size &&
         (filtered || root || !["Inherit", "Install", "Remove", "Ignore", "Extra"].includes(group))
       )
         continue;
@@ -182,11 +240,12 @@ export function extensionEditor(
       const section = details(
         JSON.stringify([p.id, group, filtered]),
         name,
-        rows.length,
-        rows.length > 0 && (filtered || group !== "Protected"),
+        size,
+        size > 0 && (filtered || group !== "Protected"),
       );
       section.classList.add("extension-group");
       const summary = section.querySelector("summary")!;
+      groupInfo(summary, groupHelp[name]);
       const selection =
         group !== "Protected"
           ? groupSelection(name, rows, editor.selectedExtensions, update)
@@ -198,7 +257,7 @@ export function extensionEditor(
       if (removing) summary.append(el("small", "count-removing", removing + " to remove"));
       // A draft move can temporarily empty a group. Keep its expansion
       // preference for when the user discards or moves an extension back.
-      if (!rows.length) {
+      if (!size) {
         section.ontoggle = null;
         section.open = false;
       }
@@ -231,6 +290,7 @@ export function extensionEditor(
         if (selection) row.prepend(el("label", "check extension-check", selection.items.get(id)!));
         section.append(row);
       }
+      for (const item of rules) section.append(protectedRule(item));
       list.append(section);
     }
     if (!matches.length)

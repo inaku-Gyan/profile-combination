@@ -13,6 +13,8 @@ import {
   el,
   div,
   text,
+  explain,
+  groupInfo,
   note,
   alertBox,
   toast,
@@ -234,7 +236,22 @@ function sidebar() {
 }
 
 function profileTitle(p: Candidate | Profile) {
-  const heading = div("line profile-title", el("h2", "", p.name), tag(roleLabel(p)));
+  const role = roleLabel(p);
+  const badge = explain(
+    tag(role),
+    {
+      "Built-in":
+        "Default can supply settings and extensions. Its global rules apply to all managed profiles.",
+      Root: "This profile supplies its current settings and extensions without inheriting from another profile.",
+      Target:
+        "This profile can inherit from sources and supply other profiles. Each resource is managed separately.",
+      "Rules only":
+        "Apply skips this profile. In Metadata, add a source or select Read-only root to include it in the inheritance tree.",
+      Unmanaged: "Choose a role to start managing this profile.",
+      Shared: "Give this profile independent settings and extensions in VS Code to manage it here.",
+    }[role],
+  );
+  const heading = div("line profile-title", el("h2", "", p.name), badge);
   heading.dataset.profileLabel = p.id;
   if (p.shared || p.sharedExtensions) return div("line heading", heading);
   const open = cleanOnly(action("json", "Open JSON", () => inspect("json", p.id)));
@@ -319,6 +336,13 @@ function globalRules(p: Profile, kind: "settings" | "extensions") {
   const items = state.globalIgnore[kind];
   const rules = kind === "settings" ? Object.keys(state.mergeRules) : [];
   const panel = details("shared-" + p.id + kind, "Global rules", items.length + rules.length);
+  groupInfo(
+    panel.querySelector("summary")!,
+    (kind === "settings"
+      ? "The settings ignore list and merge rules"
+      : "The extension ignore rules") +
+      " in Default apply to every managed profile, even without a source link to Default.",
+  );
   const edit = button("Edit global rules", () => {
     if (p.builtin) document.getElementById("section-global")?.click();
     else select(base, "global");
@@ -364,6 +388,12 @@ function tree(profile?: Profile) {
 
 function manage(p: Profile) {
   const panel = el("main", "profile-page", profileTitle(p));
+  if (p.builtin)
+    panel.append(
+      note(
+        "Default is VS Code’s built-in profile. Choosing another profile for new windows leaves Default and its inheritance links unchanged.",
+      ),
+    );
   for (const problem of [...p.problems, ...p.ruleIssues]) panel.append(alertBox(problem));
   if (p.blocked && !p.ruleIssues.length && !p.problems.length) {
     panel.append(alertBox(p.blocked));
@@ -379,7 +409,7 @@ function manage(p: Profile) {
   const writable = !p.problems.length;
   const stop =
     !writable || editor.tab === "metadata"
-      ? stopManagement(p, state.profiles, editor, select, () =>
+      ? stopManagement(p, state.profiles, editor, () =>
           send("unmanage", { id: p.id, confirmed: true }),
         )
       : undefined;
@@ -406,8 +436,8 @@ function manage(p: Profile) {
     if (dirty()) panel.append(button("Discard unsaved changes", discard));
     panel.append(extensions.inventory(p, state.globalExtensions));
   }
-  if (stop) panel.append(stop.area);
   if (writable && editor.tab === "metadata") panel.append(tree(p));
+  if (stop) panel.append(stop.area);
   if (writable && (editor.tab === "settings" || editor.tab === "extensions"))
     panel.append(globalRules(p, editor.tab));
   return panel;
@@ -589,7 +619,10 @@ function header() {
       ),
       div(
         "tools",
-        action("validate", "Validate", () => inspect("validate"), "", "Validate Configuration"),
+        explain(
+          action("validate", "Validate", () => inspect("validate"), "", "Validate Configuration"),
+          "Check configuration across all managed profiles. See Problems and the Profile Combination output for details.",
+        ),
         ...(mode === "apply" ? [button("Back to profile", backToProfile)] : []),
         cleanOnly(action("refresh", "", () => send("refresh", { mode }), "refresh", "Refresh")),
       ),

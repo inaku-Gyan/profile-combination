@@ -1,5 +1,5 @@
 import type { View } from "../review.js";
-import { alertBox, button, div, el, note, profileIcon } from "./dom.js";
+import { button, div, el, explain, note, profileIcon } from "./dom.js";
 import { labels, sections, type Drafts } from "./drafts.js";
 
 type Profile = View["profiles"][number];
@@ -14,7 +14,6 @@ export function stopManagement(
   p: Profile,
   profiles: Profile[],
   editor: Drafts,
-  select: (p: Profile) => void,
   confirm: () => void,
 ) {
   const status = p.unmanage;
@@ -24,43 +23,28 @@ export function stopManagement(
   area.setAttribute("aria-label", "Stop managing this profile");
   const trigger = button("Stop managing…", review, "stop-button");
   trigger.prepend(profileIcon("circle-slash"));
-  const dependents = profiles.filter((other) => status.dependents.includes(other.id));
+  // The wrapper receives the native hover even when its button is disabled.
+  const target = el("span", "stop-target", trigger);
+  const row = div("stop-row", target);
+  const dependents = profiles
+    .filter((other) => status.dependents.includes(other.id))
+    .map((other) => other.name);
   const { problem } = status;
   function update() {
     const changed = sections.filter((key) => editor.dirty.has(key)).map((key) => labels[key]);
-    trigger.disabled = !!(changed.length || dependents.length || problem);
-    const description = div("grow", el("h3", "", "Stop managing this profile"));
-    if (!trigger.disabled)
-      description.append(
-        note("Remove the definition. Keep your settings and installed extensions."),
-      );
-    area.replaceChildren(div("line stop-row", description, trigger));
-    if (changed.length)
-      area.append(
-        alertBox(
-          "Save or discard changes in " +
-            new Intl.ListFormat("en").format(changed) +
-            " before you stop managing this profile.",
-        ),
-      );
-    if (problem) area.append(alertBox(problem));
-    if (dependents.length) {
-      const links = div("tools");
-      for (const user of dependents) {
-        const link = button(user.name, () => select(user), "", "Open profile · " + user.name);
-        link.prepend(profileIcon(user.icon));
-        link.disabled = !!changed.length;
-        links.append(link);
-      }
-      area.append(
-        div(
-          "alert",
-          el("strong", "", "Other profiles use " + p.name + " as a source"),
-          note("Remove this source from the following profiles before you stop managing it."),
-          links,
-        ),
-      );
-    }
+    const reasons: string[] = [];
+    const names = new Intl.ListFormat("en");
+    if (changed.length) reasons.push("Save or discard changes in " + names.format(changed) + ".");
+    if (problem) reasons.push(problem);
+    if (dependents.length)
+      reasons.push("Remove " + p.name + " as a source from " + names.format(dependents) + ".");
+    trigger.disabled = reasons.length > 0;
+    const message = trigger.disabled
+      ? reasons.join("\n")
+      : "Remove this profile’s rules and source bindings. Keep the profile, settings and installed extensions.";
+    explain(trigger, message);
+    target.title = message;
+    area.replaceChildren(row);
   }
   function cancel() {
     update();

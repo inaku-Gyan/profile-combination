@@ -1,4 +1,4 @@
-import { button, div, el, profileIcon, readingPosition, toast } from "./dom.js";
+import { button, div, el, explain, profileIcon, readingPosition, toast } from "./dom.js";
 import type { Drafts } from "./drafts.js";
 import { moveRules, ruleMoves, type ExtensionRow, type Rule } from "./extensionRows.js";
 
@@ -85,10 +85,15 @@ export function moveMenu(editor: Drafts, root: boolean, changed: () => void, fil
     hidden.textContent = excluded ? excluded + " hidden" : "";
     clear.hidden = !total;
     menu.disabled = !moves.size;
-    menu.title = total
-      ? total + " selected" + (excluded ? " · " + hidden.textContent : "")
-      : "Select extensions to move";
-    menu.setAttribute("aria-description", menu.title);
+    explain(
+      menu,
+      total
+        ? total +
+            " selected" +
+            (excluded ? " · " + hidden.textContent : "") +
+            ". Edit rules for all selected extensions, including hidden rows. Save the rules to keep your changes."
+        : "Select extensions to edit their rules together. Checkboxes only control Move to. Apply covers the full managed list.",
+    );
     const caption = el("option", "", total ? "Move to (" + total + ")" : "Move to");
     caption.value = "";
     caption.disabled = true;

@@ -16,6 +16,12 @@ export const text = (v: string) => el("span", "", v);
 export const note = (v: string) => div("note", v);
 export const alertBox = (v: string) => div("alert", v);
 export const tag = (v: string) => el("span", "tag", v);
+export function explain<T extends HTMLElement>(node: T, message: string) {
+  node.title = message;
+  const control = node instanceof HTMLLabelElement ? (node.control ?? node) : node;
+  control.setAttribute("aria-description", message);
+  return node;
+}
 export function button(label: string, run: () => void, cls = "", title = label) {
   const b = el("button", cls, label);
   b.type = "button";
@@ -104,6 +110,15 @@ export function profileIcon(id: string | undefined) {
   const node = el("span", "glyph profile-icon", profileGlyph(id));
   node.setAttribute("aria-hidden", "true");
   return node;
+}
+
+export function groupInfo(summary: HTMLElement, message: string) {
+  const info = profileIcon("info");
+  info.classList.add("group-info");
+  info.title = message;
+  info.onclick = (event) => event.preventDefault();
+  summary.setAttribute("aria-description", message);
+  summary.append(info);
 }
 
 export function action(

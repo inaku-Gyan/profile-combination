@@ -12,7 +12,7 @@ const ui = { confirm: async () => false, open: async () => {} };
 const work = (view: View) => view.profiles.find((p) => p.name === "Work")!;
 const inventory = (view: View) => {
   const p = work(view);
-  return extensionRows(p.inventory, view.provided, p.config.extensions, p.scope.extensions);
+  return extensionRows(p.inventory, view, p.config.extensions, p.scope.extensions);
 };
 test("source choices track the metadata draft without selecting a default or changing saved sources", async () => {
   const f = await fixture({
@@ -235,6 +235,68 @@ test("global, manual and unmanaged installations do not count as removals", asyn
   editor.selectedExtensions = new Set(["dev.local", "dev.all", "dev.vsix", "dev.gone"]);
   editor.retainSelectable(result.rows);
   expect([...editor.selectedExtensions]).toEqual(["dev.local"]);
+});
+test("global coverage leaves one protected installation and a separate local rule until sharing ends", async () => {
+  const f = await fixture({
+    Default: { "profileCombination.global.extensions": { ignore: ["dev.skip"] } },
+    Work: { ...sources(), [ext]: { install: ["dev.tool"], ignore: ["dev.all", "dev.skip"] } },
+  });
+  await f.installed("Default", ["dev.tool", "dev.all"], true);
+  const view = (await Session.start(f.env)).view();
+  const result = inventory(view);
+  expect(result.rows.map((row) => row.group)).toEqual(["Protected", "Protected", "Protected"]);
+  expect(result.protectedRules).toMatchObject([
+    { id: "dev.tool", rule: "install", state: "covered", reason: "Provided globally" },
+    { id: "dev.all", rule: "ignore", state: "covered", reason: "Provided globally" },
+    { id: "dev.skip", rule: "ignore", state: "covered", reason: "Ignored globally" },
+  ]);
+  expect(result).toMatchObject({ differences: 0, missing: 0, removing: 0 });
+  const editor = new Drafts();
+  editor.selectedExtensions = new Set(["dev.all", "dev.skip", "dev.tool"]);
+  editor.retainSelectable(result.rows);
+  expect(editor.selectedExtensions.size).toBe(0);
+  moveRules(work(view).config.extensions, new Set(["dev.tool"]), "clear");
+  expect(inventory(view).protectedRules).toHaveLength(2);
+  expect(inventory(view).rows).toContainEqual(
+    expect.objectContaining({ id: "dev.tool", group: "Protected" }),
+  );
+  await f.installed("Default", []);
+  await f.put("Default", {});
+  const resumed = inventory((await Session.start(f.env)).view());
+  expect(resumed.protectedRules).toEqual([]);
+  expect(resumed.rows).toMatchObject([
+    { id: "dev.tool", group: "Install", status: "Missing" },
+    { id: "dev.all", group: "Ignore" },
+    { id: "dev.skip", group: "Ignore" },
+  ]);
+});
+test("shared removals, ignored requirements, manual installs and built-ins are not global duplicates", async () => {
+  const f = await fixture({
+    Default: { "profileCombination.global.extensions": { ignore: ["dev.skip"] } },
+    Work: {
+      ...sources(),
+      [ext]: { install: ["dev.skip", "dev.local", "dev.builtin"], remove: ["dev.all"] },
+    },
+  });
+  await f.installed("Default", ["dev.all", "dev.builtin"]);
+  await f.installed("Work", ["dev.local"]);
+  const shared = join(f.extensions, "extensions.json");
+  const entries = JSON.parse(await readFile(shared, "utf8"));
+  entries[0].metadata.isApplicationScoped = true;
+  entries[1].metadata.isBuiltin = true;
+  await writeFile(shared, JSON.stringify(entries));
+  const manual = join(f.profile("Work"), "extensions.json");
+  const local = JSON.parse(await readFile(manual, "utf8"));
+  local[0].metadata.source = "vsix";
+  await writeFile(manual, JSON.stringify(local));
+  const view = (await Session.start(f.env)).view();
+  expect(inventory(view).protectedRules).toMatchObject([
+    { id: "dev.skip", state: "conflict" },
+    { id: "dev.local", state: "protected", reason: "Local installation" },
+    { id: "dev.builtin", state: "protected", reason: "Protected by VS Code" },
+    { id: "dev.all", state: "conflict" },
+  ]);
+  expect(work(view).ruleIssues).toHaveLength(2);
 });
 test("mixed selections change only the counted IDs and preserve existing rule order", () => {
   const rules = {

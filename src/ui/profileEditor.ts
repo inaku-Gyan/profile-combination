@@ -1,5 +1,17 @@
 import type { View } from "../review.js";
-import { alertBox, button, checkbox, count, div, el, icon, note, profileIcon, tag } from "./dom.js";
+import {
+  alertBox,
+  button,
+  checkbox,
+  count,
+  div,
+  el,
+  explain,
+  icon,
+  note,
+  profileIcon,
+  tag,
+} from "./dom.js";
 import { labels, tabsFor, type Drafts } from "./drafts.js";
 import { jsonEditor, mergeExample } from "./jsonEditor.js";
 import type { Field } from "../jsonFields.js";
@@ -38,7 +50,7 @@ export function profileEditor(
   const review = state.settingsReview?.id === p.id ? state.settingsReview : undefined;
   const entries = extensionRows(
     p.inventory,
-    state.provided,
+    state,
     draft.extensions,
     !root &&
       (p.config.sources.some((s) => s.extensions) ||
@@ -161,6 +173,17 @@ export function profileEditor(
       dirty ? "primary" : "",
     );
     saveButton.disabled = !dirty;
+    explain(
+      saveButton,
+      {
+        metadata:
+          "Save this profile’s ID, role and sources. Apply settings and extensions separately.",
+        settings: "Save this profile’s settings rules. Use Apply to update the actual settings.",
+        extensions:
+          "Save this profile’s extension rules. Use Apply to install or remove extensions.",
+        global: "Save rules for all managed profiles. Apply changes separately.",
+      }[tab],
+    );
     const saves = div("section-saves", saveButton);
     if (dirty)
       saves.prepend(
@@ -184,17 +207,29 @@ export function profileEditor(
     if (tab === "settings" && !root) {
       const validate = tool("Validate", "check", () => send("validateSettings", { id: p.id }));
       validate.disabled = !canEdit;
+      explain(
+        validate,
+        "Compare this profile’s current settings with its saved rules and sources without changing them.",
+      );
       actions.append(validate);
     }
     if (extensionUI) {
-      actions.append(
-        tool(editor.adding ? "Cancel" : "Add by ID", editor.adding ? "close" : "add", () => {
+      const add = tool(
+        editor.adding ? "Cancel" : "Add by ID",
+        editor.adding ? "close" : "add",
+        () => {
           if (editor.adding) editor.cancelAdd();
           else editor.adding = true;
           render();
           if (editor.adding) document.getElementById("extension-id")?.focus();
-        }),
+        },
       );
+      if (!editor.adding)
+        explain(
+          add,
+          "Add a rule using a publisher.extension ID, even for a missing extension. Adding a rule leaves installations unchanged.",
+        );
+      actions.append(add);
     }
     const action = resource === "settings" ? "applySettings" : "applyExtensions";
     const run = () =>
@@ -209,18 +244,29 @@ export function profileEditor(
       primary,
     );
     apply.disabled = !ready || !effects.branch;
-    apply.title = root
-      ? "Apply " + resource + " to downstream profiles"
-      : "Apply " +
-        resource +
-        (effects.downstream ? " to this profile and downstream profiles" : " to this profile");
-    apply.setAttribute("aria-description", apply.title);
+    const single =
+      resource === "extensions"
+        ? "Apply to this profile only. After checks, install missing requirements and remove extras without another prompt. Includes hidden and unchecked rows."
+        : "Review the settings diff for this profile. Confirm to replace managed settings with the saved definition.";
+    const scope = root ? "downstream profiles" : "this profile and downstream profiles";
+    if (root && !effects.downstream)
+      explain(apply, "No downstream profiles inherit " + resource + " from this root.");
+    else if (effects.downstream)
+      explain(
+        apply,
+        `Review ${resource} changes for ${scope} before applying.` +
+          (resource === "extensions" ? " Includes hidden and unchecked rows." : ""),
+      );
+    else explain(apply, single);
     if (!root && effects.downstream) {
       const toggle = el("button", "apply-toggle " + primary, profileIcon("chevron-down"));
       toggle.type = "button";
       toggle.setAttribute("aria-label", "Apply options");
       toggle.setAttribute("aria-haspopup", "menu");
-      toggle.title = "Apply options";
+      explain(
+        toggle,
+        "Choose whether to update this profile alone or include downstream profiles.",
+      );
       toggle.disabled = !ready || (!effects.branch && !effects.current);
       const menu = div("source-menu apply-menu");
       menu.setAttribute("role", "menu");
@@ -236,6 +282,7 @@ export function profileEditor(
         send(action, { id: p.id, onlyCurrent: true });
       });
       justHere.setAttribute("role", "menuitem");
+      explain(justHere, single);
       justHere.disabled = !canEdit || !effects.current;
       justHere.autofocus = true;
       toggle.onkeydown = (e) => {
@@ -255,8 +302,10 @@ export function profileEditor(
         send("importSettings", { id: p.id }),
       );
       importButton.disabled = !canEdit || !p.effects.importSettings;
-      importButton.title =
-        "Update this profile’s rules from all differences in its current settings";
+      explain(
+        importButton,
+        "Review all current settings differences and save them as this profile’s rules. Missing settings can block inheritance.",
+      );
       actions.append(importButton);
     }
     if (effects.problem) hint.textContent = effects.problem;
@@ -294,11 +343,17 @@ export function profileEditor(
     section.append(
       div(
         "line metadata-fields",
-        el("label", "line", "Custom ID", alias),
-        checkbox("Read-only root", draft.root, (v) => {
-          draft.root = v;
-          changed();
-        }),
+        explain(
+          el("label", "line", "Custom ID", alias),
+          "A unique ID lets other profiles refer to this source after a rename. Existing name references stay unchanged.",
+        ),
+        explain(
+          checkbox("Read-only root", draft.root, (v) => {
+            draft.root = v;
+            changed();
+          }),
+          "A root supplies its current settings and Marketplace extensions. Apply updates only its downstream profiles.",
+        ),
       ),
     );
     if (draft.root)
@@ -332,15 +387,17 @@ export function profileEditor(
         changed();
       },
     );
-    const info =
-      "A source, requirement or removal enables this category. With no source or positive requirements, a removal rule or explicit empty declaration clears all managed " +
-      tab +
-      " on apply.";
-    const hint = profileIcon("info");
-    hint.title = info;
-    keep.title = info;
-    keep.setAttribute("aria-description", info);
-    keep.append(hint);
+    explain(
+      keep,
+      "Keep managing " +
+        tab +
+        " when local rules are empty. With no " +
+        tab +
+        " source, an empty declaration or a removal rule alone clears all managed " +
+        tab +
+        " on Apply.",
+    );
+    keep.append(profileIcon("info"));
     section.append(keep);
     if (!p.config.sources.some((s) => s[tab])) {
       const warning = alertBox(
@@ -382,10 +439,19 @@ export function profileEditor(
       );
       for (const k of ["settings", "extensions"] as const) {
         row.append(
-          checkbox(k === "settings" ? "Settings" : "Extensions", s[k], (checked) => {
-            s[k] = checked;
-            change();
-          }),
+          explain(
+            checkbox(k === "settings" ? "Settings" : "Extensions", s[k], (checked) => {
+              s[k] = checked;
+              change();
+            }),
+            k === "settings"
+              ? "Inherit settings from " +
+                  label +
+                  ". Apply can replace local edits across all managed settings."
+              : "Inherit extension requirements from " +
+                  label +
+                  ". Apply can install missing extensions and remove managed extras.",
+          ),
         );
       }
       const up = button("↑", () => swap(i, -1), "icon", "Move " + label + " up");
@@ -420,7 +486,10 @@ export function profileEditor(
     list.prepend(
       div(
         "line sources-head",
-        el("h3", "", "Sources"),
+        explain(
+          el("h3", "", "Sources"),
+          "Choose settings, extensions or both for each source. Later sources take priority, then this profile’s own rules.",
+        ),
         el("span", "muted grow", "Later sources take priority."),
         ...menu,
       ),

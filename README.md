@@ -21,7 +21,7 @@ Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensi
 
 ## Inherit settings from Default
 
-**Default is an optional source.** Work can inherit its settings, its extensions or both. Applying from Default updates only profiles that inherit the selected resource. To set ignore lists or merge strategies for every managed profile, open [Default → Global rules](docs/user-guide.md#edit-global-rules).
+**Default is VS Code’s built-in profile and an optional source.** Choosing another profile for new windows leaves these links unchanged. Work can inherit Default’s settings, extensions or both. Applying from Default updates only profiles that inherit the selected resource. To set ignore lists or merge strategies for every managed profile, open [Default → Global rules](docs/user-guide.md#edit-global-rules).
 
 > **Check the scope before applying.** Apply updates the selected profile and all profiles that inherit that resource from it, including through intermediate profiles. It can replace local settings and remove extra Marketplace extensions. Use the arrow next to Apply to update just the selected target.
 
@@ -58,9 +58,9 @@ Under **Work → Open JSON**, look for `"editor.fontSize": 16` and `"editor.tabS
 
 ## Combine two sources
 
-To build the tree above, select an unmanaged **Python** profile, choose **Use as a root** and select **Start managing**. In Work, add Python as a second source with only **Extensions** checked. Select **Save metadata**. The tree at the bottom of **Metadata** highlights Work and shows both connections.
+To build the tree above, select an unmanaged **Python** profile, choose **Use as a root** and select **Start managing**. In Work, add Python as a second source with only **Extensions** checked. Select **Save metadata**. The tree below **Sources** highlights Work and shows both connections.
 
-In Work’s **Extensions** tab, hover over a row to reveal its checkbox. Select extensions across groups and choose **Move to** on the left above the list to change their rules together. Use **Add by ID** for a tool that’s missing from the list. Select **Save rules**.
+In Work’s **Extensions** tab, hover over a group’s info icon to see what Apply will do. Hover over an editable row to reveal its checkbox. Select extensions across groups and choose **Move to** on the left above the list to change their rules together. Use **Add by ID** for a missing tool. Select **Save rules**.
 
 **Apply** covers every managed extension in scope, including unchecked and filtered-out rows. For Work alone, it installs missing requirements and removes extras as soon as the checks pass, without a confirmation prompt. [Review the groups and protection rules](docs/user-guide.md#edit-extension-rules) before applying.
 
@@ -81,7 +81,7 @@ You can also edit Work’s user `settings.json` directly. This example adds a lo
 
 The `ignore` rule lets you toggle the minimap in Work without tracking the change. Each source switch controls only what that source contributes. Later explicit values take priority, and Work’s overrides win.
 
-To [stop managing a profile](docs/user-guide.md#stop-managing-a-profile), open **Metadata**, select **Stop managing…** above the tree and confirm. This clears the profile’s rules and local source bindings. Its current settings and installed extensions stay in place.
+To [stop managing a profile](docs/user-guide.md#stop-managing-a-profile), open **Metadata**, select **Stop managing…** below the tree and confirm. Hover over a disabled button to see what needs attention. This action clears the profile’s rules and local source bindings. Its current settings and installed extensions stay in place.
 
 - **Downstream preview** — Review [installs, dependency changes and removals](docs/user-guide.md#extension-requirements) while VS Code checks missing packages in a temporary folder. You can stop the checks and keep reading the preview.
 - **Scope** — A source or local declaration enables [strict management of that resource](docs/user-guide.md#choose-what-to-manage). With no extension source or install list, even a single `remove` rule requests removal of **every managed extension**.

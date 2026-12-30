@@ -1,6 +1,6 @@
 import type { Reference, Source } from "../config.js";
 import type { View } from "../review.js";
-import { button, div, el, profileIcon, tag } from "./dom.js";
+import { button, div, el, explain, profileIcon, tag } from "./dom.js";
 
 type Profile = View["profiles"][number];
 
@@ -43,10 +43,16 @@ export function sourceMenu(choices: ReturnType<typeof sourceChoices>, add: (s: S
   trigger.setAttribute("aria-haspopup", "menu");
   if (!choices.length) {
     trigger.disabled = true;
-    trigger.title = "No available sources";
-    trigger.setAttribute("aria-description", trigger.title);
+    explain(
+      trigger,
+      "No available sources. Use a managed root or target that is not already in this list.",
+    );
     return [trigger];
   }
+  explain(
+    trigger,
+    "Add a source with settings and extensions selected. Review both switches before saving.",
+  );
 
   const menu = div("source-menu");
   menu.popover = "auto";
