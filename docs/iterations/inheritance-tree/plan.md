@@ -2,10 +2,10 @@
 
 ## Iteration State
 
-- Phase: Implementation
+- Phase: Review
 - Status: Active
-- Current: 步骤 3 已验证，步骤 4 更新公开指引和执行集成验证。
-- Next: 更新英文说明与真实管理页截图，运行完整检查、宿主测试及打包。
+- Current: 步骤 1–4 已验证，进入复核。
+- Next: 核对设计、实际行为、仓库差异及记录独立性，确认后归档。
 - Constraint: 在 main 开发，按阶段本地提交。
 
 ## 步骤 1 · 路径选择（D7、D23、D24）
@@ -22,7 +22,7 @@
 
 ## 步骤 4 · 文档和集成验证（D3、D4、D21、D23、D24）
 
-待实施。更新英文 README、用户指南及受影响截图。检查文档链接，运行 `pnpm check`、`pnpm test`、隔离的 `pnpm test:extension` 和本地 `pnpm package`，记录结果。
+已验证。英文 README 和用户指南更新总览、悬停、局部路径及缩放说明。用打包页面和合成数据更新两张截图并新增悬停和局部路径示例，检查画布尺寸，确保完整展示。`pnpm check` 通过，`pnpm test` 通过 234 项，默认跳过 1 项联网测试，`pnpm test:extension` 在隔离的 VS Code 1.100.0 中通过 10 项。`pnpm package` 成功，VSIX 含 11 个文件，归档完整性、可执行资源、样式、图标、字体、声明和公开命令核对通过。73 处本地链接和锚点、19 张截图均通过检查。
 
 ## 复核与归档
 

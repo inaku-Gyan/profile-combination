@@ -11,7 +11,7 @@ Combine settings and Marketplace extensions from multiple VS Code profiles. Let 
 
 ![Work is the current profile. It inherits settings from Default and extensions from Python.](docs/images/inheritance-tree.png)
 
-**● Current** marks the profile this VS Code window is using. Here, Work stays current while the tree highlights Python, the last profile you viewed. Selecting a profile in the manager opens its details without switching the window’s profile.
+**● Current** marks the profile this VS Code window is using. Hover over a profile or focus it with the keyboard to [trace its sources and downstream targets](docs/user-guide.md#trace-inheritance-paths). Select a profile to open its details without switching the window’s profile.
 
 Requires desktop VS Code 1.100 or later. For a downloaded package, run **Extensions: Install from VSIX...** in the Command Palette. [Upgrading?](docs/user-guide.md#upgrade-an-older-configuration)
 
@@ -29,7 +29,7 @@ Suppose Default has `"editor.fontSize": 16`. Work will inherit all eligible sett
 2. Select **Work** under **Unmanaged**, choose **Use as a target**, then select **Start managing**. This saves an empty source list. Work’s current settings and extensions stay in place.
 3. In Work’s **Metadata** tab, click **Add source** and choose **Default** from the menu. In the new row, keep **Settings** checked, clear **Extensions** and select **Save metadata**.
 
-   ![Work inherits settings from Default. Each source has its own Settings and Extensions switches.](docs/images/profile-metadata.png)
+   ![Work’s Metadata tab shows the source switches and the saved path from Default to Work.](docs/images/profile-metadata.png)
 
 4. In **Settings**, enter `{ "editor.tabSize": 2 }` in **Setting overrides** and select **Save settings**. Saving a definition leaves Work’s current values unchanged.
 5. Choose **Validate** next to **Settings** to compare the current values with the saved definition. Choose **Apply…** to review Work’s settings in VS Code’s diff editor. Click the check mark in the editor title to confirm or close the diff to cancel.
@@ -54,7 +54,7 @@ Under **Work → Open JSON**, look for `"editor.fontSize": 16` and `"editor.tabS
 
 ## Combine two sources
 
-To build the tree above, select an unmanaged **Python** profile, choose **Use as a root** and select **Start managing**. In Work, add Python as a second source with only **Extensions** checked. Choose **Save metadata** and open **Inheritance tree** to verify both connections.
+To build the tree above, select an unmanaged **Python** profile, choose **Use as a root** and select **Start managing**. In Work, add Python as a second source with only **Extensions** checked. Select **Save metadata**. The tree at the bottom of **Metadata** highlights Work and shows both connections.
 
 In Work’s **Extensions** tab, hover over a row to reveal its checkbox. Select extensions across groups and choose **Move to** on the left above the list to change their rules together. Use **Add by ID** for a tool that’s missing from the list. Select **Save rules**.
 
@@ -77,7 +77,7 @@ You can also edit Work’s user `settings.json` directly. This example adds a lo
 
 The `ignore` rule lets you toggle the minimap in Work without tracking the change. Each source switch controls only what that source contributes. Later explicit values take priority, and Work’s overrides win.
 
-To [stop managing a profile](docs/user-guide.md#stop-managing-a-profile), open **Metadata**, select **Stop managing…** at the bottom and confirm. This clears the profile’s rules and local source bindings. Its current settings and installed extensions stay in place.
+To [stop managing a profile](docs/user-guide.md#stop-managing-a-profile), open **Metadata**, select **Stop managing…** above the tree and confirm. This clears the profile’s rules and local source bindings. Its current settings and installed extensions stay in place.
 
 - **Downstream preview** — Review [installs, dependency changes and removals](docs/user-guide.md#extension-requirements) while VS Code checks missing packages in a temporary folder. You can stop the checks and keep reading the preview.
 - **Scope** — A source or local declaration enables [strict management of that resource](docs/user-guide.md#choose-what-to-manage). With no extension source or install list, even a single `remove` rule requests removal of **every managed extension**.

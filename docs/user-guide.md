@@ -72,7 +72,7 @@ Switching profiles in VS Code can restart the extension host. If an old manager 
 
 Ordinary targets have three tabs. A dot **on a tab** marks unsaved changes. Saving or discarding one tab preserves the other drafts, including incomplete JSON.
 
-- **Metadata** controls the custom ID, root role and [ordered sources](#names-ids-and-order). Use **Save metadata** after changing a source or its resource switches.
+- **Metadata** controls the custom ID, root role and [ordered sources](#names-ids-and-order). Use **Save metadata** after changing a source or its resource switches, then [check the tree](#trace-inheritance-paths) at the bottom of the tab.
 - **Settings** contains a JSONC object for local overrides and two arrays for ignored paths and removal rules. **Save settings** changes the definition only. Delete a local override to follow a source again.
 - **Extensions** shows current requirements and actual installations together. [Edit extension rules](#edit-extension-rules) and save them separately from installing or removing tools.
 
@@ -231,9 +231,21 @@ List a source only once per target. Use distinct names even with IDs. If a sourc
 
 In **Metadata → Sources**, use the arrows to reorder sources, then select **Save metadata**. Later explicit values win, then the target’s local choices take priority. A shared ancestor contributes once per resource. For example, Frontend and Backend both inherit a font size of `14` from Base. Frontend sets `16` and Backend keeps following Base. A target that lists Frontend then Backend gets `16`.
 
+### Trace inheritance paths
+
 **Manage Profiles** opens on **Inheritance tree** with **All** selected. If the manager is already open, the command brings it back with your current view and edits intact. Close the tab and reopen it to start on the full tree again.
 
-Filter by **Settings** or **Extensions** to trace the saved relationships. The numbers show each target’s source order. Select a node to open its details. When you return to **Inheritance tree**, the node you visited is highlighted. If you change an icon or edit JSON outside the manager, select **Refresh**.
+Hover over a profile or use **Tab** to focus it. The tree highlights every path through that profile, from its original sources to its last downstream targets. Select a profile to open its details. Returning to the overview clears the selection.
+
+For example, Review inherits from Python both directly and through Work. [Hovering over Work](images/inheritance-hover.png) highlights the path through Work and dims the direct link from Python to Review.
+
+At the bottom of **Metadata**, the tree shows only saved paths through the profile you’re viewing. Its card stays highlighted. Here, Work is open while **● Current** marks Review as the profile active in VS Code.
+
+![Work’s tree shows Default and Python feeding Work, then Work feeding Review. The direct link from Python to Review is absent.](images/profile-paths.png)
+
+- Each tree has its own **All**, **Settings** and **Extensions** filters. The numbers keep each target’s original source order. If no links match in **Metadata**, the profile’s own card remains visible.
+- Drag the background, a line or its label to pan. Hold **Ctrl** and scroll to zoom at the pointer, or use **−** and **+**. Select the percentage to restore 100% and the initial position.
+- Choose **Save metadata** to update the paths after editing sources. Save or discard pending edits before opening another profile. If you change an icon or edit JSON outside the manager, select **Refresh**.
 
 ### Change a role or remove a source
 
