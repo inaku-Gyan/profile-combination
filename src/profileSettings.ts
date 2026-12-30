@@ -1,7 +1,8 @@
 import { preflight } from "./apply.js";
 import { check, parseSettings, prefix, type Document } from "./config.js";
 import { isDeepStrictEqual } from "node:util";
-import type { Direction } from "./merge.js";
+import { setting } from "./identifiers.js";
+import type { Decision, Direction } from "./merge.js";
 import { preview, type Batch } from "./plan.js";
 import type { Snapshot } from "./snapshot.js";
 import { groupSettings, showKey } from "./units.js";
@@ -22,19 +23,21 @@ export function settingsPlan(snap: Snapshot, id: string, mode: Direction) {
   return batch;
 }
 
+export function settingDiffers(row: Decision) {
+  return setting(row.key) && !isDeepStrictEqual(row.local, row.defined);
+}
+
 export function compareSettings(batch: Batch) {
   const plan = batch.plans[0]!;
   return {
     id: plan.item.p.id,
-    rows: plan.rows
-      .filter((row) => !isDeepStrictEqual(row.local, row.defined))
-      .map(({ key, local, defined, upstream }) => ({
-        key,
-        label: showKey(key),
-        local,
-        defined,
-        upstream,
-      })),
+    rows: plan.rows.filter(settingDiffers).map(({ key, local, defined, upstream }) => ({
+      key,
+      label: showKey(key),
+      local,
+      defined,
+      upstream,
+    })),
   };
 }
 export type SettingsReview = ReturnType<typeof compareSettings>;

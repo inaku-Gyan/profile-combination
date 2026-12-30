@@ -105,6 +105,10 @@ test("a verified required dependency cannot be removed even if also a pack membe
     extensionPack: ["org.dep"],
   });
   const report = await validate(f.env);
+  expect(report.incomplete).toBe(true);
+  expect(report.differences).toEqual([
+    { profile: "W", settings: 0, extensions: 0, pending: 0, unavailable: ["extensions"] },
+  ]);
   expect(report.findings).toEqual([
     expect.objectContaining({
       profile: "W",

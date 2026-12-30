@@ -20,13 +20,16 @@ import {
   type Source,
   type TextSpan,
 } from "./config.js";
-import { bindingKey, type Bindings } from "./graph.js";
-import { preview, groupedProblems } from "./plan.js";
+import { bindingKey, type Bindings, type Resource } from "./graph.js";
+import { preview, groupedProblems, type Batch, type Plan } from "./plan.js";
+import { settingDiffers } from "./profileSettings.js";
+import { extrasPending } from "./requirements.js";
 import {
   builtIn,
   candidates,
   readProfiles,
   role,
+  scope,
   selectProfiles,
   sharedSettings,
   type Catalog,
@@ -49,9 +52,18 @@ export interface Finding {
   message: string;
   location?: { file: string; line: number; character: number; length: number };
 }
+interface ProfileDifferences {
+  profile: string;
+  settings: number;
+  extensions: number;
+  pending: number;
+  unavailable: Resource[];
+}
 export interface Report {
   checked: number;
   findings: Finding[];
+  differences: ProfileDifferences[];
+  incomplete: boolean;
   files: Set<string>;
 }
 type ReportIssue = (
@@ -172,8 +184,7 @@ function references(catalog: Catalog, bindings: Bindings, report: ReportIssue) {
   for (const p of catalog.profiles.values()) visit(p);
 }
 
-function readiness(snap: Snapshot, report: ReportIssue) {
-  const batch = preview(snap);
+function readiness(snap: Snapshot, batch: Batch, report: ReportIssue) {
   for (const plan of batch.plans) {
     for (const { reason, ids } of groupedProblems(plan.ops.skipped))
       report(
@@ -205,6 +216,78 @@ function readiness(snap: Snapshot, report: ReportIssue) {
   }
 }
 
+// A malformed source or rule must not turn a partial definition into a
+// difference. A problem confined to one resource still allows the other one.
+function affectedResources(p: Profile, [key, index]: JSONPath) {
+  if (key === sharedKey) return ["settings"] as const;
+  for (const name of resourceNames)
+    if (key === prefix + name || key === prefix + "global." + name) return [name];
+  const sources = p.data[sourcesKey];
+  if (key === sourcesKey && Array.isArray(sources) && typeof index === "number") {
+    const source: unknown = sources[index];
+    if (object(source) && (source.settings === true || source.extensions === true))
+      return resourceNames.filter((name) => source[name] !== false);
+  }
+  return resourceNames;
+}
+
+function countExtensions(row: ProfileDifferences, plan: Plan, snap: Snapshot) {
+  const { ops, expansion } = plan;
+  const pending = extrasPending(expansion, plan.item.installed, snap.items.get(builtIn)!.installed);
+  row.extensions = ops.missing.length;
+  // Apply defers *all* removals until it verifies missing packages. An explicit
+  // local removal is already a known difference, even when Apply has to wait.
+  const removed = new Set(plan.config.extensions.remove);
+  for (const id of ops.pendingRemovals ?? ops.removals) {
+    if (expansion.contradictions.has(id) || expansion.problems.has(id)) continue;
+    if (pending && !removed.has(id)) row.pending++;
+    else row.extensions++;
+  }
+  if (expansion.contradictions.size || expansion.problems.size) row.unavailable.push("extensions");
+}
+
+function compareDefinitions(
+  snap: Snapshot,
+  batch: Batch | undefined,
+  invalid: Map<Profile, Set<Resource>>,
+  uncertainReferences: boolean,
+) {
+  const differences: ProfileDifferences[] = [];
+  const base = snap.items.get(builtIn)!.p;
+  const plans = new Map(batch?.plans.map((plan) => [plan.item.p.id, plan]));
+  for (const { p } of snap.items.values()) {
+    if (role(p) !== "target") continue;
+    const enabled = scope(p);
+    const row: ProfileDifferences = {
+      profile: p.name,
+      settings: 0,
+      extensions: 0,
+      pending: 0,
+      unavailable: [],
+    };
+    for (const resource of resourceNames) {
+      if (!enabled[resource]) continue;
+      // Reuse the normal offline pass. If a full plan could not be built,
+      // isolate each resource on the same snapshot, including editor buffers.
+      const plan = plans.get(p.id) ?? preview(snap, { target: { id: p.id, resource } }).plans[0];
+      if (
+        !plan ||
+        invalid.get(base)?.has(resource) ||
+        plan.graph.order.some((node) => invalid.get(node)?.has(resource)) ||
+        (uncertainReferences && p.config.sources.some((ref) => ref[resource])) ||
+        (resource === "extensions" && plan.extensionsUnavailable)
+      ) {
+        row.unavailable.push(resource);
+      } else if (resource === "settings") {
+        row.settings = plan.rows.filter(settingDiffers).length;
+      } else countExtensions(row, plan, snap);
+    }
+    if (row.settings || row.extensions || row.pending || row.unavailable.length)
+      differences.push(row);
+  }
+  return differences;
+}
+
 export async function validate(
   env: Environment,
   buffer?: (file: string) => string | undefined,
@@ -221,6 +304,7 @@ export async function validate(
   } catch {
     general("Local identity bindings could not be read. Check the extension's bindings.json.");
   }
+  const uncertainReferences = findings.length > 0;
   const drafts = selectProfiles(profiles, buffer, bindings);
   const catalog: Catalog = {
     profiles,
@@ -228,12 +312,16 @@ export async function validate(
     ...globalConfig({}),
   };
   const roots = new Map<Profile, Node>();
-  const invalid = new Set<Profile>();
+  const invalid = new Map<Profile, Set<Resource>>();
   const report: ReportIssue = (p, category, message, path = [], key = false) => {
     const finding: Finding = { profile: p.name, category, message };
     const root = roots.get(p);
     if (root) finding.location = location(p, token(root, path, key));
-    if (category === "error") invalid.add(p);
+    if (category === "error") {
+      const affected = invalid.get(p) ?? new Set<Resource>();
+      for (const resource of affectedResources(p, path)) affected.add(resource);
+      invalid.set(p, affected);
+    }
     findings.push(finding);
   };
   const base = profiles.get(builtIn)!;
@@ -247,7 +335,7 @@ export async function validate(
     const size = sizeWarning(p.text);
     if (size) report(p, "warning", size);
     const tree = settingsTree(p.text, (span, message) => {
-      invalid.add(p);
+      invalid.set(p, new Set(resourceNames));
       findings.push({ profile: p.name, category: "error", message, location: location(p, span) });
     });
     if (tree) roots.set(p, tree);
@@ -323,8 +411,13 @@ export async function validate(
             report(owner, "error", issue.message, [issue.name, issue.field, index]);
         });
     }
-    if (invalid.has(p) && !p.problems.length) p.problems.push("Invalid configuration.");
   }
-  if (!invalid.has(base)) readiness(snap, report);
-  return { checked: profiles.size, findings, files };
+  const batch = invalid.size ? undefined : preview(snap);
+  const differences = compareDefinitions(snap, batch, invalid, uncertainReferences);
+  // The existing configuration checks reject a broken profile as a whole.
+  for (const p of invalid.keys()) if (!p.problems.length) p.problems.push("Invalid configuration.");
+  if (!invalid.has(base)) readiness(snap, batch ?? preview(snap), report);
+  const incomplete =
+    uncertainReferences || invalid.size > 0 || differences.some((d) => d.unavailable.length > 0);
+  return { checked: profiles.size, findings, differences, incomplete, files };
 }

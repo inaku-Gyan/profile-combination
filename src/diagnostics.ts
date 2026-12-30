@@ -43,6 +43,53 @@ function amount(count: number, label: string) {
   return count + " " + label + (count === 1 ? "" : "s");
 }
 
+function pendingMessage(count: number) {
+  return amount(count, "extension") + " pending verification";
+}
+
+function comparisonSummary({ differences, incomplete }: Report) {
+  let profiles = 0,
+    settings = 0,
+    extensions = 0,
+    pending = 0;
+  for (const row of differences) {
+    if (row.settings || row.extensions) profiles++;
+    settings += row.settings;
+    extensions += row.extensions;
+    pending += row.pending;
+  }
+  const parts: string[] = [];
+  if (profiles) {
+    const subject =
+      profiles === 1
+        ? "1 profile differs from its definition"
+        : profiles + " profiles differ from their definitions";
+    parts.push(
+      subject + " — " + amount(settings, "setting") + ", " + amount(extensions, "extension") + ".",
+    );
+  }
+  if (pending) parts.push(pendingMessage(pending) + ".");
+  if (incomplete) parts.push("Definition comparison incomplete.");
+  return parts.join(" ") || "No definition differences found.";
+}
+
+function comparisonLine(row: Report["differences"][number]) {
+  const parts = [row.profile];
+  for (const resource of ["settings", "extensions"] as const) {
+    const unavailable = row.unavailable.includes(resource);
+    if (!unavailable || row[resource])
+      parts.push(amount(row[resource], resource === "settings" ? "setting" : "extension"));
+    if (unavailable)
+      parts.push(
+        resource === "settings"
+          ? "Settings comparison incomplete"
+          : "Extension comparison incomplete",
+      );
+  }
+  if (row.pending) parts.push(pendingMessage(row.pending));
+  return parts.join(" · ");
+}
+
 export class ValidationCommand implements vscode.Disposable {
   private problems = vscode.languages.createDiagnosticCollection("profileCombination");
   private output = vscode.window.createOutputChannel(title);
@@ -94,6 +141,7 @@ export class ValidationCommand implements vscode.Disposable {
   private publish(report: Report, summary: string) {
     const groups = new Map<string, vscode.Diagnostic[]>();
     this.output.appendLine(summary);
+    for (const row of report.differences) this.output.appendLine(comparisonLine(row));
     for (const finding of report.findings) {
       const { location: at, category } = finding;
       const message = format(finding);
@@ -132,6 +180,8 @@ export class ValidationCommand implements vscode.Disposable {
       report = {
         checked: 0,
         files: new Set(),
+        differences: [],
+        incomplete: true,
         findings: [
           {
             profile: "Local desktop",
@@ -157,23 +207,29 @@ export class ValidationCommand implements vscode.Disposable {
           amount(result.warnings, "warning"),
           amount(result.blockers, "sync blocker"),
         ].join(" · ")
-      : "No issues found.";
-    const summary = title + " checked " + amount(result.checked, "profile") + ". " + detail;
+      : "No configuration issues found";
+    const summary =
+      title +
+      " checked " +
+      amount(result.checked, "profile") +
+      ". " +
+      detail +
+      ". " +
+      comparisonSummary(report);
     const hasProblems = this.publish(report, summary);
-    if (!report.findings.length) void vscode.window.showInformationMessage(summary);
-    else {
-      this.watch(report.files);
-      const options = hasProblems ? ["Show Problems", "Show Report"] : ["Show Report"];
-      const response = result.errors
-        ? vscode.window.showErrorMessage(summary, ...options)
-        : vscode.window.showWarningMessage(summary, ...options);
-      void response.then((action) => {
-        if (current !== this.generation) return;
-        if (action === "Show Problems")
-          void vscode.commands.executeCommand("workbench.actions.view.problems");
-        if (action === "Show Report") this.output.show(true);
-      });
-    }
+    if (report.files.size) this.watch(report.files);
+    const options = hasProblems ? ["Show Problems", "Show Report"] : ["Show Report"];
+    const response = result.errors
+      ? vscode.window.showErrorMessage(summary, ...options)
+      : report.findings.length
+        ? vscode.window.showWarningMessage(summary, ...options)
+        : vscode.window.showInformationMessage(summary, ...options);
+    void response.then((action) => {
+      if (current !== this.generation) return;
+      if (action === "Show Problems")
+        void vscode.commands.executeCommand("workbench.actions.view.problems");
+      if (action === "Show Report") this.output.show(true);
+    });
     return result;
   }
 }

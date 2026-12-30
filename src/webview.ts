@@ -635,7 +635,7 @@ function header() {
         "tools",
         explain(
           action("validate", "Validate", () => inspect("validate"), "", "Validate Configuration"),
-          "Check configuration across all managed profiles. See Problems and the Profile Combination output for details.",
+          "Check all managed profiles for configuration issues and differences from their definitions. Choose Show Report for counts by profile.",
         ),
         ...(mode === "apply" ? [button("Back to profile", backToProfile)] : []),
         cleanOnly(action("refresh", "", () => send("refresh", { mode }), "refresh", "Refresh")),

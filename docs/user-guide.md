@@ -160,11 +160,23 @@ For example, Default supplies settings to Work, which supplies settings to Revie
 
 ![One preview shows the current and proposed font sizes for Work and Review.](images/apply-downstream.png)
 
-The manager calculates whether each action has work to do when you open, refresh, save, validate, apply or import. If Work matches its definition after Import, **Import…** and **Apply to this profile only** are disabled. The main button stays available if Review still needs an update. If a rule, file or check blocks the operation, read the message before retrying. A successful configuration check alone does not mean all values match.
+The manager calculates whether each action has work to do when you open, refresh, save, validate, apply or import. If Work matches its definition after Import, **Import…** and **Apply to this profile only** are disabled. The main button stays available if Review still needs an update. If a rule, file or check blocks the operation, read the message before retrying.
+
+### Check all managed profiles
+
+Select **Validate** at the top of the manager or run **Profile Combination: Validate Configuration**. This read-only check includes profiles you haven’t opened. It uses unsaved settings files in the current window, including sources and Default. Save manager drafts first to include them.
+
+The notification reports configuration issues and differences from profile definitions separately. If Work defines a font size of 16 but currently uses 14, you’ll see one setting difference even with no configuration issues. Choose **Show Report** to see counts by profile in **Output → Profile Combination**. Each affected profile counts once, even if both settings and extensions differ.
+
+- The **settings count** includes missing, extra and changed managed settings. Open the profile’s **Settings → Validate** to see the values.
+- The **extension count** includes missing requirements, confirmed extras and installed extensions marked for removal. Validation stays offline, so it counts possible extras separately as **pending verification**. For example, a missing package might depend on an installed tool. **Extensions → Differences** also shows pending and blocked rows.
+- **Definition comparison incomplete** means some inputs could not be checked. For example, an unreadable extension list can leave the settings comparison available. Review the report and **Problems**, fix the affected inputs and validate again.
+
+The per-profile summary omits setting names, values and extension IDs. Differences alone don’t block Apply or Import. The manual check works even when editor warnings are off.
 
 ### Check, apply or import settings
 
-Use **Validate** in the Settings heading to compare the selected target’s current managed values with its saved definition, including inherited values. It lists missing, extra and changed settings. Use **Validate** at the top of the page or **Profile Combination: Validate Configuration** to check configuration across the desktop.
+Use **Validate** in the Settings heading to compare the selected target’s current managed values with its saved definition, including inherited values. It lists missing, extra and changed settings.
 
 ![Work’s settings comparison shows a changed font size and two missing settings.](images/profile-validation.png)
 
@@ -451,7 +463,7 @@ On a new device, check the local profile names, settings and installations befor
 
 ## Troubleshooting
 
-Run **Profile Combination: Validate Configuration**. Select an issue in **Problems** to open its location, or open **Output → Profile Combination** for the report. Validation reads unsaved settings visible in the current window. Save manager drafts first if you want them checked. VS Code handles ordinary setting names and value types.
+Run **Profile Combination: Validate Configuration**. Select an issue in **Problems** to open its location, or choose **Show Report** to [review differences by profile](#check-all-managed-profiles). VS Code handles ordinary setting names and value types.
 
 | Symptom                                   | What to check                                                                                                                                                            |
 | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

@@ -56,7 +56,9 @@ Run **Profile Combination: Validate Configuration** to refresh the warnings imme
 | Update only the selected target                 | Open the arrow next to **Apply** and choose **Apply to this profile only**. A target without downstream profiles has a single button.                       |
 | Keep edits made directly to a target’s settings | Choose **Settings → Import…** and review the rule changes. Apply separately when you want to update downstream profiles.                                    |
 | Keep a manually installed Marketplace tool      | In **Extensions**, select the tool, choose **Move to → Install** or **Ignore**, then save the rules.                                                        |
-| Check configuration across the desktop          | Select **Validate** at the top or run **Profile Combination: Validate Configuration**. Check **Problems** and the **Profile Combination** output channel.   |
+| Check all managed profiles                      | Select **Validate** at the top or run **Profile Combination: Validate Configuration**. Choose **Show Report** for difference counts by profile.             |
+
+Global validation reports configuration issues and [differences from each definition](docs/user-guide.md#check-all-managed-profiles) separately. For example, if Work defines a font size of 16 and currently uses 14, validation reports one setting difference even when the rules are valid. Extensions that need further verification have a separate count.
 
 ![Work can apply settings to itself and Review, or use the menu to update Work alone.](docs/images/apply-options.png)
 

@@ -21,7 +21,8 @@ export interface Plan {
   final: Units;
   config: Config;
   ops: Operations;
-  expansion?: Expansion;
+  expansion: Expansion;
+  extensionsUnavailable: boolean;
   notes: string[];
 }
 export type Target = { id: string; resource: Resource; downstream?: boolean };
@@ -113,6 +114,7 @@ function build(
     ops,
     notes,
     expansion: expanded,
+    extensionsUnavailable: !!unreadable,
   };
 }
 

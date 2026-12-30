@@ -22,6 +22,18 @@ export interface Expansion {
   installs: Installed[];
 }
 
+// A missing or unverified manifest can still reveal a dependency on an
+// apparent extra. Both the manager and offline validation defer that verdict.
+export function extrasPending(required: Expansion, installed: Inventory, global: Inventory) {
+  return (
+    required.contradictions.size > 0 ||
+    required.problems.size > 0 ||
+    [...required.ids].some((id) => !installed.has(id)) ||
+    [...installed.values()].some((item) => !item.verified) ||
+    [...global.values()].some((item) => item.protected && !item.verified)
+  );
+}
+
 // Read manifests for the target, never a different version from a source.
 // Only walk edges reachable from a positive requirement.
 export function expand(

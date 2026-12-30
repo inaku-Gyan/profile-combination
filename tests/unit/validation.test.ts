@@ -130,9 +130,11 @@ test("checking is read-only, never installs anything and only requires a CLI for
   expect((await validate(f.env)).findings).toEqual([]);
   await writeFile(base, data);
   const before = await contents();
-  expect((await validate(f.env)).findings).toMatchObject([
-    { category: "blocker", message: expect.stringContaining("CLI") },
-  ]);
+  expect(await validate(f.env)).toMatchObject({
+    findings: [{ category: "blocker", message: expect.stringContaining("CLI") }],
+    differences: [{ profile: "Work", settings: 1, extensions: 1 }],
+    incomplete: false,
+  });
   const run = vi.fn(async () => {});
   expect((await validate({ ...f.env, run })).findings).toEqual([]);
   expect(run).not.toHaveBeenCalled();
@@ -140,7 +142,51 @@ test("checking is read-only, never installs anything and only requires a CLI for
   await expect(readFile(bindingPath(f.env))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-test("current differences along one chain are not validation issues", async () => {
+test("a differing font size is reported separately from configuration diagnostics", async () => {
+  const work = {
+    [prefix + "settings"]: { override: { "editor.fontSize": 16 } },
+    "editor.fontSize": 14,
+  };
+  const f = await fixture({ Work: work });
+  const report = await validate(f.env);
+  expect(report).toMatchObject({
+    checked: 2,
+    findings: [],
+    incomplete: false,
+    differences: [{ profile: "Work", settings: 1, extensions: 0, pending: 0 }],
+  });
+  expect(await f.get("Work")).toEqual(work);
+  await f.put("Work", { ...work, "editor.fontSize": 16 });
+  expect(await validate(f.env)).toMatchObject({ findings: [], differences: [], incomplete: false });
+});
+
+test("offline validation separates missing and explicitly removed extensions from potential dependencies", async () => {
+  const f = await fixture({
+    Base: { ...root, "editor.fontSize": 16 },
+    Work: {
+      [prefix + "sources"]: [source("Base", true, true)],
+      [prefix + "extensions"]: { install: ["ORG.missing"], remove: ["org.remove"] },
+    },
+  });
+  await f.installed("Base", ["org.missing", "org.remove"]);
+  await f.installed("Work", ["org.remove", "org.possible"]);
+  const run = vi.fn(),
+    probe = vi.fn();
+  expect(await validate({ ...f.env, run, probe })).toMatchObject({
+    checked: 3,
+    findings: [],
+    differences: [{ profile: "Work", settings: 1, extensions: 2, pending: 1 }],
+  });
+  await f.installed("Work", ["org.missing", "org.possible"]);
+  expect((await validate({ ...f.env, run, probe })).differences).toMatchObject([
+    { profile: "Work", settings: 1, extensions: 1, pending: 0 },
+  ]);
+  expect(run).not.toHaveBeenCalled();
+  expect(probe).not.toHaveBeenCalled();
+  await expect(readFile(bindingPath(f.env))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+test("the same inherited setting counts once per differing target without becoming a diagnostic", async () => {
   const f = await fixture({
     Base: { ...root, font: 14 },
     Work: sources("Base"),
@@ -149,11 +195,152 @@ test("current differences along one chain are not validation issues", async () =
   const snap = await snapshot(f.env);
   await apply(snap, preview(snap));
   await f.put("Base", { ...(await f.get("Base")), font: 16 });
-  expect((await validate(f.env)).findings).toEqual([]);
+  const expected = [
+    { profile: "Work", settings: 1 },
+    { profile: "Child", settings: 1 },
+  ];
+  expect(await validate(f.env)).toMatchObject({ findings: [], differences: expected });
   await f.put("Work", { ...(await f.get("Work")), font: 20 });
   const data = await f.get("Work");
-  expect((await validate(f.env)).findings).toEqual([]);
+  expect(await validate(f.env)).toMatchObject({ findings: [], differences: expected });
   expect(await f.get("Work")).toEqual(data);
+});
+
+test("the editor overlay counts changed, missing and extra merge units despite an unsaved blocker", async () => {
+  const f = await fixture({
+    Default: { [prefix + "enableLanguageService"]: false },
+    Base: { ...root, "files.exclude": { out: false }, ignored: 1, application: 1 },
+    Work: {
+      ...sources("Base"),
+      [prefix + "settings"]: { ignore: ["ignored"] },
+      "files.exclude": { out: false, extra: true },
+      ignored: 2,
+      application: 2,
+    },
+    Scratch: { extra: true },
+  });
+  const draft = JSON.stringify({ ...root, "files.exclude": { out: true, missing: null } });
+  const env = { ...f.env, application: ["application"] };
+  const report = await validate(env, (file) => (file === f.path("Base") ? draft : undefined));
+  expect(report).toMatchObject({
+    checked: 3,
+    findings: [{ category: "blocker", profile: "Base" }],
+    incomplete: false,
+    differences: [{ profile: "Work", settings: 3, extensions: 0 }],
+  });
+  expect((await validate(env)).differences).toMatchObject([{ profile: "Work", settings: 1 }]);
+});
+
+test("shared, ignored, protected, local and unmanaged installations do not inflate totals", async () => {
+  const f = await fixture({
+    Default: { [prefix + "global.extensions"]: { ignore: ["org.global"] } },
+    Work: {
+      [prefix + "extensions"]: { install: ["org.shared", "org.builtin"], ignore: ["org.ignore"] },
+      local: 1,
+    },
+    SettingsOnly: { ...sources("Work"), [prefix + "settings"]: { override: {} } },
+    Shared: { [prefix + "settings"]: { override: { missing: true } } },
+  });
+  await f.register(
+    f.entries.map((entry) => ({
+      ...entry,
+      useDefaultFlags: { extensions: entry.name === "Shared" },
+    })),
+  );
+  await f.installed("Default", ["org.shared"], true);
+  await f.installed("SettingsOnly", ["org.local"]);
+  await f.installed("Work", ["org.ignore", "org.global", "org.manual", "org.builtin"]);
+  const list = join(f.profile("Work"), "extensions.json");
+  const installed = JSON.parse(await readFile(list, "utf8"));
+  installed[2].metadata.source = "vsix";
+  await writeFile(list, JSON.stringify(installed));
+  const env = { ...f.env, builtin: new Set(["org.builtin"]) };
+  expect(await validate(env)).toMatchObject({
+    checked: 3,
+    findings: [],
+    differences: [],
+    incomplete: false,
+  });
+});
+
+test("an unverified possible dependency is pending even without a confirmed difference", async () => {
+  const f = await fixture({ Work: { [prefix + "extensions"]: { install: [] } } });
+  await f.installed("Work", ["org.possible"]);
+  await writeFile(join(f.extensions, "org.possible-1", "package.json"), "{");
+  expect(await validate(f.env)).toMatchObject({
+    findings: [{ category: "blocker" }],
+    differences: [{ profile: "Work", settings: 0, extensions: 0, pending: 1 }],
+  });
+});
+
+test.each(["Default", "Root", "Work"])(
+  "an unreadable %s extension list still allows a settings comparison",
+  async (name) => {
+    const f = await fixture({
+      Root: { ...root, font: 14 },
+      Work: { [prefix + "sources"]: [source("Root", true, true)], font: 18 },
+    });
+    await f.installed("Root", ["org.a"]);
+    await f.installed("Work", ["org.b"]);
+    await writeFile(
+      join(name === "Default" ? f.extensions : f.profile(name), "extensions.json"),
+      "{",
+    );
+    const report = await validate(f.env);
+    expect(report.incomplete).toBe(true);
+    expect(report.differences).toEqual([
+      { profile: "Work", settings: 1, extensions: 0, pending: 0, unavailable: ["extensions"] },
+    ]);
+    expect(report.findings.some((issue) => issue.category === "blocker")).toBe(true);
+  },
+);
+
+test("errors affect only dependent resources and never turn missing inputs into extras", async () => {
+  const f = await fixture({
+    Base: { ...root, font: 14 },
+    Settings: { [prefix + "sources"]: [source("Base"), source("Lost", false, true)] },
+    Extensions: {
+      [prefix + "settings"]: { override: "invalid" },
+      [prefix + "extensions"]: { install: ["org.tool"] },
+    },
+    Child: { [prefix + "sources"]: [source("Extensions", true, true)] },
+    Independent: sources("Base"),
+  });
+  await f.installed("Settings", ["org.possible"]);
+  const result = await validate({ ...f.env, run: vi.fn() });
+  expect(result.incomplete).toBe(true);
+  expect(result.differences).toMatchObject([
+    { profile: "Settings", settings: 1, extensions: 0, pending: 0, unavailable: ["extensions"] },
+    { profile: "Extensions", settings: 0, extensions: 1, unavailable: ["settings"] },
+    { profile: "Child", settings: 0, extensions: 1, unavailable: ["settings"] },
+    { profile: "Independent", settings: 1, unavailable: [] },
+  ]);
+});
+
+test("invalid global rules leave the other resource comparable across targets", async () => {
+  const f = await fixture({
+    Default: { [prefix + "global.settings"]: { mergeRules: { font: "bad" } } },
+    Base: { ...root, font: 14 },
+    Work: { [prefix + "sources"]: [source("Base", true, true)] },
+    Review: { [prefix + "sources"]: [source("Work", true, true)] },
+  });
+  await f.installed("Base", ["org.tool"]);
+  const env = { ...f.env, run: vi.fn() };
+  expect(await validate(env)).toMatchObject({
+    incomplete: true,
+    differences: [
+      { profile: "Work", settings: 0, extensions: 1, unavailable: ["settings"] },
+      { profile: "Review", settings: 0, extensions: 1, unavailable: ["settings"] },
+    ],
+  });
+  await f.put("Default", { [prefix + "global.extensions"]: { ignore: ["invalid"] } });
+  expect(await validate(env)).toMatchObject({
+    incomplete: true,
+    differences: [
+      { profile: "Work", settings: 1, extensions: 0, unavailable: ["extensions"] },
+      { profile: "Review", settings: 1, extensions: 0, unavailable: ["extensions"] },
+    ],
+  });
 });
 
 test("an unreadable registry or binding file reports incomplete checks without exposing its contents", async () => {

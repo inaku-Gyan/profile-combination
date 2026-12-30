@@ -1,6 +1,6 @@
 import type { Config } from "../config.js";
 import { extensionId } from "../identifiers.js";
-import { expand } from "../requirements.js";
+import { expand, extrasPending } from "../requirements.js";
 import type { extensionSources } from "../profileExtensions.js";
 import type { View } from "../review.js";
 
@@ -139,15 +139,7 @@ export function extensionRows(
     ...installed.keys(),
     ...global.keys(),
   ]);
-  const missing = [...required.ids].filter((id) => !installed.has(id));
-  const pending = !!(
-    input.error ||
-    missing.length ||
-    required.contradictions.size ||
-    required.problems.size ||
-    input.installed.some((e) => !e.verified) ||
-    provided.protected.some((e) => !e.verified)
-  );
+  const pending = !!input.error || extrasPending(required, installed, global);
   // Propagate local ownership through packs and dependency cycles.
   const local = new Set(install);
   const children = new Map<string, string[]>();
