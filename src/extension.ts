@@ -117,31 +117,29 @@ const interaction: Interaction = {
   },
 };
 
-function html(webview: vscode.Webview, root: vscode.Uri) {
+// VS Code 1.100 can keep a closed webview's resource requests pending for 30s,
+// blocking the next panel's service worker. Deliver the whole page in one message.
+async function html(root: vscode.Uri) {
+  const asset = async (...path: string[]) =>
+    Buffer.from(await vscode.workspace.fs.readFile(vscode.Uri.joinPath(root, ...path)));
+  const [script, stylesheet, font, icon] = await Promise.all([
+    asset("dist", "ui", "panel.js"),
+    asset("media", "panel.css"),
+    asset("dist", "ui", "codicon.ttf"),
+    asset("media", "icon.png"),
+  ]);
+  const css = stylesheet
+    .toString()
+    .replaceAll("../dist/ui/codicon.ttf", "data:font/ttf;base64," + font.toString("base64"))
+    .replaceAll("icon.png", "data:image/png;base64," + icon.toString("base64"));
   const nonce = randomBytes(24).toString("base64");
-  const asset = (...path: string[]) =>
-    webview.asWebviewUri(vscode.Uri.joinPath(root, ...path)).toString();
-  return (
-    '<!doctype html><html lang="en"><head><meta charset="UTF-8">' +
-    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src ' +
-    webview.cspSource +
-    "; font-src " +
-    webview.cspSource +
-    "; img-src data: " +
-    webview.cspSource +
-    "; script-src 'nonce-" +
-    nonce +
-    "';\">" +
-    '<link rel="stylesheet" href="' +
-    asset("media", "panel.css") +
-    '"></head><body>' +
-    '<div id="app">Reading local profiles…</div><script nonce="' +
-    nonce +
-    '" type="module" src="' +
-    asset("dist", "ui", "panel.js") +
-    '"></script></body></html>'
-  );
+  return `<!doctype html><html lang="en"><head><meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'nonce-${nonce}'; font-src data:; img-src data:; script-src 'nonce-${nonce}';">
+    <style nonce="${nonce}">${css}</style>
+    </head><body><div id="app">Reading local profiles…</div>
+    <script nonce="${nonce}" type="module" src="data:text/javascript;base64,${script.toString("base64")}"></script>
+    </body></html>`;
 }
 
 // Never execute an arbitrary command or URI from a webview message.
@@ -183,7 +181,7 @@ export function activate(context: vscode.ExtensionContext) {
     await reference.show(section);
   }
   let validation: ValidationCommand | undefined;
-  let busy = false;
+  let busy: "opening" | "initializing" | "working" | undefined;
   let activity = "";
   let ready = false;
   let displayedProfile: string | undefined;
@@ -227,14 +225,14 @@ export function activate(context: vscode.ExtensionContext) {
       if (activity) void vscode.window.showInformationMessage("Profile Combination · " + activity);
       return;
     }
-    busy = true;
+    busy = "opening";
     try {
-      const env = await desktop(context);
+      const root = context.extensionUri;
+      const [env, content] = await Promise.all([desktop(context), html(root)]);
       session = await Session.start(env);
       reference?.update(session.reference);
       session.onReferenceChange = (data) => reference?.update(data);
       cancelPreview();
-      const root = context.extensionUri;
       const current = vscode.window.createWebviewPanel(
         "profileCombination",
         "Profile Combination",
@@ -242,10 +240,7 @@ export function activate(context: vscode.ExtensionContext) {
         {
           enableScripts: true,
           retainContextWhenHidden: true,
-          localResourceRoots: [
-            vscode.Uri.joinPath(root, "media"),
-            vscode.Uri.joinPath(root, "dist", "ui"),
-          ],
+          localResourceRoots: [],
         },
       );
       current.iconPath = vscode.Uri.joinPath(root, "media", "icon.png");
@@ -263,7 +258,10 @@ export function activate(context: vscode.ExtensionContext) {
       current.onDidDispose(() => {
         clearInterval(renew);
         cancelPreview();
+        // The first view belongs to this panel. A confirmed write still owns the lock.
+        if (busy === "initializing") busy = undefined;
         ready = false;
+        displayedProfile = undefined;
         panel = undefined;
         if (session) delete session.onReferenceChange;
         session = undefined;
@@ -297,7 +295,8 @@ export function activate(context: vscode.ExtensionContext) {
         const controller = checking ? new AbortController() : undefined;
         const previewId = checking ? message.previewId : undefined;
         preview = controller;
-        busy = !checking;
+        const initial = object(message) && message.action === "ready";
+        busy = initial ? "initializing" : checking ? undefined : "working";
         const active = session;
         const send = async (data: object) => {
           if (panel === current && !controller?.signal.aborted)
@@ -313,10 +312,8 @@ export function activate(context: vscode.ExtensionContext) {
           },
         };
         try {
-          const initial = object(message) && message.action === "ready";
           if (initial) {
             ready = true;
-            displayedProfile = undefined;
             void updateWindowProfile();
           } else {
             // A new Apply preview can remain provisional during Marketplace checks.
@@ -344,18 +341,20 @@ export function activate(context: vscode.ExtensionContext) {
             view: !checking ? active.view() : undefined,
           });
         } finally {
-          if (!controller) {
+          if (controller) {
+            if (preview === controller) preview = undefined;
+          } else if (!initial || panel === current) {
             activity = "";
-            busy = false;
-          } else if (preview === controller) preview = undefined;
+            busy = undefined;
+          }
         }
       });
-      current.webview.html = html(current.webview, root);
+      current.webview.html = content;
     } catch (error) {
       void vscode.window.showErrorMessage("Profile Combination: " + reason(error));
       if (context.extensionMode === vscode.ExtensionMode.Test) throw error;
     } finally {
-      busy = false;
+      busy = undefined;
     }
   }
   context.subscriptions.push(

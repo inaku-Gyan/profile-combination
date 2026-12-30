@@ -54,6 +54,33 @@ suite("Profile Combination", () => {
     await eventually(() => api.session() === undefined && api.settingsFiles().length === 0);
   });
 
+  test("the manager loads again after closing during startup or just after ready", async () => {
+    const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
+    assert.ok(extension);
+    const api = await extension.activate();
+    const open = () => vscode.commands.executeCommand("profileCombination.manage");
+    const close = async () => {
+      await vscode.commands.executeCommand("workbench.action.closeAllEditors");
+      await eventually(() => api.session() === undefined);
+      assert.equal(api.ready(), false);
+    };
+    await open();
+    try {
+      // Close the first panel immediately, then close twice just after the script starts.
+      for (let i = 0; i < 3; i++) {
+        const previous = api.session();
+        assert.ok(previous);
+        await close();
+        await open();
+        assert.ok(api.session());
+        assert.notEqual(api.session(), previous);
+        await eventually(() => api.ready());
+      }
+    } finally {
+      await close();
+    }
+  });
+
   test("configuration validation remains available independently of the manager", async () => {
     const result = await vscode.commands.executeCommand("profileCombination.validate");
     assert.ok((await vscode.commands.getCommands()).includes("workbench.actions.view.problems"));

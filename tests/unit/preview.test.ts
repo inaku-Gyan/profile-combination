@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { ExtensionContext } from "vscode";
 import { expect, test, vi } from "vite-plus/test";
@@ -19,7 +20,7 @@ function panel() {
   const post = vi.fn();
   return {
     webview: {
-      asWebviewUri: String,
+      html: "",
       postMessage: post,
       onDidReceiveMessage: (listener: typeof send) => (send = listener),
     },
@@ -66,12 +67,15 @@ vi.mock("vscode", () => ({
     textDocuments: [],
     registerTextDocumentContentProvider: vi.fn(),
     fs: {
-      readFile: async (uri: string) =>
-        Buffer.from(
+      readFile: async (uri: string) => {
+        if (uri === "test/media/panel.css") return readFile("media/panel.css");
+        if (uri.startsWith("test/")) return Buffer.from(uri);
+        return Buffer.from(
           uri.endsWith("/profile")
             ? '{"properties":{"font":{}}}'
             : '{"properties":{"font":{},"app":{}}}',
-        ),
+        );
+      },
     },
   },
 }));
@@ -89,18 +93,10 @@ vi.mock(import("../../src/extensions.js"), async (actual) => ({
 
 const base = { "profileCombination.sources": [source("Base", false, true)] };
 const request = { action: "preview", id: "Base", resource: "extensions" };
-async function start(ids = ["org.tool"]) {
+async function manager(doc: object = base) {
   vi.clearAllMocks();
-  const doc = { ...base, "profileCombination.extensions": { install: ids } };
   const f = await fixture({ Base: root, Vue: doc });
   host.create.mockImplementation(panel);
-  const probe = deferred();
-  const started = deferred();
-  host.probe.mockImplementation(async () => {
-    started.resolve();
-    await probe.promise;
-    throw new Error("Offline");
-  });
   const api = activate({
     extensionMode: 3,
     subscriptions: [],
@@ -111,6 +107,19 @@ async function start(ids = ["org.tool"]) {
   const open = host.commands.get("profileCombination.manage")!;
   await open();
   const first = host.create.mock.results[0]!.value as ReturnType<typeof panel>;
+  return { f, api, open, first };
+}
+
+async function start(ids = ["org.tool"]) {
+  const doc = { ...base, "profileCombination.extensions": { install: ids } };
+  const { f, api, open, first } = await manager(doc);
+  const probe = deferred();
+  const started = deferred();
+  host.probe.mockImplementation(async () => {
+    started.resolve();
+    await probe.promise;
+    throw new Error("Offline");
+  });
   await first.send({ action: "ready" });
   const checking = first.send({ ...request, previewId: 1 });
   await started.promise;
@@ -123,6 +132,61 @@ async function start(ids = ["org.tool"]) {
   }
   return { open, first, finish, signal, api };
 }
+
+test("the manager ships all panel assets in the document with a fresh nonce on reopen", async () => {
+  const { first, open } = await manager();
+  const { html } = first.webview;
+  first.dispose();
+  await open();
+  const next = host.create.mock.results[1]!.value as ReturnType<typeof panel>;
+  next.dispose();
+
+  const nonce = html.match(/script-src 'nonce-([^']+)'/)?.[1];
+  expect(nonce).toBeTruthy();
+  expect(next.webview.html).not.toContain(nonce!);
+  expect(html).toContain(`style-src 'nonce-${nonce}'`);
+  expect(html).toContain(`<style nonce="${nonce}">`);
+  expect(html).toContain(`<script nonce="${nonce}"`);
+  expect(html).toContain("default-src 'none'");
+  expect(html).not.toMatch(/unsafe-inline|<link\b|url\((?!["']?data:)/);
+  const encoded = (path: string) => Buffer.from("test/" + path).toString("base64");
+  expect(html).toContain("data:text/javascript;base64," + encoded("dist/ui/panel.js"));
+  expect(html).toContain("data:font/ttf;base64," + encoded("dist/ui/codicon.ttf"));
+  expect(html).toContain("data:image/png;base64," + encoded("media/icon.png"));
+});
+
+test("closing during the initial profile read lets a new panel start immediately", async () => {
+  const { api, first, open } = await manager();
+  const old = api.session()!;
+  const pending = deferred();
+  vi.spyOn(old, "panelMessage").mockImplementationOnce(async () => {
+    await pending.promise;
+    return { view: old.view(), listings: undefined };
+  });
+  const loading = first.send({ action: "ready" });
+  first.dispose();
+  await open();
+  expect(host.create).toHaveBeenCalledTimes(2);
+  const next = host.create.mock.results[1]!.value as ReturnType<typeof panel>;
+  try {
+    await first.send({ action: "ready" });
+    expect(api.ready()).toBe(false);
+    await next.send({ action: "ready" });
+    const write = deferred();
+    vi.spyOn(api.session()!, "handle").mockImplementationOnce(() => write.promise);
+    const saving = next.send({ action: "save" });
+    pending.resolve();
+    await loading;
+    await host.navigate("Base");
+    expect(api.ready()).toBe(true);
+    expect(first.webview.postMessage).not.toHaveBeenCalled();
+    expect(next.webview.postMessage).toHaveBeenCalledOnce();
+    write.resolve();
+    await saving;
+  } finally {
+    next.dispose();
+  }
+});
 
 test("a settings shortcut only reveals the panel while checking a preview or saving", async () => {
   const { first, signal, finish } = await start();
