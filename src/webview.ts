@@ -328,7 +328,7 @@ function globalRules() {
   const panel = el(
     "section",
     "",
-    div("line", el("h3", "grow", "Rules from Default"), open),
+    div("line", el("h3", "grow", "Global rules"), open),
     note("Global ignores apply to every profile."),
   );
   for (const kind of ["settings", "extensions"] as const) {
@@ -401,7 +401,7 @@ function manage(p: Profile) {
   if (writable && editor.tab !== "metadata") {
     const rules = details(
       "shared-" + p.id,
-      "Rules from Default",
+      "Global rules",
       state.globalIgnore[editor.tab].length +
         (editor.tab === "settings" ? Object.keys(state.mergeRules).length : 0),
     );
