@@ -1,5 +1,6 @@
 import { apply, saveConfig, type Result } from "./apply.js";
 import { enroll, unmanage } from "./management.js";
+import { saveGlobalRules } from "./ruleEditor.js";
 import {
   settingsPlan,
   settingsDiff,
@@ -132,6 +133,12 @@ export class Session {
       return;
     }
     check(item, "Unknown profile.");
+    if (action === "saveGlobalRules") {
+      await saveGlobalRules(snap, id, message.config);
+      this.reset(await snapshot(snap.env, "manage"));
+      this.results = [{ ok: true, name: item.p.name, message: "Global rules saved." }];
+      return;
+    }
     if (action === "unmanage") {
       check(message.confirmed === true, "Confirm before you stop managing this profile.");
       await unmanage(snap, id);

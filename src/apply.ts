@@ -1,4 +1,5 @@
 import { bind, locked, replace, verify } from "./writes.js";
+import { editedRules } from "./ruleEditor.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   extensionId,
@@ -62,14 +63,6 @@ function configEdits(before: Config, after: Config): Edit[] {
   }
   return edits;
 }
-async function writeProfile(snap: Snapshot, id: string, edits: Edit[]) {
-  const p = snap.items.get(id)!.p;
-  writable(p);
-  const text = patch(p.text ?? "{}\n", edits);
-  await replace(fileOf(p), p.text, text, snap.env);
-  return text;
-}
-
 // A completed profile keeps its own direct bindings even if a later step fails.
 function directBindings(previous: Bindings, graph: Graph): Bindings {
   const id = graph.root.id;
@@ -111,7 +104,6 @@ export async function saveConfig(
   empty?: unknown,
   part?: Section,
 ) {
-  const next = sectionConfig(snap, id, value, part);
   const resource = part === "metadata" ? undefined : part;
   check(!resource || !rebind, "Only metadata can rebind sources.");
   const { env } = snap;
@@ -119,6 +111,14 @@ export async function saveConfig(
     const current = await snapshot(env);
     verify(snap, current, [id], resource);
     const { p } = current.items.get(id)!;
+    const edited =
+      part === "settings" && object(value) && Object.hasOwn(value, "values")
+        ? editedRules(p, part, value)
+        : undefined;
+    if (edited && !edited.changed) return;
+    const next = edited
+      ? fromSettings(edited.data, undefined, id === builtIn)
+      : sectionConfig(snap, id, value, part);
     if (id === builtIn || (p.config.root && resource)) {
       check(
         resource && !rebind && !p.problems.length,
@@ -135,7 +135,7 @@ export async function saveConfig(
         current.globalExtensions,
       ).filter((i) => i.name.endsWith(resource));
       check(!issues.length, issues.map((i) => i.message).join(" "));
-      const text = patch(p.text ?? "{}\n", configEdits(p.config, next));
+      const text = edited?.text ?? patch(p.text ?? "{}\n", configEdits(p.config, next));
       check(
         isDeepStrictEqual(fromSettings(parseSettings(text), undefined, id === builtIn), next),
         "Could not verify ignore rules.",
@@ -166,8 +166,8 @@ export async function saveConfig(
       graph.order.map((parent) => parent.id),
       resource,
     );
-    let edits = configEdits(before, next);
-    if (empty !== undefined) {
+    let edits = edited ? [] : configEdits(before, next);
+    if (!edited && empty !== undefined) {
       selection(empty);
       for (const k of resourceNames) {
         if (part && part !== k) continue;
@@ -203,7 +203,8 @@ export async function saveConfig(
       !next.sources.length
     )
       edits.push({ path: [prefix + "sources"], value: [] });
-    await writeProfile(current, id, edits);
+    const text = edited?.text ?? patch(p.text ?? "{}\n", edits);
+    await replace(fileOf(p), p.text, text, env);
     const direct = directBindings(snap.bindings, graph);
     if (!isDeepStrictEqual(direct, snap.bindings)) await bind(snap, direct);
   });

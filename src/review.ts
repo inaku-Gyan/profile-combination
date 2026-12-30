@@ -17,6 +17,7 @@ import { eligible, type Snapshot } from "./snapshot.js";
 import { showKey } from "./units.js";
 import type { Result } from "./apply.js";
 import { unmanageStatus } from "./management.js";
+import { editorSource } from "./ruleEditor.js";
 
 // Compare each saved target once per resource. Branch buttons aggregate
 // the very same local effects, even when the profile itself already matches.
@@ -136,6 +137,8 @@ export function display(
         problems: p.problems,
         effects: available.get(p.id)!,
         config: p.config,
+        settingsFields: editorSource(p, "settings"),
+        globalFields: p.id === builtIn ? editorSource(p, "global") : undefined,
         ignoredInstalled: [...item.installed.keys()].filter(
           (k) => item.ignore.has(k) && !snap.globalExtensions.has(k),
         ),
