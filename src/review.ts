@@ -10,6 +10,7 @@ import { eligible, type Snapshot } from "./snapshot.js";
 import type { RebuildStatus } from "./rebuild.js";
 import { showKey } from "./units.js";
 import type { Result } from "./apply.js";
+import { unmanageStatus } from "./management.js";
 
 export function display(
   snap: Snapshot,
@@ -77,6 +78,7 @@ export function display(
         name: p.name,
         icon: profileIconId(p),
         builtin: p.id === builtIn,
+        unmanage: unmanageStatus(snap, p),
         shared: p.sharedSettings,
         sharedExtensions: p.sharedExtensions,
         problems: p.problems,

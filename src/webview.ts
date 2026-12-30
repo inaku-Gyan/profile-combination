@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 import { Drafts } from "./ui/drafts.js";
 import { profileEditor } from "./ui/profileEditor.js";
+import { stopManagement } from "./ui/management.js";
 import type { Listings } from "./listings.js";
 import type { CheckProgress } from "./plan.js";
 import { previewProgress } from "./ui/checks.js";
@@ -415,10 +416,19 @@ function manage(p: Profile) {
     !p.builtin &&
     !p.shared &&
     (!p.stateIssue || p.stateIssue.kind === "legacy" || p.stateIssue.kind === "corrupt");
+  const stop =
+    !writable || editor.tab === "metadata"
+      ? stopManagement(p, state.profiles, editor, select, () =>
+          send("unmanage", { id: p.id, confirmed: true }),
+        )
+      : undefined;
   if (writable) {
     profileEditor(panel, p, state, editor, extensions, {
       send,
-      scratch,
+      scratch() {
+        scratch();
+        stop?.update();
+      },
       select,
       render: () => {
         error = "";
@@ -433,6 +443,7 @@ function manage(p: Profile) {
         panel.append(group);
       }
   } else panel.append(extensions.inventory(p, state.globalExtensions));
+  if (stop) panel.append(stop.area);
   if (p.builtin || p.shared) panel.append(sharedRules(p));
   else if (writable && editor.tab !== "metadata") {
     const rules = details(
@@ -1016,11 +1027,14 @@ window.addEventListener(
       }
       if (message.error) mode = "manage";
     }
+    const changedGroup =
+      message.view &&
+      selected &&
+      state?.unmanaged.some((p) => p.id === selected) !==
+        message.view.unmanaged.some((p) => p.id === selected);
+    if (changedGroup) editor = new Drafts();
     const reset =
-      (!!checking && !checking.received) ||
-      !!message.mode ||
-      !!requestedMode ||
-      (!!message.view && !!enrollment);
+      (!!checking && !checking.received) || !!message.mode || !!requestedMode || !!changedGroup;
     endPreview(false);
     busy = false;
     app.removeAttribute("aria-busy");

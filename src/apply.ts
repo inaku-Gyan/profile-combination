@@ -1,4 +1,4 @@
-import { locked, replace, verify } from "./writes.js";
+import { bind, locked, replace, verify } from "./writes.js";
 import { isDeepStrictEqual } from "node:util";
 import {
   extensionId,
@@ -17,9 +17,9 @@ import {
 } from "./config.js";
 import { filtered, ruleIssues } from "./ignore.js";
 import { operations, type Operation } from "./extensions.js";
-import { fingerprint, trace, type Bindings, type Graph, type Resource } from "./graph.js";
-import { builtIn, readOptional, writable, role } from "./profiles.js";
-import { bindingPath, fileOf, snapshot, stamp, type Snapshot } from "./snapshot.js";
+import { fingerprint, ownedBy, trace, type Bindings, type Graph, type Resource } from "./graph.js";
+import { builtIn, writable, role } from "./profiles.js";
+import { fileOf, snapshot, stamp, type Snapshot } from "./snapshot.js";
 import { decode, encode, stateKey } from "./state.js";
 import { settings, settingsEdits, settingContent, valueAt, pathOf, showKey } from "./units.js";
 import { prepare, planId, groupedProblems, type Batch, type Plan } from "./plan.js";
@@ -55,9 +55,6 @@ async function writeProfile(snap: Snapshot, id: string, edits: Edit[]) {
   await replace(fileOf(p), p.text, text, snap.env);
   return text;
 }
-function ownedBy(key: string, id: string) {
-  return key.startsWith("[" + JSON.stringify(id) + ",");
-}
 
 // A completed profile keeps its own direct bindings even if a later step fails.
 function directBindings(previous: Bindings, graph: Graph): Bindings {
@@ -68,47 +65,12 @@ function directBindings(previous: Bindings, graph: Graph): Bindings {
   ]);
 }
 
-async function bind(old: Snapshot, bindings: Bindings) {
-  const path = bindingPath(old.env);
-  const before = await readOptional(path);
-  check(
-    fingerprint(JSON.parse(before ?? "{}")) === fingerprint(old.bindings),
-    "Bindings changed in another window.",
-  );
-  await replace(path, before, JSON.stringify(bindings), old.env);
-}
-
 export type Selection = { settings: boolean; extensions: boolean };
 function selection(value: unknown): asserts value is Selection {
   check(
     object(value) && typeof value.settings === "boolean" && typeof value.extensions === "boolean",
     "Select settings or extensions.",
   );
-}
-
-export async function enroll(snap: Snapshot, id: string, kind: unknown) {
-  const before = snap.catalog.unmanaged?.get(id);
-  check(before && (kind === "root" || kind === "target"), "Invalid profile or role.");
-  writable(before);
-  const { env } = snap;
-  await locked(env, async () => {
-    const current = await snapshot(env, "manage");
-    const p = current.catalog.unmanaged?.get(id);
-    check(p && isDeepStrictEqual(p, before), "Profile changed since preview. Refresh first.");
-    writable(p);
-    const file = fileOf(p);
-    check(
-      !env.dirty?.(file) && env.buffer?.(file) === undefined,
-      "Save or discard pending user settings edits first.",
-    );
-    const original = p.text ?? "{}\n";
-    parseSettings(original);
-    const edit =
-      kind === "root"
-        ? { path: [prefix + "root"], value: true }
-        : { path: [prefix + "sources"], value: [] };
-    await replace(file, p.text, patch(original, [edit]), env);
-  });
 }
 
 export type Section = Resource | "metadata";

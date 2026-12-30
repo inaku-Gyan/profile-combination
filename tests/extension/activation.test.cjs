@@ -231,6 +231,43 @@ suite("Desktop profiles", () => {
     assert.equal((await current())["profileCombination.settings"].override["editor.fontSize"], 18);
     assert.deepEqual(await current("cc33"), { "editor.tabSize": 3 });
   });
+
+  test("starting and stopping management preserves local settings and checks unsaved editors", async () => {
+    const { readFile } = require("node:fs/promises");
+    const { join } = require("node:path");
+    const api = await vscode.extensions.getExtension("inaku-Gyan.profile-combination")?.activate();
+    await vscode.commands.executeCommand("profileCombination.manage");
+    const env = await api.environment();
+    assert.match(env.user, /isolated-[^/\\]+[/\\]user-data[/\\]User$/);
+    const id = "cc33";
+    const path = join(env.user, "profiles", id, "settings.json");
+    const read = async () => JSON.parse(await readFile(path, "utf8"));
+    const initial = await read();
+    const session = api.session();
+    const ui = { confirm: async () => false };
+    await session.handle({ action: "refresh" }, ui);
+    await session.handle({ action: "enroll", role: "target", id }, ui);
+    const target = { ...initial, "profileCombination.sources": [] };
+    assert.deepEqual(await read(), target);
+    const stop = { action: "unmanage", id, confirmed: true };
+    const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(path));
+    const editor = await vscode.window.showTextDocument(doc);
+    try {
+      assert.ok(
+        await editor.edit((edits) => edits.insert(new vscode.Position(0, 0), "// draft\n")),
+      );
+      await assert.rejects(session.handle(stop, ui), /pending/i);
+      assert.deepEqual(await read(), target);
+      assert.ok(doc.isDirty);
+    } finally {
+      await vscode.commands.executeCommand("workbench.action.files.revert");
+      await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
+    }
+    await session.handle(stop, ui);
+    assert.deepEqual(await read(), initial);
+    assert.equal(session.view().unmanaged[0]?.id, id);
+    await assert.rejects(session.handle({ ...stop, id: "aa11" }, ui), /Work/);
+  });
 });
 
 suite("Sync state upgrades", () => {

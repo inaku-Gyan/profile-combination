@@ -130,8 +130,10 @@ export async function readSnapshot(
       extensionIssue: "",
     };
     items.set(p.id, item);
-    if (env.dirty?.(fileOf(p)))
+    if (env.dirty?.(fileOf(p))) {
+      p.unsaved = true;
       p.problems.push("Save or discard pending user settings edits first.");
+    }
     try {
       check(env.extensions, "Cannot locate the local extensions directory.");
       check(!globalIssue, globalIssue);

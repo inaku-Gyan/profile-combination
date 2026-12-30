@@ -34,6 +34,8 @@ export interface Profile {
   data: Document;
   config: Config;
   problems: string[];
+  identityConflict?: boolean;
+  unsaved?: boolean;
   uncertainScope?: boolean;
 }
 export interface Catalog {
@@ -166,8 +168,10 @@ export async function readProfiles(user: string, report?: (message: string) => v
     }
   }
   for (const p of profiles.values()) {
-    if (p.id !== builtIn && names.get(p.name)! > 1)
+    if (p.id !== builtIn && names.get(p.name)! > 1) {
+      p.identityConflict = true;
       p.problems.push("Duplicate or reserved name. Rename this profile in VS Code.");
+    }
   }
   return profiles;
 }
@@ -276,7 +280,10 @@ export async function discover(
   const aliases = new Map<string, number>();
   for (const p of profiles.values()) {
     try {
-      if (drafts.has(p)) p.problems.push("Unsaved settings. Save or discard changes first.");
+      if (drafts.has(p)) {
+        p.unsaved = true;
+        p.problems.push("Unsaved settings. Save or discard changes first.");
+      }
       if (p.sharedSettings) p.data = base.data;
       else if (p.text !== undefined) p.data = parseSettings(p.text);
       if (!p.sharedSettings)
@@ -305,7 +312,10 @@ export async function discover(
   if (unmanaged) for (const id of profiles.keys()) unmanaged.delete(id);
   else check(!base.problems.length, "Cannot read Default settings. " + base.problems.join(" "));
   for (const p of profiles.values())
-    if ((aliases.get(p.config.id) ?? 0) > 1) p.problems.push("Duplicate custom ID: " + p.config.id);
+    if ((aliases.get(p.config.id) ?? 0) > 1) {
+      p.identityConflict = true;
+      p.problems.push("Duplicate custom ID: " + p.config.id);
+    }
   const scope = unmanaged ? { profiles, unmanaged } : { profiles };
   try {
     return { ...scope, shared: sharedSettings(base.data, application), ...globalConfig(base.data) };

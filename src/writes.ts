@@ -2,9 +2,19 @@ import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { check } from "./config.js";
-import { fingerprint, type Resource } from "./graph.js";
+import { fingerprint, type Bindings, type Resource } from "./graph.js";
 import { builtIn, checkDir, readOptional } from "./profiles.js";
-import { stamp, type Environment, type Snapshot } from "./snapshot.js";
+import { bindingPath, stamp, type Environment, type Snapshot } from "./snapshot.js";
+
+export async function bind(old: Snapshot, bindings: Bindings) {
+  const path = bindingPath(old.env);
+  const before = await readOptional(path);
+  check(
+    fingerprint(JSON.parse(before ?? "{}")) === fingerprint(old.bindings),
+    "Bindings changed in another window.",
+  );
+  await replace(path, before, JSON.stringify(bindings), old.env);
+}
 
 export async function replace(
   path: string,

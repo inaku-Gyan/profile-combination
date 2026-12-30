@@ -1,4 +1,5 @@
-import { apply, enroll, preflight, saveConfig, type Result } from "./apply.js";
+import { apply, preflight, saveConfig, type Result } from "./apply.js";
+import { enroll, unmanage } from "./management.js";
 import {
   settingsPlan,
   settingsDiff,
@@ -209,6 +210,20 @@ export class Session {
       return;
     }
     check(item, "Unknown profile.");
+    if (action === "unmanage") {
+      check(message.confirmed === true, "Confirm before you stop managing this profile.");
+      await unmanage(snap, id);
+      this.reset(await snapshot(snap.env, "manage"));
+      this.results = [
+        {
+          ok: true,
+          name: item.p.name,
+          message:
+            "Stopped managing this profile. Settings and installed extensions are unchanged.",
+        },
+      ];
+      return;
+    }
     if (action === "validateSettings") {
       const current = await snapshot(snap.env, "manage");
       this.settingsReview = compareSettings(settingsPlan(current, id, "apply"));

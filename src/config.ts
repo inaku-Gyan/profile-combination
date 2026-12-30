@@ -1,10 +1,12 @@
 import {
   applyEdits,
+  createScanner,
   getNodeValue,
   modify,
   parseTree,
   visit,
   printParseErrorCode,
+  type Edit as TextEdit,
   type Node,
   type ParseError,
 } from "jsonc-parser";
@@ -345,11 +347,92 @@ export function settingsTree(text: string, report: ParseIssue) {
   return valid ? tree : undefined;
 }
 
-export function parseSettings(text: string): Document {
-  const tree = settingsTree(text, (_, message) => {
+function checkedTree(text: string) {
+  return settingsTree(text, (_, message) => {
     throw new Error(message);
+  })!;
+}
+
+export function parseSettings(text: string): Document {
+  return getNodeValue(checkedTree(text)) as Document;
+}
+
+// Append at the closing brace so an end-of-line comment stays with its setting.
+export function withRole(text: string, role: "root" | "target") {
+  const root = checkedTree(text);
+  const bom = text.startsWith("\uFEFF") ? 1 : 0;
+  const close = bom + root.offset + root.length - 1;
+  const line = text.lastIndexOf("\n", close - 1) + 1;
+  const multiline = !text.slice(line, close).trim();
+  const edits: TextEdit[] = [];
+  const last = root.children?.at(-1);
+  let trailing = false;
+  if (last) {
+    const offset = bom + last.offset + last.length;
+    const scanner = createScanner(text, true);
+    scanner.setPosition(offset);
+    scanner.scan();
+    trailing = text[scanner.getTokenOffset()] === ",";
+    if (!trailing) edits.push({ offset, length: 0, content: "," });
+  }
+  const indent = text.match(/^([ \t]+)"/m)?.[1] ?? "  ";
+  const eol = text.includes("\r\n") ? "\r\n" : "\n";
+  const key = role === "root" ? "root" : "sources";
+  const field =
+    JSON.stringify(prefix + key) + (role === "root" ? ": true" : ": []") + (trailing ? "," : "");
+  edits.push({
+    offset: multiline ? line : close,
+    length: 0,
+    content: multiline ? indent + field + eol : field,
   });
-  return getNodeValue(tree!) as Document;
+  const result = applyEdits(text, edits);
+  parseSettings(result);
+  return result;
+}
+
+// Removing a property with modify() can consume comments on adjacent settings.
+// Cut only the top-level control tokens and their separators, leaving JSONC trivia intact.
+export function withoutControls(text: string) {
+  const members = checkedTree(text).children ?? [];
+  const bom = text.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const body = text.slice(bom.length);
+  const scanner = createScanner(body, true);
+  const edits: TextEdit[] = [];
+  // Keep a separator before any remaining sibling, or a pre-existing trailing comma.
+  let keepComma = false;
+  for (let i = members.length - 1; i >= 0; i--) {
+    const member = members[i]!;
+    let offset = member.offset;
+    let end = offset + member.length;
+    scanner.setPosition(end);
+    scanner.scan();
+    const comma = body[scanner.getTokenOffset()] === ",";
+    if (i === members.length - 1) keepComma = comma;
+    if (!controlKey(member.children![0]!.value as string)) {
+      if (comma && !keepComma)
+        edits.push({ offset: scanner.getTokenOffset(), length: 1, content: "" });
+      keepComma = true;
+      continue;
+    }
+    if (comma) end = scanner.getPosition();
+    // Keep comments even inside a removed control or immediately before its comma.
+    scanner.setPosition(offset);
+    let content = "";
+    while (scanner.getPosition() < end) {
+      const start = scanner.getPosition();
+      scanner.scan();
+      const gap = body.slice(start, scanner.getTokenOffset());
+      if (gap.includes("/")) content += gap;
+    }
+    const line = body.lastIndexOf("\n", offset - 1) + 1;
+    const newline = /^[ \t]*\r?\n/.exec(body.slice(end));
+    if (!content && newline && !body.slice(line, offset).trim()) {
+      offset = line;
+      end += newline[0].length;
+    }
+    edits.push({ offset, length: end - offset, content });
+  }
+  return bom + applyEdits(body, edits);
 }
 
 export type Edit = { path: string[]; value: unknown };

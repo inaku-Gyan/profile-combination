@@ -45,6 +45,9 @@ export type Graph = {
 export function bindingKey(id: string, source: Source) {
   return JSON.stringify([id, refKey(source)]);
 }
+export function ownedBy(key: string, id: string) {
+  return key.startsWith("[" + JSON.stringify(id) + ",");
+}
 
 export function resolveSource(catalog: Catalog, owner: Profile, source: Source, saved: Bindings) {
   const profile = lookup(catalog, source);

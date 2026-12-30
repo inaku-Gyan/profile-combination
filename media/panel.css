@@ -419,6 +419,32 @@ nav {
 .enroll-actions {
   margin-top: 16px;
 }
+.stop-row {
+  gap: 15px;
+}
+.stop-row .grow {
+  flex-basis: min(100%, 350px);
+}
+.stop-row .note {
+  margin-bottom: 0;
+}
+.stop-button:not(:disabled) {
+  color: var(--vscode-errorForeground, light-dark(#af2929, #ffa498));
+  border-color: color-mix(in srgb, currentColor 45%, transparent);
+}
+.stop-management .tools {
+  margin-top: 10px;
+}
+.stop-confirmation {
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  border-radius: 4px;
+  background: var(--panel);
+  padding: 13px 16px;
+}
+.stop-management strong {
+  font-size: 1.08em;
+}
 .track {
   gap: 14px;
   padding: 11px 13px;
