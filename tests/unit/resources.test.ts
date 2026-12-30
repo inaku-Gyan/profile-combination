@@ -2,7 +2,6 @@ import { test, expect } from "vite-plus/test";
 import { saveConfig } from "../../src/apply.js";
 import { preview } from "../../src/plan.js";
 import { snapshot } from "../../src/snapshot.js";
-import { decode } from "../../src/state.js";
 import { fixture, execute, sources, source, root } from "./fixtures.js";
 
 const ext = "profileCombination.extensions";
@@ -44,21 +43,19 @@ test("import and apply have the same boundaries and stop tracking a released res
     Child: { ...sources("E") },
   });
   await f.installed("W", ids);
-  await execute(f.env, { mode: "import" });
+  await execute(f.env, { mode: "import", target: { id: "W", resource: "settings" } });
   expect((await f.get("W"))[ext]).toBeUndefined();
   expect((await f.get("E"))[cfg]).toBeUndefined();
   await execute(f.env);
   expect((await f.get("E")).size).toBe(22);
   expect((await f.get("Child")).size).toBeUndefined();
-  expect(decode(await f.get("E"))?.actual).toEqual({});
   const w = await f.get("W");
   delete w[cfg];
   await f.put("W", { ...w, ...sources() });
   await execute(f.env);
   expect((await f.get("W")).size).toBe(20);
-  expect(decode(await f.get("W"))?.actual).toEqual({});
   await f.put("W", { ...(await f.get("W")), ...sources("R") });
-  await execute(f.env, { mode: "import" });
+  await execute(f.env, { mode: "import", target: { id: "W", resource: "settings" } });
   expect((await f.get("W"))[cfg]).toEqual({ override: { size: 20 } });
 });
 test("saving a normalized definition cannot accidentally opt in to unmanaged resources", async () => {

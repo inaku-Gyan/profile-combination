@@ -34,9 +34,8 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
       node.classList.add("missing");
       node.append(
         note(
-          (missingIn
-            ? "Preview Apply definitions to verify Marketplace availability for " + missingIn + ". "
-            : "") + "Opening details does not switch profiles.",
+          (missingIn ? "Apply checks Marketplace availability for " + missingIn + ". " : "") +
+            "Opening details does not switch profiles.",
         ),
       );
     }
@@ -52,14 +51,9 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
     input.placeholder = "Filter by name or ID";
     input.setAttribute("aria-label", "Filter extensions by name or ID");
     const list = div("groups");
-    const preview = !p.rebuild || (p.rebuild.kind === "different" && p.rebuild.canApply);
     const groups = [
       ["Missing", p.missing, true],
-      [
-        p.sharedExtensions ? "Shared with Default" : p.stateIssue ? "Installed" : "Owned",
-        p.owned,
-        true,
-      ],
+      ["Owned", p.owned, true],
       ["Inherited", p.inherited, true],
       ["Provided locally · unmanaged", p.local, false],
       ["Ignored locally", p.ignoredInstalled, false],
@@ -75,13 +69,7 @@ export function extensionBrowser(listings: Listings, open: (id: string) => void)
         if (!matches.length) continue;
         const key = JSON.stringify([p.id, label, !!query]);
         list.append(
-          group(
-            key,
-            label,
-            matches,
-            show || !!query,
-            label === "Missing" && preview ? p.name : undefined,
-          ),
+          group(key, label, matches, show || !!query, label === "Missing" ? p.name : undefined),
         );
       }
       if (p.extensionIssue)

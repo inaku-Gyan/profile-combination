@@ -4,7 +4,7 @@ import { expect, test, vi } from "vite-plus/test";
 import { activate } from "../../src/extension.js";
 import { Session, type View } from "../../src/session.js";
 import { extensionId } from "../../src/config.js";
-import { fixture } from "./fixtures.js";
+import { fixture, root, source } from "./fixtures.js";
 
 function deferred() {
   let resolve!: () => void;
@@ -73,10 +73,12 @@ vi.mock(import("../../src/extensions.js"), async (actual) => ({
   desktopRunner: () => host.run,
 }));
 
+const base = { "profileCombination.sources": [source("Base", false, true)] };
+const request = { action: "preview", id: "Base", resource: "extensions" };
 async function start(ids = ["org.tool"]) {
   vi.clearAllMocks();
-  const doc = { "profileCombination.extensions": { install: ids } };
-  const f = await fixture({ Vue: doc });
+  const doc = { ...base, "profileCombination.extensions": { install: ids } };
+  const f = await fixture({ Base: root, Vue: doc });
   host.create.mockImplementation(panel);
   const probe = deferred();
   const started = deferred();
@@ -96,7 +98,7 @@ async function start(ids = ["org.tool"]) {
   await open();
   const first = host.create.mock.results[0]!.value as ReturnType<typeof panel>;
   await first.send({ action: "ready" });
-  const checking = first.send({ action: "mode", mode: "apply", previewId: 1 });
+  const checking = first.send({ ...request, previewId: 1 });
   await started.promise;
   const signal = host.signal.mock.calls[0]![0];
   async function finish() {
@@ -207,7 +209,7 @@ test("only a visible manager renews its badge, without repeating the lookup", as
   }
 });
 
-test("Cancel stops queued probes and a late response cannot replace the import view", async () => {
+test("Cancel stops queued probes and a late response cannot replace the management view", async () => {
   const { first, finish, signal, api } = await start(["org.a", "org.b", "org.c", "org.d"]);
   const post = first.webview.postMessage;
   expect(post.mock.calls.map(([message]) => message.partial).filter(Boolean)).toEqual([
@@ -223,13 +225,13 @@ test("Cancel stops queued probes and a late response cannot replace the import v
   });
   await first.send({ action: "cancelPreview", previewId: 1 });
   expect(signal.aborted).toBe(true);
-  await first.send({ action: "mode", mode: "import" });
-  expect(api.session()?.view().mode).toBe("import");
+  await first.send({ action: "refresh" });
+  expect(api.session()?.view().target).toBeUndefined();
   post.mockClear();
   await finish();
   expect(host.probe).toHaveBeenCalledTimes(3);
   expect(post).not.toHaveBeenCalled();
-  expect(api.session()?.view().mode).toBe("import");
+  expect(api.session()?.view().target).toBeUndefined();
 });
 
 const ui = { open: async () => {}, confirm: async () => true };
@@ -237,13 +239,15 @@ const ui = { open: async () => {}, confirm: async () => true };
 test("local changes and pending removals appear before probes, ready rows resolve while siblings wait", async () => {
   const key = "profileCombination.extensions";
   const f = await fixture({
+    Base: root,
     Work: {
+      ...base,
       font: 14,
       "profileCombination.settings": { override: { font: 16 } },
       [key]: { install: ["org.fast"] },
     },
-    Slow: { [key]: { install: ["org.slow"] } },
-    Failure: { [key]: { install: ["org.fail"] } },
+    Slow: { ...base, [key]: { install: ["org.slow"] } },
+    Failure: { ...base, [key]: { install: ["org.fail"] } },
   });
   await f.installed("Work", ["org.extra", "org.helper"]);
   const slow = deferred(),
@@ -265,7 +269,7 @@ test("local changes and pending removals appear before probes, ready rows resolv
   });
   const updates: View[] = [];
   const session = await Session.start({ ...f.env, run, probe: () => probe });
-  const pending = session.handle({ action: "mode", mode: "apply" }, ui, {
+  const pending = session.handle(request, ui, {
     signal: new AbortController().signal,
     progress: () => {},
     partial(view) {
@@ -279,7 +283,7 @@ test("local changes and pending removals appear before probes, ready rows resolv
   });
   await started.promise;
   const first = updates[0]!.plans.find((p) => p.id === "Work")!;
-  expect(first.summary.settings).toMatchObject([{ path: ["font"], action: "change" }]);
+  expect(first.summary.settings).toEqual([]);
   expect(first.pendingRemovals).toEqual(["org.extra", "org.helper"]);
   expect(first.removed).toEqual([]);
   expect(first.summary.clearsExtensions).toBe(false);
@@ -304,7 +308,7 @@ test("local changes and pending removals appear before probes, ready rows resolv
     { ids: ["org.fail"], reason: "Timed out" },
   ]);
   expect(latest.plans.find((p) => p.id === "Slow")?.missing).toEqual(["org.slow"]);
-  await expect(session.handle({ action: "apply", mode: "apply" }, ui)).rejects.toThrow(/preview/);
+  await expect(session.handle({ action: "apply", mode: "apply" }, ui)).rejects.toThrow(/Review/);
   slow.resolve();
   await pending;
   expect(session.view()).toMatchObject({ ready: 2, canApply: true, prepared: true });
@@ -313,35 +317,36 @@ test("local changes and pending removals appear before probes, ready rows resolv
 });
 
 test("stopping a fresh check leaves no way to submit the last completed plan", async () => {
-  const f = await fixture({ Work: { "profileCombination.extensions": { install: ["org.tool"] } } });
+  const f = await fixture({
+    Base: root,
+    Work: { ...base, "profileCombination.extensions": { install: ["org.tool"] } },
+  });
   const run = vi.fn();
-  const session = await Session.start(
-    {
-      ...f.env,
-      run,
-      probe: () => async (id) => ({
-        id,
-        version: "1",
-        origin: "gallery",
-        verified: true,
-        protected: false,
-        pack: [],
-        requires: [],
-      }),
-    },
-    "apply",
-  );
+  const session = await Session.start({
+    ...f.env,
+    run,
+    probe: () => async (id) => ({
+      id,
+      version: "1",
+      origin: "gallery",
+      verified: true,
+      protected: false,
+      pack: [],
+      requires: [],
+    }),
+  });
+  await session.handle(request, ui);
   expect(session.view().canApply).toBe(true);
   const controller = new AbortController();
   await expect(
-    session.handle({ action: "mode", mode: "apply" }, ui, {
+    session.handle(request, ui, {
       signal: controller.signal,
       progress: () => {},
       partial: () => controller.abort(),
     }),
   ).rejects.toThrow(/abort/i);
   expect(session.view().canApply).toBe(false);
-  await expect(session.handle({ action: "apply", mode: "apply" }, ui)).rejects.toThrow(/preview/);
+  await expect(session.handle({ action: "apply", mode: "apply" }, ui)).rejects.toThrow(/Review/);
   expect(run).not.toHaveBeenCalled();
 });
 
@@ -358,7 +363,7 @@ test("restarting preview reports new dependencies and ignores an older late fail
   }));
   const post = first.webview.postMessage;
   post.mockClear();
-  await first.send({ action: "refresh", mode: "apply", previewId: 2 });
+  await first.send({ ...request, previewId: 2 });
   expect(signal.aborted).toBe(true);
   expect(post).toHaveBeenCalledWith({
     previewId: 2,
@@ -367,7 +372,7 @@ test("restarting preview reports new dependencies and ignores an older late fail
   expect(post).toHaveBeenLastCalledWith(
     expect.objectContaining({
       previewId: 2,
-      view: expect.objectContaining({ mode: "apply", prepared: true, canApply: true }),
+      view: expect.objectContaining({ prepared: true, canApply: true }),
     }),
   );
   post.mockClear();

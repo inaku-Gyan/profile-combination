@@ -1,9 +1,22 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, expect, vi } from "vite-plus/test";
-import { operate } from "../../src/operation.js";
-import { decode } from "../../src/state.js";
-import { parseRequest } from "../../src/cli.js";
+import { apply } from "../../src/apply.js";
+import { describe } from "../../src/plan.js";
+import type { Environment } from "../../src/snapshot.js";
+async function summary(env: Environment) {
+  const snap = await snapshot(env);
+  const batch = await prepare(snap);
+  expect(batch.errors.size).toBe(0);
+  return {
+    plans: batch.plans.map((plan) => describe(plan, snap.globalExtensions)),
+    globalExtensions: [...snap.globalExtensions],
+  };
+}
+async function runPlan(env: Environment) {
+  const snap = await snapshot(env);
+  return apply(snap, await prepare(snap));
+}
 import type { Runner, Installed } from "../../src/extensions.js";
 import { validate } from "../../src/validation.js";
 import { preview, prepare, groupedProblems } from "../../src/plan.js";
@@ -27,7 +40,6 @@ test("manual providers remain local even with the same ID as a separate gallery 
     data[2].metadata.source = "vsix";
     await writeFile(file, JSON.stringify(data));
   }
-  await execute(f.env, { mode: "import", force: true });
   expect((await f.get("W"))[ext]).toEqual({ install: ["org.declared"] });
   const [w, child] = preview(await snapshot(f.env)).plans;
   expect(w?.ops).toMatchObject({ actions: [], missing: [] });
@@ -69,7 +81,6 @@ test("isolated lookup is explicit and resolves new requirements once across targ
   });
   const env = { ...f.env, run: vi.fn(), probe: () => lookup };
   await validate(env);
-  await execute(env, { mode: "import" });
   const snap = await snapshot(env);
   preview(snap);
   expect(lookup).not.toHaveBeenCalled();
@@ -102,42 +113,6 @@ test("a verified required dependency cannot be removed even if also a pack membe
     }),
   ]);
   expect((await prepare(await snapshot(f.env))).errors.has("W")).toBe(true);
-});
-test("import folds only proven new dependencies and members, preserving explicit and ambiguous ones", async () => {
-  const ids = [
-    "org.pack",
-    "org.member",
-    "org.dep",
-    "org.lib",
-    "org.cycle1",
-    "org.cycle2",
-    "org.unknown",
-  ];
-  const f = await fixture({ W: { [ext]: { install: ["org.lib"] } } });
-  await f.installed("W", ids);
-  await manifest(f.extensions, "pack", {
-    extensionPack: ["org.member"],
-    extensionDependencies: ["org.dep"],
-  });
-  await manifest(f.extensions, "dep", { extensionDependencies: ["org.lib"] });
-  await manifest(f.extensions, "cycle1", { extensionPack: ["org.cycle2"] });
-  await manifest(f.extensions, "cycle2", { extensionPack: ["org.cycle1"] });
-  await manifest(f.extensions, "unknown", { extensionPack: "bad" });
-  await execute(f.env, { mode: "import" });
-  expect((await f.get("W"))[ext]).toEqual({
-    install: ["org.lib", "org.pack", "org.cycle1", "org.cycle2", "org.unknown"],
-  });
-  await execute(f.env);
-  await f.installed(
-    "W",
-    ids.filter((x) => x !== "org.member"),
-  );
-  await manifest(f.extensions, "pack", {
-    extensionPack: ["org.member"],
-    extensionDependencies: ["org.dep"],
-  });
-  await execute(f.env, { mode: "import" });
-  expect((await f.get("W"))[ext]).toMatchObject({ remove: ["org.member"] });
 });
 test.each(["offline", "global", "replacement", "prerelease", "cycle"])(
   "preflight skips unsafe %s installs",
@@ -186,26 +161,21 @@ test("preview and direct apply install dependencies first, verify each change th
   };
   const env = { ...f.env, run, probe };
   const before = await f.get("W");
-  const report = await operate(env, { op: "apply", preview: true });
-  expect(report.status).toBe("ok");
+  const report = await summary(env);
   expect(JSON.stringify(report)).not.toMatch(/private|profileCombination.state/);
   expect(report.plans?.[0]?.extensions).toContainEqual(
     expect.objectContaining({ id: "org.dep", action: "install", reason: "Required by org.main" }),
   );
   expect(await f.get("W")).toEqual(before);
   expect(calls).toEqual([]);
-  const cmd = { op: "apply", planId: report.planId! } as const;
-  expect(parseRequest(JSON.stringify(cmd))).toEqual(cmd);
-  const result = await operate(env, cmd);
-  expect(result.status, JSON.stringify(result)).toBe("ok");
+  const result = await runPlan(env);
+  expect(result.every((r) => r.ok)).toBe(true);
   expect(calls).toEqual(["+org.dep", "+org.main", "-org.extra"]);
   const saved = await f.get("W");
   expect(saved.token).toBe("private");
-  expect(decode(saved)?.actual["org.main"]).toBe("installed");
-  expect(decode(saved)?.actual["org.dep"]).toBe("installed");
-  expect((await operate(env, { op: "apply" })).results).toEqual([]);
+  expect(saved["profileCombination.state"]).toBeUndefined();
+  expect(await runPlan(env)).toEqual([]);
   expect(await f.get("W")).toEqual(saved);
-  expect((await operate(env, cmd)).code).toBe("stalePlan");
   expect(calls).toHaveLength(3);
 });
 test("a blocked target does not advance anything and its child still follows its definition", async () => {
@@ -217,14 +187,10 @@ test("a blocked target does not advance anything and its child still follows its
   });
   await f.installed("Bad", ["org.old"]);
   const before = await f.get("Bad");
-  const preview = await operate(f.env, { op: "apply", preview: true });
-  expect(preview.status).toBe("partial");
+  const preview = await summary(f.env);
   expect(preview.plans?.find((p) => p.profile === "Bad")?.skips.length).toBe(1);
-  const result = await operate(f.env, { op: "apply" });
-  expect(result.status).toBe("partial");
-  expect(result.results).toContainEqual(
-    expect.objectContaining({ name: "Bad", status: "skipped" }),
-  );
+  const result = await runPlan(f.env);
+  expect(result).toContainEqual(expect.objectContaining({ name: "Bad", status: "skipped" }));
   expect(await f.get("Bad")).toEqual(before);
   expect((await f.get("Other")).z).toBe(4);
   expect((await f.get("Child")).x).toBe(3);
@@ -240,17 +206,13 @@ test("an unreadable root blocks only targets that need its unknown extensions", 
   await writeFile(join(f.profile("Base"), "extensions.json"), "broken");
   await f.installed("W", ["org.mine"]);
   const run = vi.fn();
-  const result = await operate({ ...f.env, run }, { op: "apply" });
-  expect(result.status).toBe("partial");
-  expect(result.results?.filter((r) => r.status === "skipped").map((r) => r.name)).toEqual([
-    "W",
-    "Child",
-  ]);
+  const result = await runPlan({ ...f.env, run });
+  expect(result.filter((r) => r.status === "skipped").map((r) => r.name)).toEqual(["W", "Child"]);
   expect((await f.get("S")).x).toBe(4);
   expect(run).not.toHaveBeenCalled();
 });
 test.each(["missing", "changedVersion", "extra"])(
-  "installation %s stops immediately, leaving settings and baseline untouched",
+  "installation %s stops immediately, leaving settings and definitions untouched",
   async (failure) => {
     const f = await fixture({
       W: { [ext]: { install: ["org.tool"] }, [setting]: { override: { x: 4 } } },
@@ -270,10 +232,9 @@ test.each(["missing", "changedVersion", "extra"])(
           await f.installed("W", failure === "extra" ? ["org.tool", "org.extra"] : ["org.tool"]);
       },
     };
-    const result = await operate(env, { op: "apply" });
-    expect(result.status).toBe("failed");
-    expect(result.results?.[0]?.status).toBe("failed");
-    expect(result.results?.slice(1).every((r) => r.status === "notRun")).toBe(true);
+    const result = await runPlan(env);
+    expect(result?.[0]?.status).toBe("failed");
+    expect(result?.slice(1).every((r) => r.status === "notRun")).toBe(true);
     expect(await f.get("W")).toEqual(before);
     expect((await f.get("Other")).y).toBeUndefined();
   },
@@ -285,33 +246,21 @@ test("previews expire when the compatible version or skip scope changes, even ac
   });
   const run = vi.fn();
   const env = { ...f.env, run, probe: () => async (id: string) => record(id) };
-  const { planId } = await operate(env, { op: "apply", preview: true });
+  const snap = await snapshot(env);
+  const plan = await prepare(snap);
   for (const version of ["2", "offline"]) {
-    const result = await operate(
-      {
-        ...env,
-        probe: () => async (id) => {
-          if (version === "offline") throw new Error("offline");
-          return { ...record(id), version };
-        },
+    const updated = await snapshot({
+      ...env,
+      probe: () => async (id: string) => {
+        if (version === "offline") throw new Error("offline");
+        return { ...record(id), version };
       },
-      { op: "apply", planId: planId! },
-    );
-    expect(result.code).toBe("stalePlan");
+    });
+    await expect(apply(updated, plan, true)).rejects.toThrow(/changed/);
   }
   expect((await f.get("Other")).x).toBeUndefined();
   expect(run).not.toHaveBeenCalled();
 });
-test.each([
-  { op: "apply", force: true },
-  { op: "apply", preview: "yes" },
-  { op: "apply", preview: true, planId: "a".repeat(43) },
-  { op: "import", preview: true },
-  { op: "apply", planId: "oops" },
-])("reject invalid request %s", (data) =>
-  expect(parseRequest(JSON.stringify(data))).toBeUndefined(),
-);
-
 test("a missing main extension can turn an unsafe removal into a retained dependency", async () => {
   const f = await fixture({
     W: { [ext]: { install: ["org.main"], ignore: ["org.ignored"] } },
@@ -323,8 +272,7 @@ test("a missing main extension can turn an unsafe removal into a retained depend
     run: vi.fn(),
     probe: () => async (id: string) => record(id, ["org.dep"]),
   };
-  const result = await operate(env, { op: "apply", preview: true });
-  expect(result.status).toBe("ok");
+  const result = await summary(env);
   expect(result.plans![0]?.extensions).toContainEqual(
     expect.objectContaining({
       id: "org.dep",
@@ -338,9 +286,8 @@ test("built-in IDs in the native inventory never become personal or removable", 
   const f = await fixture({ W: { [ext]: { install: [] } } });
   await f.installed("W", ["org.builtin"]);
   const env = { ...f.env, run: vi.fn(), builtin: new Set(["org.builtin"]) };
-  const result = await operate(env, { op: "apply", preview: true });
+  const result = await summary(env);
   expect(result.plans![0]?.extensions[0]?.action).toBe("keep");
-  await execute(env, { mode: "import" });
   expect((await f.get("W"))[ext]).toEqual({ install: [] });
 });
 
@@ -349,7 +296,7 @@ test("a settings override is attributed to the target even with a source", async
     Base: { ...root, x: 9 },
     W: { "profileCombination.sources": [source("Base")], [setting]: { override: { x: 4 } } },
   });
-  const result = await operate(f.env, { op: "apply", preview: true });
+  const result = await summary(f.env);
   expect(result.plans![0]?.settings[0]?.source).toBe("W");
 });
 
@@ -359,7 +306,7 @@ test("the apply report flags unimported changes and lists global extensions only
   await f.installed("W", ["org.shared"]);
   await execute(f.env);
   await f.installed("W", ["org.shared", "org.extra"]);
-  const result = await operate({ ...f.env, run: vi.fn() }, { op: "apply", preview: true });
+  const result = await summary({ ...f.env, run: vi.fn() });
   expect(result.globalExtensions).toEqual(["org.shared"]);
   expect(result.plans?.[0]?.extensions).toMatchObject([
     { id: "org.extra", action: "uninstall", replacesLocal: true },

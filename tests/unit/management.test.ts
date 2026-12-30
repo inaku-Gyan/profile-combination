@@ -36,7 +36,7 @@ test("control removal preserves comment boundaries and the original trailing com
   const ordinary = '  "font"  :  14 /* keep , */';
   for (const comma of [",", ""]) {
     const text = ["{", "  " + key, ordinary + ",", "  " + last + comma, "}"].join("\n");
-    expect(withoutControls(text)).toBe(["{", ordinary + comma, "}"].join("\n"));
+    expect(withoutControls(text)).toBe(["{", ordinary + ",", "  " + last + comma, "}"].join("\n"));
   }
   expect(withoutControls('{"profileCombination.root":true,}')).toBe("{}");
 });
@@ -108,6 +108,7 @@ test("stop managing removes only the selected profile's controls and direct bind
   expect(await readBindings(f.env)).toEqual(retained);
   expect(await f.get("Work")).toEqual({
     "editor.tabSize": 4,
+    "profileCombination.state": "broken",
     other: { "profileCombination.settings": 1 },
     "[rust]": { "profileCombination.state": 3 },
     profileCombination: "profileCombination.id",
@@ -138,7 +139,6 @@ test.each([
   '{ "profileCombination.root": true, }',
   '{"profileCombination.sources":[]}',
   '{"profileCombination.id":"rules"}',
-  '{"profileCombination.state": {"unknown":1}}',
   '{"profileCombination.sources":"oops"}',
   '{"profileCombination.settings":{"invalid":false}}',
   '{"profileCombination.root":true, "profileCombination.id":"bad", "profileCombination.typo":[]}',
@@ -168,8 +168,8 @@ test("direct users include names, custom IDs, active bindings, cycles and hidden
     JSON.stringify({ [bindingKey("Four", source("FormerName"))]: "Work" }),
   );
   const s = await Session.start(f.env);
-  expect(status(s)?.dependents).toEqual(["One", "Two", "Three", "Four"]);
-  await expect(s.handle(stop(), ui)).rejects.toThrow(/One.*Two.*Three.*Four/);
+  expect(status(s)?.dependents).toEqual(["One", "Three", "Four"]);
+  await expect(s.handle(stop(), ui)).rejects.toThrow(/One.*Three.*Four/);
   expect(await f.get("Work")).toEqual({ ...sources("One"), "profileCombination.id": "base" });
 });
 
@@ -197,8 +197,8 @@ test("reads only independent settings and refuses unsafe or ambiguous identities
   const s = await Session.start(f.env);
   for (const id of [builtIn, "Shared", "Work", "Twin", "A", "B", "Outside", "missing"])
     await expect(s.handle(stop(id), ui)).rejects.toThrow();
-  await s.handle(stop("Quick"), ui);
-  expect(await f.get("Quick")).toEqual({});
+  await expect(s.handle(stop("Quick"), ui)).rejects.toThrow();
+  expect(await f.get("Quick")).toEqual(root);
   expect(await f.get("Shared")).toEqual(root);
   expect(await f.get("Default")).toEqual({ "profileCombination.global.settings": {} });
 });

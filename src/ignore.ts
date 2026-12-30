@@ -1,4 +1,4 @@
-import { language, listOf, object, prefix, type Document, type ItemList } from "./config.js";
+import { language, listOf, object, prefix, type Document } from "./config.js";
 import { setting, type Units } from "./graph.js";
 import { builtIn, type Catalog, type Profile } from "./profiles.js";
 import {
@@ -14,19 +14,8 @@ import {
   within,
 } from "./units.js";
 
-export function sharedIgnore(catalog: Catalog, p: Profile): ItemList {
-  const base = catalog.profiles.get(builtIn)!.config;
-  return {
-    settings: p.sharedSettings ? base.settings.ignore : [],
-    extensions: p.sharedExtensions ? base.extensions.ignore : [],
-  };
-}
 export function effectiveIgnore(catalog: Catalog, p: Profile) {
-  return new Set([
-    ...listKeys(catalog.globalIgnore),
-    ...listKeys(sharedIgnore(catalog, p)),
-    ...listKeys(listOf(p.config, "ignore")),
-  ]);
+  return new Set([...listKeys(catalog.globalIgnore), ...listKeys(listOf(p.config, "ignore"))]);
 }
 export function ignored(keys: ReadonlySet<string>, key: string) {
   return keys.has(key) || (keys.size > 0 && ancestors(key).some((parent) => keys.has(parent)));

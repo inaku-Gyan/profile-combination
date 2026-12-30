@@ -10,8 +10,7 @@ import { snapshot, type Environment } from "../../src/snapshot.js";
 export async function execute(env: Environment, request: Request = {}) {
   const snap = await snapshot(env),
     batch = preview(snap, request);
-  if (batch.errors.size || batch.pending)
-    throw new Error(JSON.stringify({ errors: [...batch.errors], conflicts: batch.conflicts }));
+  if (batch.errors.size) throw new Error(JSON.stringify({ errors: [...batch.errors] }));
   const report = await apply(snap, batch);
   if (report.some((r) => !r.ok)) throw new Error(JSON.stringify(report));
   return batch;

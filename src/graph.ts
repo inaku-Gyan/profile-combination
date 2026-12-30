@@ -5,7 +5,6 @@ import { lookup, role, type Catalog, type Profile } from "./profiles.js";
 import { setting } from "./identifiers.js";
 export { setting };
 
-export type Digests = Record<string, string>;
 export type Units = Map<string, unknown>;
 export type Resource = "settings" | "extensions";
 export type Bindings = Record<string, string>;
@@ -21,17 +20,6 @@ export function fingerprint(value: unknown): string {
       : v,
   );
   return createHash("sha256").update(canonical).digest("base64url");
-}
-
-export function digests(units: Units): Digests {
-  return Object.fromEntries(
-    [...units].map(([key, value]) => [key, setting(key) ? fingerprint(value) : "installed"]),
-  );
-}
-export function differences(previous: Digests, current: Digests) {
-  return [...new Set([...Object.keys(previous), ...Object.keys(current)])].filter(
-    (k) => previous[k] !== current[k],
-  );
 }
 
 export type Edge = { source: Source; profile: Profile };
@@ -81,8 +69,7 @@ export function trace(
     const list: Edge[] = [];
     parents.set(p.id, list);
     for (const source of p.config.sources) {
-      if (resource && (!source[resource] || (resource === "extensions" && p.sharedExtensions)))
-        continue;
+      if (resource && !source[resource]) continue;
       const profile = resolveSource(catalog, p, source, saved);
       check(
         !list.some((e) => e.profile === profile),
@@ -106,32 +93,10 @@ export function layers(graph: Graph, resource: Resource) {
   function visit(p: Profile) {
     if (seen.has(p.id)) return;
     seen.add(p.id);
-    if (!(resource === "extensions" && p.sharedExtensions))
-      for (const edge of graph.parents.get(p.id) ?? [])
-        if (edge.source[resource]) visit(edge.profile);
+    for (const edge of graph.parents.get(p.id) ?? [])
+      if (edge.source[resource]) visit(edge.profile);
     if (p !== graph.root) result.push(p);
   }
   if (!graph.resource || resource === graph.resource) visit(graph.root);
   return result;
-}
-
-export interface Conflict {
-  path: string[];
-  key: string;
-}
-
-// Follow only edges which can actually deliver this resource, including diamonds.
-export function pathFrom(graph: Graph, origin: string, resource: Resource) {
-  const seen = new Set<string>();
-  function walk(p: Profile): string[] | undefined {
-    if (p.id === origin) return [p.id];
-    if (seen.has(p.id) || (resource === "extensions" && p.sharedExtensions)) return;
-    seen.add(p.id);
-    for (const edge of graph.parents.get(p.id) ?? []) {
-      if (!edge.source[resource]) continue;
-      const path = walk(edge.profile);
-      if (path) return [...path, p.id];
-    }
-  }
-  return walk(graph.root);
 }

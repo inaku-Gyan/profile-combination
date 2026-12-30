@@ -58,7 +58,7 @@ test("custom ID survives rename and is never confused with the native ID, name o
   expect(() => lookup(duplicate, { profile: "z" })).toThrow(/Duplicate/);
 });
 
-test("only user files define inheritance, shared settings alias Default and shared extensions remain separate", async () => {
+test("only user files define inheritance, both kinds of shared profile are excluded", async () => {
   const f = await fixture({
     Default: {
       "profileCombination.global.settings": { mergeRules: { x: "deep" } },
@@ -77,10 +77,7 @@ test("only user files define inheritance, shared settings alias Default and shar
   );
   const before = await readFile(f.registry, "utf8");
   const cat = await discover(f.user, ["z"]);
-  const shared = lookup(cat, { profile: "one" });
-  expect(shared.data.font).toBe(14);
-  expect(() => writable(shared)).toThrow();
-  expect(lookup(cat, { profile: "two" }).sharedExtensions).toBe(true);
+  for (const profile of ["one", "two"]) expect(() => lookup(cat, { profile })).toThrow(/Missing/);
   expect(cat.rules.x).toBe("deep");
   for (const key of ["y", "z", "mcp"]) expect(cat.shared.has(key)).toBe(true);
   expect(() => lookup(cat, { profile: "broken" })).toThrow();

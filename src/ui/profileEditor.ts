@@ -29,9 +29,10 @@ export function profileEditor(
 ) {
   const { send, render, scratch, select } = controls;
   editor.sync(p);
+  if (p.builtin && editor.tab === "metadata") editor.tab = "settings";
   const { tab, config: draft } = editor;
-  const root = p.config.root;
-  const shared = tab === "extensions" && p.sharedExtensions;
+  const root = p.config.root || p.builtin;
+  const availableTabs = p.builtin ? sections.filter((key) => key !== "metadata") : sections;
   const review = state.settingsReview?.id === p.id ? state.settingsReview : undefined;
   const entries = extensionRows(
     p.inventory,
@@ -55,7 +56,7 @@ export function profileEditor(
   const hint = div("note section-hint");
   const overrides = el("textarea", "overrides");
   const extensionUI =
-    tab === "extensions" && !shared
+    tab === "extensions"
       ? extensionEditor(p, state, editor, entries, extensions, changed)
       : undefined;
   function save() {
@@ -81,7 +82,7 @@ export function profileEditor(
   }
   function header() {
     tabs.replaceChildren();
-    for (const key of sections) {
+    for (const key of availableTabs) {
       const active = key === tab;
       const label = labels[key];
       const b = button(
@@ -110,27 +111,24 @@ export function profileEditor(
         label,
       );
       const changes =
-        key === "settings"
-          ? review?.rows.length
-          : key === "extensions" && !p.sharedExtensions
-            ? entries.differences
-            : 0;
+        key === "settings" ? review?.rows.length : key === "extensions" ? entries.differences : 0;
       if (editor.dirty.has(key)) {
         b.append(el("span", "unsaved", "●"));
         b.title = label + " · Unsaved changes";
         b.setAttribute("aria-description", "Unsaved changes");
       } else if (changes) b.append(count(changes));
       b.onkeydown = (e) => {
-        const index = sections.indexOf(tab);
+        const index = availableTabs.indexOf(tab);
+        const length = availableTabs.length;
         const next =
           e.key === "ArrowRight"
-            ? (index + 1) % 3
+            ? (index + 1) % length
             : e.key === "ArrowLeft"
-              ? (index + 2) % 3
+              ? (index + length - 1) % length
               : e.key === "Home"
                 ? 0
                 : e.key === "End"
-                  ? 2
+                  ? length - 1
                   : -1;
         if (next >= 0) {
           e.preventDefault();
@@ -139,7 +137,6 @@ export function profileEditor(
       };
       tabs.append(b);
     }
-    if (shared) return;
     const dirty = editor.dirty.has(tab);
     const saveButton = tool(
       "Save " + (tab === "extensions" ? "rules" : tab),
@@ -159,34 +156,14 @@ export function profileEditor(
     actions.replaceChildren(saves);
     hint.textContent = "";
     if (tab === "metadata") return;
-    const ready =
-      !root &&
-      p.scope[tab] &&
-      editor.canSync(tab) &&
-      p.eligible &&
-      p.stateIssue?.kind !== "corrupt";
-    function sync(label: string, glyph: string, action: string, cls = "") {
-      const b = tool(
-        label,
-        glyph,
-        () => {
-          const choices =
-            action === "importSettings" && review?.kind === "import" ? editor.choices : undefined;
-          send(action, { id: p.id, choices });
-        },
-        cls,
-      );
-      b.disabled = !ready;
-      if (action === "applyExtensions") {
-        b.title = "Apply all managed extensions, including unchecked and hidden items.";
-        b.setAttribute("aria-description", b.title);
-      }
-      actions.append(b);
-    }
+    const resource = tab;
+    const effects = p.effects[resource];
+    const ready = editor.canSync(resource);
+    const canEdit = ready && p.eligible && p.scope[resource];
     if (tab === "settings" && !root) {
-      sync("Validate", "check", "validateSettings");
-      sync("Apply…", "cloud-download", "applySettings");
-      sync("Import…", "cloud-upload", "importSettings");
+      const validate = tool("Validate", "check", () => send("validateSettings", { id: p.id }));
+      validate.disabled = !canEdit;
+      actions.append(validate);
     }
     if (extensionUI) {
       actions.append(
@@ -197,10 +174,72 @@ export function profileEditor(
           if (editor.adding) document.getElementById("extension-id")?.focus();
         }),
       );
-      if (!root)
-        sync("Apply all extensions", "cloud-download", "applyExtensions", dirty ? "" : "primary");
     }
-    if (root)
+    const action = resource === "settings" ? "applySettings" : "applyExtensions";
+    const run = () =>
+      effects.downstream
+        ? send("preview", { id: p.id, resource })
+        : send(action, { id: p.id, onlyCurrent: true });
+    const primary = resource === "extensions" && !dirty ? "primary" : "";
+    const apply = tool(
+      effects.downstream || resource === "settings" ? "Apply…" : "Apply",
+      "cloud-download",
+      run,
+      primary,
+    );
+    apply.disabled = !ready || !effects.branch;
+    apply.title = root
+      ? "Apply " + resource + " to downstream profiles"
+      : "Apply " +
+        resource +
+        (effects.downstream ? " to this profile and downstream profiles" : " to this profile");
+    apply.setAttribute("aria-description", apply.title);
+    if (!root && effects.downstream) {
+      const toggle = el("button", "apply-toggle " + primary, profileIcon("chevron-down"));
+      toggle.type = "button";
+      toggle.setAttribute("aria-label", "Apply options");
+      toggle.setAttribute("aria-haspopup", "menu");
+      toggle.title = "Apply options";
+      toggle.disabled = !ready || (!effects.branch && !effects.current);
+      const menu = div("source-menu apply-menu");
+      menu.setAttribute("role", "menu");
+      menu.setAttribute("aria-label", "Apply options");
+      menu.popover = "auto";
+      toggle.popoverTargetElement = menu;
+      toggle.ariaExpanded = "false";
+      menu.onbeforetoggle = (e) => {
+        toggle.ariaExpanded = String(e.newState === "open");
+      };
+      const justHere = button("Apply to this profile only", () => {
+        menu.hidePopover();
+        send(action, { id: p.id, onlyCurrent: true });
+      });
+      justHere.setAttribute("role", "menuitem");
+      justHere.disabled = !canEdit || !effects.current;
+      justHere.autofocus = true;
+      toggle.onkeydown = (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          toggle.click();
+        }
+      };
+      menu.onkeydown = (e) => {
+        if (e.key === "Tab") menu.hidePopover();
+      };
+      menu.append(justHere);
+      actions.append(div("split-apply", apply, toggle, menu));
+    } else actions.append(apply);
+    if (resource === "settings" && !root) {
+      const importButton = tool("Import…", "cloud-upload", () =>
+        send("importSettings", { id: p.id }),
+      );
+      importButton.disabled = !canEdit || !p.effects.importSettings;
+      importButton.title =
+        "Update this profile’s rules from all differences in its current settings";
+      actions.append(importButton);
+    }
+    if (effects.problem) hint.textContent = effects.problem;
+    else if (root)
       hint.textContent =
         "This root supplies its current " + tab + ". Only ignore rules can be changed here.";
     else if (!editor.canSync(tab)) {
@@ -248,12 +287,8 @@ export function profileEditor(
     if (!draft.root || draft.sources.length) section.append(editSources());
     return;
   }
-  if (shared) {
-    section.append(extensions.inventory(p, state.globalExtensions, false));
-    return;
-  }
   if (tab === "settings") {
-    if (review && editor.canSync(tab)) section.append(comparison(review, editor.choices));
+    if (review && editor.canSync(tab)) section.append(comparison(review));
     if (!root) {
       overrides.rows = 9;
       overrides.spellcheck = false;
@@ -327,15 +362,10 @@ export function profileEditor(
       );
       for (const k of ["settings", "extensions"] as const) {
         row.append(
-          checkbox(
-            k === "settings" ? "Settings" : "Extensions",
-            s[k],
-            (checked) => {
-              s[k] = checked;
-              change();
-            },
-            k === "extensions" && p.sharedExtensions && !s[k],
-          ),
+          checkbox(k === "settings" ? "Settings" : "Extensions", s[k], (checked) => {
+            s[k] = checked;
+            change();
+          }),
         );
       }
       const up = button("↑", () => swap(i, -1), "icon", "Move " + label + " up");

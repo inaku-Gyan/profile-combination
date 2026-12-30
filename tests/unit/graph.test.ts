@@ -1,5 +1,5 @@
 import { expect, test } from "vite-plus/test";
-import { pathFrom, differences, digests, layers, trace, type Units } from "../../src/graph.js";
+import { layers, trace } from "../../src/graph.js";
 import { discover } from "../../src/profiles.js";
 import { fixture, source, sources, root } from "./fixtures.js";
 
@@ -14,9 +14,6 @@ test("ordered multi-level branches visit each common ancestor once per resource"
   const g = trace(c, c.profiles.get("Work")!);
   expect(layers(g, "settings").map((p) => p.id)).toEqual(["Base", "Web", "Back"]);
   expect(layers(g, "extensions").map((p) => p.id)).toEqual(["Back"]);
-  expect(pathFrom(g, "Base", "settings")).toEqual(["Base", "Web", "Work"]);
-  expect(pathFrom(g, "Base", "extensions")).toBeUndefined();
-  expect(pathFrom(g, "Back", "extensions")).toEqual(["Back", "Work"]);
 });
 test("a cycle or a native ID replacement blocks only dependent graphs", async () => {
   const f = await fixture({
@@ -37,17 +34,4 @@ test("a cycle or a native ID replacement blocks only dependent graphs", async ()
   ]);
   const d = await discover(f.user);
   expect(() => trace(d, d.profiles.get("B")!, saved)).toThrow(/Rebind/);
-});
-test("direct changes are relative to the last applied target, independent of new upstream values", () => {
-  const state = (size: number, other: unknown, ext: string): Units =>
-    new Map<string, unknown>([
-      ['["font"]', size],
-      ['["custom"]', other],
-      ["x.plugin", ext],
-    ]);
-  const old = digests(state(14, { a: 1, b: 2 }, "1.0"));
-  const newer = digests(state(16, { b: 2, a: 1 }, "2.0"));
-  const current = digests(state(14, { b: 2, a: 1 }, "disabled"));
-  expect(differences(old, current)).toEqual([]);
-  expect(differences(newer, current)).toEqual(['["font"]']);
 });

@@ -4,7 +4,6 @@ import { expect, test, vi } from "vite-plus/test";
 import { apply } from "../../src/apply.js";
 import { preview } from "../../src/plan.js";
 import { snapshot } from "../../src/snapshot.js";
-import { decode } from "../../src/state.js";
 import { validate } from "../../src/validation.js";
 import { execute, fixture, root, source, sources } from "./fixtures.js";
 
@@ -19,28 +18,17 @@ test("requirements propagate before installation and a never installed ID surviv
   });
   await f.installed("Base", [id]);
   const run = vi.fn(async () => {});
-  for (const force of [false, true]) {
+  for (let i = 0; i < 2; i++) {
     const batch = preview(await snapshot({ ...f.env, run }));
     for (const plan of batch.plans) expect(plan.ops.missing.sort()).toEqual(["test.local", id]);
     expect((await f.get("Target")).font).toBeUndefined();
-    expect(decode(await f.get("Target"))?.actual[id]).toBeUndefined();
-    await execute({ ...f.env, run }, { mode: "import", force });
+    await execute(
+      { ...f.env, run },
+      { mode: "import", target: { id: "Target", resource: "settings" } },
+    );
     expect((await f.get("Target"))[ext]).toEqual({ install: ["test.local"] });
   }
   expect(run).not.toHaveBeenCalled();
-});
-test("manual install adopts identical requirements, uninstall imports removal only for upstream requirements", async () => {
-  const f = await fixture({ Base: root, T: both });
-  await f.installed("Base", [id]);
-  await f.installed("T", [id]);
-  await execute(f.env);
-  await f.installed("T", [id, "test.local"]);
-  await execute(f.env, { mode: "import" });
-  expect((await f.get("T"))[ext]).toEqual({ install: ["test.local"] });
-  await f.installed("T", []);
-  await execute(f.env, { mode: "import" });
-  expect((await f.get("T"))[ext]).toEqual({ install: [], remove: [id] });
-  expect((await execute(f.env)).plans[0]?.ops.missing).toEqual([]);
 });
 test("a known inherited copy can be removed only after the last source stops providing it", async () => {
   const f = await fixture({
@@ -49,7 +37,6 @@ test("a known inherited copy can be removed only after the last source stops pro
     T: { "profileCombination.sources": [source("Base", false, true), source("B", false, true)] },
   });
   for (const name of ["Base", "B", "T"]) await f.installed(name, [id]);
-  await execute(f.env, { mode: "import" });
   await f.installed("B", []);
   await execute(f.env);
   await f.installed("Base", []);
@@ -59,7 +46,6 @@ test("a known inherited copy can be removed only after the last source stops pro
   const run = vi.fn(async () => f.installed("T", []));
   await execute({ ...f.env, run });
   expect(run).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "T" }), { id });
-  expect(decode(await f.get("T"))!.actual[id]).toBeUndefined();
 });
 test("undeclared categories stay unchanged until explicitly managed", async () => {
   const f = await fixture({ T: sources() });
@@ -79,15 +65,12 @@ test("global membership never becomes personal demand, but an existing personal 
   await f.installed("Default", [id], true);
   await f.installed("Mine", [id]);
   await f.installed("Other", [id]);
-  await execute(f.env, { mode: "import" });
+  await execute(f.env);
   const saved = await f.get("Other");
   expect(saved[ext]).toBeUndefined();
-  expect(decode(saved)?.globalExtensions).toEqual([id]);
-  expect(decode(saved)?.actual).toEqual({});
   expect((await f.get("Mine"))[ext]).toEqual({ install: [id] });
   await f.installed("Default", []);
   await f.installed("Mine", []);
-  expect(preview(await snapshot(f.env)).pending).toBe(0);
   await f.installed("Other", []);
   const after = preview(await snapshot(f.env));
   expect(after.plans.map((p) => p.ops.missing)).toEqual([[id], []]);
@@ -113,7 +96,7 @@ test("an invalid global list never authorizes changes to personal requirements",
   await expect(apply(snap, preview(snap))).rejects.toThrow();
   expect(await readFile(file, "utf8")).toBe("bad");
 });
-test("changing active sharing skips the entire shared category and keeps the other independent", async () => {
+test("sharing extensions excludes the profile and blocks dependents", async () => {
   const f = await fixture({
     Base: { ...root, x: 1 },
     Work: both,
@@ -125,10 +108,7 @@ test("changing active sharing skips the entire shared category and keeps the oth
   await f.installed("Default", ["test.common"]);
   await f.installed("Base", [id]);
   const batch = preview(await snapshot(f.env));
-  await f.installed("Child", ["test.common"]);
-  await execute(f.env);
-  expect(batch.plans[0]?.ops).toMatchObject({ actions: [], missing: [] });
-  expect(batch.plans[1]?.ops.missing).toEqual(["test.common"]);
-  expect((await f.get("Work")).x).toBe(1);
-  expect(decode(await f.get("Work"))?.tracksExtensions).toBe(false);
+  expect(batch.errors.get("Child")).toMatch(/Missing/);
+  expect(batch.plans).toEqual([]);
+  expect(await f.get("Work")).toEqual(both);
 });

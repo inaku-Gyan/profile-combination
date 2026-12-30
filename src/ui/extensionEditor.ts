@@ -34,7 +34,7 @@ export function extensionEditor(
   changed: () => void,
 ) {
   const area = div("extension-editor");
-  const root = p.config.root;
+  const root = p.builtin || p.config.root;
   editor.retainSelectable(entries.rows);
   const menu = moveMenu(editor, root, changed, filter);
   const move = (id: string, rule: Rule | "clear") => {

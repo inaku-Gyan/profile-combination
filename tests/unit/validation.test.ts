@@ -34,7 +34,7 @@ test("all configured profiles are checked and unrelated syntax errors are ignore
   expect(findings.filter((d) => d.profile === "Default")).toHaveLength(2);
   expect(findings.filter((d) => d.message.includes("Duplicate custom"))).toHaveLength(2);
   const errors = findings.filter((d) => d.profile === "Work");
-  expect(errors).toHaveLength(8);
+  expect(errors).toHaveLength(7);
   expect(errors.filter((e) => e.message.includes("Missing source"))).toHaveLength(2);
   expect(errors.filter((e) => e.message.includes("publisher.name"))).toHaveLength(2);
   expect(errors.every((e) => e.location?.file === f.path("Work"))).toBe(true);
@@ -99,7 +99,7 @@ test("invalid Default JSON does not hide cycles, duplicate sources or identity m
   expect(messages).toContain("Duplicate source");
   expect(messages).toContain("binding");
 });
-test("shared settings use Default once and duplicate native names cannot slip through", async () => {
+test("shared profiles cannot be sources and duplicate native names cannot slip through", async () => {
   const f = await fixture(
     { A: root, B: root, C: "{broken", D: root, E: sources("C") },
     { A: "Work", B: "Work", D: "Default" },
@@ -108,9 +108,11 @@ test("shared settings use Default once and duplicate native names cannot slip th
     f.entries.map((entry) => ({ ...entry, useDefaultFlags: { settings: entry.location === "C" } })),
   );
   const { checked, findings } = await validate(f.env);
-  expect(checked).toBe(6);
-  expect(findings).toHaveLength(3);
-  expect(findings.every((x) => x.message.includes("reserved name"))).toBe(true);
+  expect(checked).toBe(5);
+  expect(findings.filter((x) => x.message.includes("reserved name"))).toHaveLength(3);
+  expect(findings.some((x) => x.profile === "E" && x.message.includes("Missing source"))).toBe(
+    true,
+  );
 });
 
 test("checking is read-only, never installs anything and only requires a CLI for an actual change", async () => {
@@ -138,7 +140,7 @@ test("checking is read-only, never installs anything and only requires a CLI for
   await expect(readFile(bindingPath(f.env))).rejects.toMatchObject({ code: "ENOENT" });
 });
 
-test("changes requiring a decision are normal. Direct changes along one chain are a sync blocker", async () => {
+test("current differences along one chain are not validation issues", async () => {
   const f = await fixture({
     Base: { ...root, font: 14 },
     Work: sources("Base"),
@@ -150,9 +152,7 @@ test("changes requiring a decision are normal. Direct changes along one chain ar
   expect((await validate(f.env)).findings).toEqual([]);
   await f.put("Work", { ...(await f.get("Work")), font: 20 });
   const data = await f.get("Work");
-  expect((await validate(f.env)).findings).toMatchObject([
-    { category: "blocker", message: expect.stringContaining("Base → Work") },
-  ]);
+  expect((await validate(f.env)).findings).toEqual([]);
   expect(await f.get("Work")).toEqual(data);
 });
 

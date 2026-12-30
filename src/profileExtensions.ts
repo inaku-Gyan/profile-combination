@@ -29,7 +29,7 @@ export function extensionSources(snap: Snapshot, item: Local) {
         const local = snap.items.get(profile.id)!;
         if (
           profile !== p &&
-          (profile.config.root || profile.sharedSettings || profile.sharedExtensions) &&
+          (profile.config.root || profile.id === builtIn) &&
           local.extensionIssue
         )
           error ||= profile.name + " · " + local.extensionIssue;

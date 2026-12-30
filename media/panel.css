@@ -39,7 +39,7 @@ body {
   cursor: progress;
 }
 header {
-  padding: 18px 28px 0;
+  padding: 14px 28px;
   border-bottom: 1px solid var(--line);
 }
 h1,
@@ -69,7 +69,6 @@ h2:focus {
 .check,
 .chip,
 .source,
-nav,
 .footer,
 .track,
 .group,
@@ -370,10 +369,6 @@ button.primary:hover:not(:disabled) {
     background: CanvasText;
   }
 }
-nav {
-  margin-top: 10px;
-  gap: 26px;
-}
 .tab {
   border-radius: 0;
   padding: 9px 1px 10px;
@@ -559,9 +554,6 @@ details[open] > summary .glyph {
 .change .columns .note {
   margin-top: 0;
 }
-.change.conflict {
-  border-inline-start: 3px solid var(--warn);
-}
 .problem {
   margin: 8px 0;
 }
@@ -570,12 +562,6 @@ details[open] > summary .glyph {
 }
 .plan h2 {
   font-size: 1.2em;
-}
-.decisions {
-  gap: 5px;
-}
-.decisions button {
-  font-size: 0.96em;
 }
 button.picked {
   border-color: var(--accent);
@@ -838,10 +824,6 @@ main > .heading .filter {
     border: 0;
     margin: 6px 6px 3px;
   }
-  nav {
-    gap: 12px;
-    font-size: 0.9em;
-  }
   .source .grow {
     min-width: 65%;
   }
@@ -860,11 +842,8 @@ main > .heading .filter {
   .checks .line {
     gap: 6px;
   }
-  .decisions button {
-    padding: 5px 7px;
-  }
   header {
-    padding: 12px 12px 0;
+    padding: 12px;
   }
   .bar {
     gap: 8px;
@@ -1189,6 +1168,23 @@ main > .heading .filter {
 .section-actions button {
   white-space: nowrap;
   padding-inline: 10px;
+}
+.split-apply {
+  display: inline-flex;
+}
+.split-apply > button:first-child {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.split-apply .apply-toggle {
+  anchor-name: --apply-toggle;
+  padding-inline: 4px;
+  border-radius: 0 5px 5px 0;
+  border-left: 1px solid var(--vscode-button-separator, var(--line));
+}
+.split-apply .apply-menu {
+  position-anchor: --apply-toggle;
+  width: max-content;
 }
 .section-saves:not(:last-child) {
   border-right: 1px solid var(--line);

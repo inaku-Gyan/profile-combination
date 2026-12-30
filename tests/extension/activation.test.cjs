@@ -123,7 +123,7 @@ suite("Desktop profiles", () => {
     assert.match(manage[0].precondition, /currentProfile not in/);
   });
 
-  test("the desktop commands apply definitions and import current settings without a dialog, and open the editor for conflicts", async () => {
+  test("the manager previews downstream changes and imports only the selected settings", async () => {
     const { readFile, writeFile } = require("node:fs/promises");
     const { join } = require("node:path");
     const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
@@ -154,13 +154,15 @@ suite("Desktop profiles", () => {
     const env = await api.environment();
     assert.match(env.user, /isolated-[^/\\]+[/\\]user-data[/\\]User$/);
     assert.ok(env.application.includes("extensions.autoUpdate"));
-    const ui = { confirm: async () => true };
+    const ui = { confirm: async () => true, reviewSettings: async () => true };
     const file = (id = "bb22") => join(env.user, "profiles", id, "settings.json");
     const current = async (id = "bb22") => JSON.parse(await readFile(file(id), "utf8"));
     const session = api.session();
     const view = session.view();
-    await vscode.commands.executeCommand("profileCombination.showCliGuide");
-    assert.equal(vscode.window.activeTextEditor?.document.uri.scheme, "profile-combination-guide");
+    const commands = await vscode.commands.getCommands();
+    for (const name of ["apply", "import", "showCliGuide"])
+      assert.ok(!commands.includes("profileCombination." + name));
+    assert.equal(api.handler, undefined);
     await vscode.commands.executeCommand("profileCombination.manage");
     assert.deepEqual(await vscode.commands.executeCommand("profileCombination.validate"), {
       checked: 3,
@@ -172,22 +174,16 @@ suite("Desktop profiles", () => {
     assert.deepEqual(session.view(), view);
     assert.equal(view.plans[0]?.name, "Work", JSON.stringify(view));
     assert.equal(view.plans[0].rows.length, 1);
-    await session.handle({ action: "apply" }, { confirm: async () => false });
+    await session.handle({ action: "preview", id: "aa11", resource: "settings" }, ui);
+    assert.equal(session.view().ready, 1);
     assert.equal((await current())["editor.fontSize"], undefined);
-    const applied = await vscode.commands.executeCommand("profileCombination.apply");
-    assert.ok(
-      applied && typeof applied === "object" && "status" in applied && applied.status === "ok",
-      JSON.stringify(applied),
-    );
+    await session.handle({ action: "apply", planId: session.view().planId }, ui);
     assert.equal((await current())["editor.fontSize"], 14);
     assert.equal((await current())["extensions.autoUpdate"], undefined);
     assert.equal((await current("aa11"))["profileCombination.state"], undefined);
     await writeFile(file(), JSON.stringify({ ...(await current()), "editor.tabSize": 3 }));
-    const imported = await vscode.commands.executeCommand("profileCombination.import");
-    assert.ok(
-      imported && typeof imported === "object" && "status" in imported && imported.status === "ok",
-      JSON.stringify(imported),
-    );
+    await session.handle({ action: "refresh" }, ui);
+    await session.handle({ action: "importSettings", id: "bb22" }, ui);
     assert.deepEqual((await current())["profileCombination.settings"], {
       override: { "editor.tabSize": 3 },
     });
@@ -200,32 +196,8 @@ suite("Desktop profiles", () => {
         JSON.stringify({ ...(await current(String(id))), "editor.fontSize": size }),
       );
     }
-    const result = await vscode.commands.executeCommand("profileCombination.import");
-    assert.ok(
-      result && typeof result === "object" && "status" in result && result.status === "conflict",
-      JSON.stringify(result),
-    );
-    const conflict = api.session();
-    assert.equal(conflict.view().conflicts.length, 1);
-    assert.equal(conflict.view().mode, "import");
-    assert.equal(conflict.view().canApply, false);
-    assert.deepEqual(await vscode.commands.executeCommand("profileCombination.validate"), {
-      checked: 3,
-      errors: 0,
-      warnings: 0,
-      blockers: 1,
-    });
-    await conflict.handle(
-      {
-        action: "choose",
-        id: "bb22",
-        key: JSON.stringify(["editor.fontSize"]),
-        choice: "override",
-      },
-      ui,
-    );
-    assert.equal(conflict.view().canApply, true);
-    await conflict.handle({ action: "apply" }, ui);
+    await session.handle({ action: "refresh" }, ui);
+    await session.handle({ action: "importSettings", id: "bb22" }, ui);
     assert.equal((await current())["editor.fontSize"], 18);
     assert.equal((await current("aa11"))["editor.fontSize"], 16);
     assert.equal((await current())["profileCombination.settings"].override["editor.fontSize"], 18);
@@ -270,47 +242,6 @@ suite("Desktop profiles", () => {
   });
 });
 
-suite("Sync state upgrades", () => {
-  test("an older baseline redirects Import to the manager and allows direct Apply", async () => {
-    const { readFile, writeFile } = require("node:fs/promises");
-    const { join } = require("node:path");
-    const { deflateRawSync, inflateRawSync } = require("node:zlib");
-    const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
-    assert.ok(extension);
-    const api = await extension.activate();
-    const env = await api.environment();
-    assert.match(env.user, /isolated-[^/\\]+[/\\]user-data[/\\]User$/);
-    const path = join(env.user, "profiles", "bb22", "settings.json");
-    const saved = await readFile(path, "utf8");
-    const key = "profileCombination.state";
-    const old = { v: 3, r: [], i: [], m: [], g: [], t: false, d: false, s: [], c: "a".repeat(43) };
-    const data = {
-      [key]: deflateRawSync(JSON.stringify(old)).toString("base64"),
-      "profileCombination.settings": { override: { "editor.fontSize": 18 } },
-      "editor.fontSize": 19,
-    };
-    try {
-      await writeFile(path, JSON.stringify(data));
-      const result = await vscode.commands.executeCommand("profileCombination.import");
-      assert.ok(
-        result &&
-          typeof result === "object" &&
-          "code" in result &&
-          result.code === "importReviewRequired",
-      );
-      assert.equal(api.session().view().mode, "import");
-      assert.match(api.session().view().warnings.join(), /v3.*first import/i);
-      assert.equal(await readFile(path, "utf8"), JSON.stringify(data));
-      await vscode.commands.executeCommand("profileCombination.apply");
-      const next = JSON.parse(await readFile(path, "utf8"));
-      assert.equal(next["editor.fontSize"], 18);
-      assert.equal(JSON.parse(inflateRawSync(Buffer.from(next[key], "base64")).toString()).v, 4);
-    } finally {
-      await writeFile(path, saved);
-    }
-  });
-});
-
 suite("Resource rules in a desktop host", () => {
   test("the host separates application keys and preserves ignored settings through apply and import", async () => {
     const { readFile, writeFile } = require("node:fs/promises");
@@ -343,25 +274,22 @@ suite("Resource rules in a desktop host", () => {
         }),
       );
       const panel = api.session();
-      const ui = { confirm: async () => true };
-      await panel.handle({ action: "mode", mode: "import" }, ui);
-      assert.equal(panel.view().pending, 0);
+      const ui = { confirm: async () => true, reviewSettings: async () => true };
+      await panel.handle({ action: "refresh" }, ui);
       await panel.handle(
-        { action: "choose", id: "bb22", key: JSON.stringify([key]), choice: "ignore" },
+        { action: "save", id: "bb22", part: "settings", config: { settings: { ignore: [key] } } },
         ui,
       );
-      assert.equal(panel.view().canApply, true);
-      assert.equal((await current())[prefix + "settings"], undefined);
-      await panel.handle({ action: "apply" }, ui);
-      await vscode.commands.executeCommand("profileCombination.apply");
+      await panel.handle({ action: "applySettings", id: "bb22" }, ui);
       const saved = await current();
       assert.deepEqual(saved[prefix + "settings"], { ignore: [key] });
       assert.equal(saved[key], true);
       assert.equal(saved["editor.fontSize"], 14);
       delete saved[key];
       await writeFile(work, JSON.stringify({ ...saved, "editor.fontSize": 18 }));
-      await vscode.commands.executeCommand("profileCombination.import");
-      await vscode.commands.executeCommand("profileCombination.apply");
+      await panel.handle({ action: "refresh" }, ui);
+      await panel.handle({ action: "importSettings", id: "bb22" }, ui);
+      await panel.handle({ action: "applySettings", id: "bb22" }, ui);
       assert.equal((await current())[key], undefined);
       assert.equal((await current())["editor.fontSize"], 18);
       assert.deepEqual(await vscode.commands.executeCommand("profileCombination.validate"), {
@@ -372,49 +300,6 @@ suite("Resource rules in a desktop host", () => {
       });
     } finally {
       await Promise.all([writeFile(base, originals[0]), writeFile(work, originals[1])]);
-    }
-  });
-});
-
-suite("CLI guide and request handler", () => {
-  test("opens a Markdown document from the content provider without a workspace file", async () => {
-    const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
-    assert.ok(extension);
-    const env = await (await extension.activate()).environment();
-    await vscode.commands.executeCommand("profileCombination.showCliGuide");
-    const doc = vscode.window.activeTextEditor?.document;
-    assert.ok(doc);
-    assert.equal(doc.uri.scheme, "profile-combination-guide");
-    assert.equal(doc.languageId, "markdown");
-    assert.equal(doc.isDirty, false);
-    assert.ok(doc.getText().includes(env.storage));
-    assert.ok(doc.getText().includes("code --open-url"));
-    assert.ok(doc.getText().includes("powershell.exe"));
-    await vscode.commands.executeCommand("workbench.action.closeActiveEditor");
-  });
-  test("valid terminal operations return structured files without opening a preview", async () => {
-    const { mkdir, writeFile, readFile } = require("node:fs/promises");
-    const { randomUUID } = require("node:crypto");
-    const { join } = require("node:path");
-    const extension = vscode.extensions.getExtension("inaku-Gyan.profile-combination");
-    assert.ok(extension);
-    const api = await extension.activate(),
-      env = await api.environment(),
-      session = api.session();
-    assert.match(env.user, /isolated-/);
-    for (const op of ["validate", "apply", "import"]) {
-      const id = randomUUID(),
-        dir = join(env.storage, "cli", "v1", id);
-      await mkdir(dir, { recursive: true });
-      await writeFile(join(dir, "request.json"), JSON.stringify({ op }));
-      const link = vscode.Uri.parse(
-        vscode.env.uriScheme + "://inaku-gyan.profile-combination/request/" + id,
-      );
-      await api.handler.handleUri(link);
-      const result = JSON.parse(await readFile(join(dir, "response.json"), "utf8"));
-      assert.equal(result.id, id);
-      assert.equal(result.status, "ok", JSON.stringify(result));
-      assert.equal(api.session(), session);
     }
   });
 });
@@ -459,11 +344,11 @@ suite("Desktop extension CLI", () => {
         settingsPath,
         JSON.stringify({ "profileCombination.extensions": { install: [] } }),
       );
-      const result = await vscode.commands.executeCommand("profileCombination.apply");
-      assert.ok(
-        result && typeof result === "object" && "status" in result && result.status === "ok",
-        JSON.stringify(result),
-      );
+      await vscode.commands.executeCommand("profileCombination.manage");
+      const session = extension.exports.session();
+      await session.handle({ action: "refresh" }, {});
+      await session.handle({ action: "applyExtensions", id: "bb22" }, {});
+      assert.ok(session.view().results.every((/** @type {{ok: boolean}} */ r) => r.ok));
       assert.equal(JSON.parse(await readFile(userFile, "utf8"))[0].identifier.id, id);
     } finally {
       await writeFile(settingsPath, previous);

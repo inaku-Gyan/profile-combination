@@ -42,13 +42,12 @@ test("source choices track the metadata draft without selecting a default or cha
   expect(choices()).toEqual([{ id: "base", settings: true, extensions: true }]);
   expect(target.config.sources).toEqual([source("Base")]);
 });
-test("adding a source to a profile sharing extensions enables only settings", async () => {
+test("a profile sharing extensions has no source editor", async () => {
   const f = await fixture({ Work: sources() });
   await f.register([{ ...f.entries[0], useDefaultFlags: { extensions: true } }]);
   const view = (await Session.start(f.env)).view();
-  expect(sourceChoices(view.profiles, work(view), []).map((c) => c.source)).toEqual([
-    { builtin: "default", settings: true, extensions: false },
-  ]);
+  expect(view.unmanaged).toMatchObject([{ id: "Work", sharedExtensions: true }]);
+  expect(view.profiles.map((p) => p.name)).toEqual(["Default"]);
 });
 test("drafts survive tab switches, discards and independent saves with invalid JSON in another tab", async () => {
   const f = await fixture({ Work: { ...sources(), [ext]: { ignore: ["dev.sample"] } } });

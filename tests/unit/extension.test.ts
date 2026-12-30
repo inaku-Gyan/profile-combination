@@ -34,7 +34,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-test("activation registers validation, management, apply and import without starting any of them", () => {
+test("activation registers only validation and management without starting any of them", () => {
   const registration = { dispose: vi.fn() };
   host.commands.registerCommand.mockReturnValue(registration);
   const subscriptions: Disposable[] = [];
@@ -42,14 +42,11 @@ test("activation registers validation, management, apply and import without star
 
   expect(host.window.showInformationMessage).not.toHaveBeenCalled();
   expect(subscriptions).toContain(registration);
-  expect(host.commands.registerCommand).toHaveBeenCalledTimes(5);
+  expect(host.commands.registerCommand).toHaveBeenCalledTimes(2);
 
   expect(host.commands.registerCommand.mock.calls.map(([id]) => id)).toEqual([
     "profileCombination.validate",
     "profileCombination.manage",
-    "profileCombination.apply",
-    "profileCombination.import",
-    "profileCombination.showCliGuide",
   ]);
 });
 
@@ -175,22 +172,17 @@ test("unavailable or ambiguous command data hides the marker and clears the cont
 
 test("manager shortcuts call fixed native commands without discarding the review", async () => {
   const f = await fixture({ A: { "profileCombination.settings": { override: {} }, font: 14 } });
-  const s = await Session.start(f.env, "import");
-  await s.handle(
-    { action: "choose", id: "A", key: '["font"]', choice: "override" },
-    { confirm: async () => true, open: async () => {} },
-  );
+  const s = await Session.start(f.env);
   const before = s.view();
-  for (const action of ["validate", "guide", "extension"])
+  for (const action of ["validate", "extension"])
     await inspect({ action, id: "pub.name", command: "other" }, s);
   expect(host.commands.executeCommand.mock.calls).toEqual([
     ["profileCombination.validate"],
-    ["profileCombination.showCliGuide"],
     ["extension.open", "pub.name"],
   ]);
   expect(host.env.openExternal).not.toHaveBeenCalled();
   expect(s.view()).toEqual(before);
-  expect(before.canApply).toBe(true);
+  expect(before.canApply).toBe(false);
 });
 
 test("native detail failure offers only the same Marketplace item, with an explicit choice", async () => {

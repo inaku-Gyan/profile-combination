@@ -18,7 +18,6 @@ export function sourceLabel(r: Reference, p: Profile | undefined) {
   if ("builtin" in r) return "Built-in";
   if ("id" in r) return "ID · " + r.id;
   if (!p) return r.profile;
-  if (p.shared) return "Shared";
   return p.config.root ? "Root" : "Target";
 }
 
@@ -33,7 +32,7 @@ export function sourceChoices(profiles: Profile[], target: Profile, sources: Sou
     )
     .map((profile) => ({
       profile,
-      source: { ...reference(profile), settings: true, extensions: !target.sharedExtensions },
+      source: { ...reference(profile), settings: true, extensions: true },
     }));
 }
 

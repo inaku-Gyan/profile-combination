@@ -2,10 +2,6 @@ import { randomBytes } from "node:crypto";
 import { basename, dirname, resolve } from "node:path";
 import * as vscode from "vscode";
 import { check, extensionId, isExtension, object, reason } from "./config.js";
-import { requestId, handleRequest } from "./cli.js";
-import { guide, guideScheme } from "./guide.js";
-import { operate } from "./operation.js";
-import type { Direction } from "./merge.js";
 import { ValidationCommand } from "./diagnostics.js";
 import { builtinIds, desktopProbe } from "./marketplace.js";
 import { desktopRunner } from "./extensions.js";
@@ -141,13 +137,10 @@ function html(webview: vscode.Webview, root: vscode.Uri) {
   );
 }
 
-// These actions leave the current session and webview DOM intact, even if a
-// native editor takes focus. Never execute a command or URI from the message.
+// Never execute an arbitrary command or URI from a webview message.
 export async function inspect(message: Record<string, unknown>, session: Session) {
   if (message.action === "validate")
     return vscode.commands.executeCommand("profileCombination.validate");
-  if (message.action === "guide")
-    return vscode.commands.executeCommand("profileCombination.showCliGuide");
   if (message.action === "json") return session.handle(message, interaction);
   const { id } = message;
   check(message.action === "extension" && isExtension(id), "Invalid extension ID.");
@@ -172,7 +165,6 @@ export function activate(context: vscode.ExtensionContext) {
   let panel: vscode.WebviewPanel | undefined;
   let session: Session | undefined;
   let validation: ValidationCommand | undefined;
-  let mode = "manage";
   let busy = false;
   let activity = "";
   let ready = false;
@@ -202,8 +194,8 @@ export function activate(context: vscode.ExtensionContext) {
     preview?.abort();
     preview = undefined;
   }
-  async function open(view: "manage" | Direction) {
-    if (panel && view === "manage") {
+  async function open() {
+    if (panel) {
       if (panel.active) void updateWindowProfile();
       panel.reveal();
       return;
@@ -215,17 +207,8 @@ export function activate(context: vscode.ExtensionContext) {
     busy = true;
     try {
       const env = await desktop(context);
-      // Open the panel before starting any Marketplace checks, including
-      // when the user chose Review after running the command directly.
-      session = await Session.start(env, view === "import" ? view : undefined);
+      session = await Session.start(env);
       cancelPreview();
-      mode = view;
-      if (panel) {
-        panel.reveal();
-        void updateWindowProfile();
-        await panel.webview.postMessage({ ...(await session.panelMessage()), mode });
-        return;
-      }
       const root = context.extensionUri;
       const current = vscode.window.createWebviewPanel(
         "profileCombination",
@@ -262,7 +245,7 @@ export function activate(context: vscode.ExtensionContext) {
         if (!session || panel !== current) return;
         if (
           object(message) &&
-          ["validate", "guide", "json", "extension"].some((action) => message.action === action)
+          ["validate", "json", "extension"].some((action) => message.action === action)
         ) {
           try {
             await inspect(message, session);
@@ -277,8 +260,8 @@ export function activate(context: vscode.ExtensionContext) {
           return;
         }
         const refreshing =
-          object(message) && (message.action === "mode" || message.action === "refresh");
-        const checking = refreshing && message.mode === "apply";
+          object(message) && (message.action === "preview" || message.action === "refresh");
+        const checking = refreshing && message.action === "preview";
         if (preview && object(message) && message.action === "apply") return;
         cancelPreview();
         const controller = checking ? new AbortController() : undefined;
@@ -322,12 +305,12 @@ export function activate(context: vscode.ExtensionContext) {
           if (refreshing && (!checking || !displayedProfile)) void updateWindowProfile();
           await send({
             ...(await active.panelMessage(initial)),
-            mode: initial ? mode : undefined,
+            mode: initial ? "manage" : undefined,
           });
         } catch (error) {
           await send({
             error: reason(error),
-            view: object(message) && message.action === "apply" ? active.view() : undefined,
+            view: !checking ? active.view() : undefined,
           });
         } finally {
           if (!controller) {
@@ -344,79 +327,28 @@ export function activate(context: vscode.ExtensionContext) {
       busy = false;
     }
   }
-  async function execute(op: Direction) {
-    try {
-      const outcome = await operate(await desktop(context), { op });
-      const label = op === "apply" ? "Apply Definitions" : "Import Current Settings";
-      if (outcome.status === "conflict" || outcome.code === "importReviewRequired") await open(op);
-      else if (outcome.status !== "ok") {
-        const problem =
-          outcome.message ??
-          outcome.findings?.[0]?.message ??
-          outcome.results?.find((r) => !r.ok)?.message ??
-          "Review the affected profiles.";
-        const details = outcome.results?.map((r) => r.name + " · " + r.message).join("\n");
-        void vscode.window
-          .showErrorMessage(label + " · " + (details || problem), "Review")
-          .then((choice) => {
-            if (choice) void open(op);
-          });
-      } else {
-        const messages = outcome.warnings ?? [];
-        const summary =
-          label + " · " + (outcome.results?.length ? "Completed." : "No updates needed.");
-        if (messages.length)
-          void vscode.window
-            .showWarningMessage([summary, ...messages].join("\n"), "Review")
-            .then((choice) => {
-              if (choice) void open(op);
-            });
-        else void vscode.window.showInformationMessage(summary);
-      }
-      return outcome;
-    } catch (error) {
-      void vscode.window.showErrorMessage("Profile Combination · " + reason(error));
-      return { status: "failed", message: reason(error) };
-    }
-  }
-  const handler: vscode.UriHandler = {
-    async handleUri(uri) {
-      const id = requestId(uri, vscode.env.uriScheme);
-      if (!id) return;
-      await handleRequest(localPaths(context).storage, id, async (command) =>
-        operate(await desktop(context), command),
-      );
-    },
-  };
   context.subscriptions.push(
-    vscode.window.registerUriHandler(handler),
-    vscode.workspace.registerTextDocumentContentProvider(guideScheme, {
-      provideTextDocumentContent() {
-        const { user, storage } = localPaths(context);
-        return guide(storage, user, vscode.env.uriScheme);
-      },
-    }),
-    vscode.commands.registerCommand("profileCombination.validate", () => {
+    vscode.commands.registerCommand("profileCombination.validate", async () => {
       if (!validation) {
         validation = new ValidationCommand();
         context.subscriptions.push(validation);
       }
-      return validation.run(() => desktop(context));
+      const result = await validation.run(() => desktop(context));
+      const active = session;
+      const current = panel;
+      if (active && current) {
+        const message = await active.afterValidation(
+          () => session === active && panel === current && ready && !busy && !preview,
+        );
+        if (message) await current.webview.postMessage({ ...message, validated: true });
+      }
+      return result;
     }),
-    vscode.commands.registerCommand("profileCombination.manage", () => open("manage")),
-    vscode.commands.registerCommand("profileCombination.apply", () => execute("apply")),
-    vscode.commands.registerCommand("profileCombination.import", () => execute("import")),
-    vscode.commands.registerCommand("profileCombination.showCliGuide", async () => {
-      const document = await vscode.workspace.openTextDocument(
-        vscode.Uri.parse(guideScheme + ":/Profile-Combination-CLI.md"),
-      );
-      await vscode.window.showTextDocument(document, { preview: true });
-    }),
+    vscode.commands.registerCommand("profileCombination.manage", open),
     { dispose: () => panel?.dispose() },
   );
   if (context.extensionMode === vscode.ExtensionMode.Test)
     return {
-      handler,
       windowProfile,
       ready: () => ready,
       reviewSettings: (diff: Parameters<typeof reviewSettings>[0]) => reviewSettings(diff, panel!),

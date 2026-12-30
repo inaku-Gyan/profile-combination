@@ -13,7 +13,6 @@ import {
   svg,
 } from "./dom.js";
 import { levels, type Filter } from "./layers.js";
-import { stateOverview } from "./rebuild.js";
 
 type Profile = View["profiles"][number];
 type Box = { x: number; y: number; bottom: number; width: number };
@@ -26,9 +25,9 @@ export function treeHint({ tree, profiles, unmanaged }: View) {
     return "Select the affected profile in the sidebar to review its configuration.";
   if (profiles.some((p) => p.role === "target"))
     return "Select a target, add a source under Metadata and select Save metadata.";
-  if (unmanaged.some((p) => !p.shared && !p.problems.length))
+  if (unmanaged.some((p) => !p.shared && !p.sharedExtensions && !p.problems.length))
     return "Select a profile under Unmanaged, choose Use as a target and click Start managing. Then add a source under Metadata.";
-  return "Create a profile with its own settings in VS Code, then select Refresh to find it under Unmanaged.";
+  return "Create a profile with its own settings and extensions in VS Code, then select Refresh to find it under Unmanaged.";
 }
 
 // Connect the measured buttons and labels rather than assuming a fixed font,
@@ -94,7 +93,6 @@ export function treePage(
   select: (p: Profile) => void,
   filter: Filter,
   change: (f: Filter) => void,
-  rebuild: () => void,
 ) {
   const { tree } = state;
   const profiles = new Map(state.profiles.map((p) => [p.id, p]));
@@ -116,7 +114,6 @@ export function treePage(
     div("line heading", el("h2", "", "Inheritance tree"), options),
     note(treeHint(state)),
   );
-  page.append(...stateOverview(state.profiles, select, rebuild));
   for (const issue of tree.issues) page.append(alertBox(issue));
   const canvas = div("tree-canvas");
   function highlight(id: string) {
@@ -125,27 +122,15 @@ export function treePage(
   }
   function card(id: string) {
     const p = profiles.get(id)!;
-    const role = p.builtin
-      ? "Built-in"
-      : p.shared
-        ? "Shared"
-        : p.role === "root"
-          ? "Root"
-          : "Target";
-    const status =
-      p.stateIssue?.kind === "legacy"
-        ? "v" + p.stateIssue.version
-        : p.stateIssue
-          ? "Check state"
-          : "";
+    const role = p.builtin ? "Built-in" : p.role === "root" ? "Root" : "Target";
     const b = button(
       "",
       () => select(p),
       "tree-node" + (id === selected ? " last-viewed" : ""),
-      ["Open " + p.name, role, status].filter(Boolean).join(" · "),
+      ["Open " + p.name, role].filter(Boolean).join(" · "),
     );
     b.dataset.node = id;
-    const details = el("small", "", role, status ? el("span", "state-label", " · " + status) : "");
+    const details = el("small", "", role);
     details.dataset.profileLabel = id;
     b.append(profileIcon(p.icon), div("grow", el("strong", "", p.name), details), icon("chevron"));
     const descriptions = tree.edges

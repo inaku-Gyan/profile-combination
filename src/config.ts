@@ -202,18 +202,14 @@ function resources(input: Document, global: boolean, report: Issue) {
 }
 
 export const controlNames = new Set(
-  [
-    "id",
-    "root",
-    "sources",
-    "settings",
-    "extensions",
-    "state",
-    "global.settings",
-    "global.extensions",
-  ].map((k) => prefix + k),
+  ["id", "root", "sources", "settings", "extensions", "global.settings", "global.extensions"].map(
+    (k) => prefix + k,
+  ),
 );
 export const controlKey = (name: string) => name.toLowerCase().startsWith(prefix.toLowerCase());
+
+// Legacy sync data stays opaque, including when a profile leaves management.
+export const managedControl = (name: string) => name !== prefix + "state" && controlKey(name);
 
 // Probe keys even in malformed JSONC. A comment or string mentioning the extension
 // is never authorization to manage the profile that contains it.
@@ -224,7 +220,7 @@ export function configured(text: string | undefined) {
     text.replace(/^\uFEFF/, ""),
     {
       onObjectProperty(name, _offset, _length, _line, _column, path) {
-        if (!path().length && controlKey(name)) found = true;
+        if (!path().length && managedControl(name)) found = true;
       },
     },
     { allowTrailingComma: true },
@@ -408,7 +404,7 @@ export function withoutControls(text: string) {
     scanner.scan();
     const comma = body[scanner.getTokenOffset()] === ",";
     if (i === members.length - 1) keepComma = comma;
-    if (!controlKey(member.children![0]!.value as string)) {
+    if (!managedControl(member.children![0]!.value as string)) {
       if (comma && !keepComma)
         edits.push({ offset: scanner.getTokenOffset(), length: 1, content: "" });
       keepComma = true;

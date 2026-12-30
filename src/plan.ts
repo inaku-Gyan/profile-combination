@@ -2,28 +2,17 @@ import { type Expansion, type Probes } from "./requirements.js";
 import { check, reason, type Config } from "./config.js";
 import { operations, type Installed, type Operations } from "./extensions.js";
 import {
+  bindingKey,
   fingerprint,
   layers,
   trace,
-  type Conflict,
   type Graph,
   type Resource,
   type Units,
 } from "./graph.js";
-import { filtered } from "./ignore.js";
-import {
-  compare,
-  definition,
-  type Decision,
-  type Definition,
-  type Direction,
-  type Selection,
-} from "./merge.js";
-import { builtIn, writable, scope } from "./profiles.js";
+import { compare, definition, type Decision, type Definition, type Direction } from "./merge.js";
+import { builtIn, writable, scope, role, candidates } from "./profiles.js";
 import { stamp, eligible, type Local, type Snapshot } from "./snapshot.js";
-import { stateVersion, type State } from "./state.js";
-import { asList, showKey } from "./units.js";
-
 export interface Plan {
   item: Local;
   graph: Graph;
@@ -31,22 +20,17 @@ export interface Plan {
   actual: Units;
   final: Units;
   config: Config;
-  state: State | undefined;
   ops: Operations;
   expansion?: Expansion;
   notes: string[];
-  newIgnores: string[];
 }
-export type Target = { id: string; resource: Resource };
+export type Target = { id: string; resource: Resource; downstream?: boolean };
 export interface Batch {
   target?: Target;
   planId?: string;
   mode: Direction;
-  force: boolean;
   plans: Plan[];
   errors: Map<string, string>;
-  conflicts: Conflict[];
-  pending: number;
   warnings: string[];
   invalidDependencies: Map<string, Map<string, string>>;
 }
@@ -54,9 +38,6 @@ export interface Request {
   target?: Target | undefined;
   mode?: Direction;
   probes?: Probes;
-  force?: boolean;
-  decisions?: Map<string, Map<string, Selection>>;
-  ignores?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 function emptyOps(): Operations {
@@ -82,58 +63,23 @@ function build(
 ): Plan {
   const p = graph.root;
   writable(p);
-  const original = snap.items.get(p.id)!;
-  const notes = [...original.skipped];
-  if (p.config.root) {
-    notes.push("Switch to a read-only root. Clear the previous comparison baseline only.");
-    return {
-      item: original,
-      graph,
-      rows: [],
-      config: p.config,
-      actual: original.raw,
-      final: original.raw,
-      state: undefined,
-      ops: emptyOps(),
-      notes,
-      newIgnores: [],
-    };
-  }
-  if (p.sharedExtensions) notes.push("Extensions are shared with Default and remain unchanged.");
+  const item = snap.items.get(p.id)!;
+  const notes = [...item.skipped];
   const enabled = scope(p);
-  if (!enabled.settings && !enabled.extensions)
-    notes.push("No resources selected. Current settings and extensions are unchanged.");
-  const newIgnores = batch.mode === "import" ? [...(request.ignores?.get(p.id) ?? [])] : [];
-  let item = original;
-  if (newIgnores.length) {
-    const ignore = new Set([...item.ignore, ...newIgnores]);
-    item = { ...item, ignore, raw: filtered(item.raw, ignore) };
-    snap = { ...snap, items: new Map(snap.items).set(p.id, item) };
-  }
-  const { rows, config, final, state, actual, current, def, expanded, initial } = compare(
+  const { rows, config, final, actual, current, def, expanded } = compare(
     snap,
     graph,
     defs,
     batch.mode,
-    batch.force,
-    request.decisions?.get(p.id),
     request.probes,
   );
-  if (newIgnores.length) {
-    const additions = asList(newIgnores);
-    config.settings.ignore = [...config.settings.ignore, ...additions.settings];
-    config.extensions = {
-      ...config.extensions,
-      ignore: [...config.extensions.ignore, ...additions.extensions],
-    };
-  }
   defs.set(p.id, def);
   const global = snap.items.get(builtIn)!.installed;
   const unreadable =
     graph.resource !== "settings" && enabled.extensions
       ? [
           p,
-          ...layers(graph, "extensions").filter((node) => node.config.root || node.sharedSettings),
+          ...layers(graph, "extensions").filter((node) => node.config.root || node.id === builtIn),
         ].find((node) => snap.items.get(node.id)?.extensionIssue)
       : undefined;
   // An unreadable manifest is not evidence of an empty installation.
@@ -144,10 +90,9 @@ function build(
   if (unreadable) {
     const issue = snap.items.get(unreadable.id)!.extensionIssue;
     const msg = unreadable.id === p.id ? issue : unreadable.name + " · " + issue;
-    if (batch.mode === "import") batch.errors.set(p.id, msg);
-    else ops.skipped.set("extensions.json", msg);
+    ops.skipped.set("extensions.json", msg);
   }
-  const contradictions = new Map([...initial.contradictions, ...expanded.contradictions]);
+  const contradictions = expanded.contradictions;
   if (contradictions.size) {
     batch.invalidDependencies.set(p.id, contradictions);
     batch.errors.set(p.id, [...contradictions.values()].join(" "));
@@ -158,113 +103,126 @@ function build(
       if (!ops.skipped.has(id)) ops.skipped.set(id, "Local desktop CLI unavailable.");
   for (const { reason, ids } of groupedProblems(ops.skipped))
     notes.push(reason + " Affected: " + ids.join(", "));
-  for (const row of rows) {
-    if (!row.choice && !row.waitingFor) batch.pending++;
-    if (row.conflict) batch.conflicts.push({ path: row.conflict, key: row.key });
-    if (row.protectedChild)
-      notes.push(showKey(row.key) + " would replace ignored " + row.protectedChild + ".");
-  }
   return {
     item,
     graph,
     rows,
     actual,
     final,
-    state,
     config,
     ops,
     notes,
-    newIgnores,
     expansion: expanded,
   };
 }
 
+// A saved edge participates only in the selected resource. Include broken
+// references to a bound source so they fail preflight instead of disappearing.
+export function downstreamIndex(snap: Snapshot, resource: Resource) {
+  const children = new Map<string, Set<string>>();
+  for (const { p } of snap.items.values()) {
+    for (const ref of p.config.sources) {
+      if (!ref[resource]) continue;
+      const saved = snap.bindings[bindingKey(p.id, ref)];
+      const parents = candidates(snap.catalog, ref).map((parent) => parent.id);
+      if (saved) parents.push(saved);
+      for (const parent of parents) {
+        const ids = children.get(parent) ?? new Set<string>();
+        ids.add(p.id);
+        children.set(parent, ids);
+      }
+    }
+  }
+  return children;
+}
+
+export function targetIds(
+  snap: Snapshot,
+  target: Target,
+  index?: ReturnType<typeof downstreamIndex>,
+) {
+  const { id, resource, downstream } = target;
+  const start = snap.items.get(id);
+  check(
+    start && (eligible(start) || role(start.p) === "root" || id === builtIn),
+    "Select a managed profile.",
+  );
+  const selected = new Set<string>([id]);
+  if (downstream) {
+    const children = index ?? downstreamIndex(snap, resource);
+    for (const parent of selected)
+      for (const child of children.get(parent) ?? []) selected.add(child);
+  }
+  if (!eligible(start) || !scope(start.p)[resource]) {
+    check(downstream, "Select a managed target and save its resource rules first.");
+    selected.delete(id);
+  }
+  return selected;
+}
+
+export function hasChanges(plan: Plan) {
+  return (
+    !plan.ops.skipped.size &&
+    (!!plan.ops.missing.length ||
+      !!plan.ops.removals.length ||
+      plan.rows.some((row) => row.key.startsWith("[") && row.group !== "unchanged"))
+  );
+}
+
 export function preview(snap: Snapshot, request: Request = {}): Batch {
-  return buildBatch(snap, request);
-}
-
-// A single damaged field may be compared offline for a state-only repair.
-// Never return an executable batch with that exception to Apply or Import.
-export function compareForRebuild(snap: Snapshot, single?: string) {
-  const { plans, errors } = buildBatch(snap, {}, single);
-  return { plans, errors };
-}
-
-function buildBatch(snap: Snapshot, request: Request, repairId?: string): Batch {
   const batch: Batch = {
     mode: request.mode ?? "apply",
-    force: request.mode === "import" && !!request.force,
     plans: [],
     errors: new Map(),
-    conflicts: [],
-    pending: 0,
     warnings: [],
     invalidDependencies: new Map(),
   };
   check(batch.mode === "apply" || batch.mode === "import", "Unknown operation.");
-  if (batch.force)
-    batch.warnings.push(
-      "Forced import uses current values across all managed targets. Older inherited values may become local overrides.",
-    );
+  const target = request.target;
+  check(
+    batch.mode === "apply" || (target?.resource === "settings" && !target.downstream),
+    "Import is limited to one profile’s settings.",
+  );
   const defs = new Map<string, Definition>();
-  if (request.target) {
-    const { id, resource } = request.target;
-    batch.target = request.target;
+  const graphs: Graph[] = [];
+  if (target) batch.target = target;
+  // A full offline pass is used for validation and the management overview.
+  // All writes from the panel have an explicit resource and starting profile.
+  let ids: Iterable<string> = snap.items.keys();
+  if (target) {
     try {
-      const item = snap.items.get(id);
-      check(
-        !batch.force && item && eligible(item) && scope(item.p)[resource],
-        "Select a managed target and save its resource rules first.",
-      );
-      check(
-        resource === "settings" || batch.mode === "apply",
-        "Only settings can be imported separately.",
-      );
-      const graph = trace(snap.catalog, item.p, snap.bindings, resource);
+      ids = targetIds(snap, target);
+    } catch (error) {
+      batch.errors.set(target.id, reason(error));
+      return batch;
+    }
+  }
+  for (const id of ids) {
+    const item = snap.items.get(id)!;
+    const p = item.p;
+    try {
+      if (!target && !eligible(item)) {
+        defs.set(id, definition(snap, item));
+        if (p.problems.length) batch.errors.set(id, p.problems.join(" "));
+        if (id === builtIn && item.extensionIssue) batch.errors.set(id, item.extensionIssue);
+        continue;
+      }
+      check(eligible(item) && (!target || scope(p)[target.resource]), "Invalid profile target.");
+      const graph = trace(snap.catalog, p, snap.bindings, target?.resource);
       for (const profile of new Set([snap.items.get(builtIn)!.p, ...graph.order])) {
         const local = snap.items.get(profile.id)!;
         const issues = [
           ...profile.problems,
-          ...local.issues.filter((i) => i.name.endsWith(resource)).map((i) => i.message),
-          local.stateIssue?.kind !== "legacy" && local.stateIssue?.message,
-          profile.id === builtIn && resource === "extensions" && local.extensionIssue,
+          ...local.issues
+            .filter((i) => !target || i.name.endsWith(target.resource))
+            .map((i) => i.message),
+          profile.id === builtIn && target?.resource !== "settings" && local.extensionIssue,
         ].filter(Boolean);
         check(!issues.length, profile.name + " · " + issues.join(" "));
-        // An upstream target contributes its saved rules, never a pending local import.
-        if (profile.id !== id) defs.set(profile.id, definition(snap, local, resource));
+        if (profile.id !== id && !defs.has(profile.id))
+          defs.set(profile.id, definition(snap, local, target?.resource));
       }
-      batch.plans.push(build(snap, graph, defs, request, batch));
-    } catch (e) {
-      batch.errors.set(id, reason(e));
-    }
-    return batch;
-  }
-  const graphs: Graph[] = [];
-  for (const [id, item] of snap.items) {
-    const { p, stateIssue } = item;
-    const legacy = stateIssue?.kind === "legacy";
-    if (legacy && (eligible(item) || (p.config.root && batch.mode === "apply"))) {
-      const action = p.config.root
-        ? "Apply will clear the former target’s state."
-        : batch.mode === "import"
-          ? "Review as a first import. Current values may become personal overrides."
-          : `Apply writes v${stateVersion} only after this profile succeeds.`;
-      batch.warnings.push(`${p.name} · Older sync state v${stateIssue.version}. ${action}`);
-    }
-    const problems = [
-      ...p.problems,
-      !legacy && !(id === repairId && stateIssue?.kind === "corrupt") && stateIssue?.message,
-      ...item.issues.map((i) => i.message),
-      id === builtIn && item.extensionIssue,
-    ].filter(Boolean);
-    if (problems.length) batch.errors.set(id, problems.join(" "));
-    if (!eligible(item)) {
-      defs.set(id, definition(snap, item));
-      if (!(p.config.root && (item.state || legacy) && batch.mode === "apply")) continue;
-    }
-    if (batch.errors.has(id)) continue;
-    try {
-      graphs.push(trace(snap.catalog, p, snap.bindings));
+      graphs.push(graph);
     } catch (error) {
       batch.errors.set(id, reason(error));
     }
@@ -351,7 +309,12 @@ export async function prepare(snap: Snapshot, checkPreview?: PreviewCheck, targe
 
 export function planId(snap: Snapshot, batch: Batch) {
   const included =
-    batch.target && new Set([builtIn, ...(batch.plans[0]?.graph.order.map((p) => p.id) ?? [])]);
+    batch.target &&
+    new Set([
+      builtIn,
+      batch.target.id,
+      ...batch.plans.flatMap((plan) => plan.graph.order.map((p) => p.id)),
+    ]);
   return fingerprint({
     target: batch.target,
     user: snap.env.user,
@@ -364,7 +327,7 @@ export function planId(snap: Snapshot, batch: Batch) {
     profiles: batch.plans.map((p) => ({
       id: p.item.p.id,
       final: [...p.final],
-      baseline: p.state,
+      config: p.config,
       bindings: p.graph.bindings,
       install: p.expansion?.installs,
       remove: p.ops.removals,
@@ -382,10 +345,11 @@ export function extensionOrigin(plan: Plan, id: string, row = plan.rows.find((r)
   return { source, via: plan.expansion?.reasons.get(id) };
 }
 
-// Shared by the webview and request files. Do not serialize settings values,
-// raw manifests, filesystem locations, bindings or the baseline.
+// Keep file paths and raw manifests out of the webview.
 export function describe(plan: Plan, global: ReadonlySet<string>) {
   const scopeEnabled = scope(plan.item.p);
+  if (plan.graph.resource)
+    scopeEnabled[plan.graph.resource === "settings" ? "extensions" : "settings"] = false;
   const profile = plan.item.p.name;
   const skips = groupedProblems(plan.ops.skipped);
   const settings = plan.rows
@@ -396,13 +360,17 @@ export function describe(plan: Plan, global: ReadonlySet<string>) {
       path: JSON.parse(r.key) as string[],
       action: r.defined === undefined ? "remove" : r.local === undefined ? "add" : "change",
       source: r.choice === "inherit" ? profileName(r.provider) : profile,
-      replacesLocal: r.localChange || (!plan.item.state?.tracksSettings && r.local !== undefined),
+      replacesLocal: r.local !== undefined,
     }));
   function profileName(id?: string) {
     return plan.graph.order.find((n) => n.id === id)?.name ?? profile;
   }
   const installed = plan.item.installed;
-  const extensions = [...new Set([...installed.keys(), ...plan.ops.missing])]
+  const extensions = (
+    plan.graph.resource === "settings"
+      ? []
+      : [...new Set([...installed.keys(), ...plan.ops.missing])]
+  )
     .filter((id) => !global.has(id))
     .map((id) => {
       const ext = installed.get(id);
@@ -430,9 +398,7 @@ export function describe(plan: Plan, global: ReadonlySet<string>) {
       return {
         id,
         action,
-        replacesLocal:
-          action !== "keep" &&
-          (!!row?.localChange || (!plan.item.state?.tracksExtensions && !!ext)),
+        replacesLocal: action === "uninstall",
         reason,
         source,
         via,

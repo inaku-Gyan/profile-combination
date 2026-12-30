@@ -1,16 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, vi } from "vite-plus/test";
 import { execute, fixture, root, source, sources } from "./fixtures.js";
-import { decode, stateKey } from "../../src/state.js";
+const stateKey = "profileCombination.state";
 import { snapshot } from "../../src/snapshot.js";
 import { preview } from "../../src/plan.js";
 import { apply } from "../../src/apply.js";
-import { unit } from "../../src/units.js";
 
 const settings = "profileCombination.settings",
   ext = "profileCombination.extensions",
   mini = "editor.minimap.enabled";
-test("a local toggle never enters B or shadows ancestors, even in a diamond", async () => {
+test("a local ignored toggle never shadows ancestors, even in a diamond", async () => {
   const f = await fixture({
     Root: { ...root, [mini]: true },
     A: { ...sources("Root"), [settings]: { ignore: [mini] }, [mini]: false },
@@ -18,14 +17,11 @@ test("a local toggle never enters B or shadows ancestors, even in a diamond", as
     W: sources("B", "A"),
   });
   await execute(f.env);
-  const a = await f.get("A"),
-    state = decode(a)!;
+  const a = await f.get("A");
   expect(a[mini]).toBe(false);
   expect((await f.get("W"))[mini]).toBe(true);
-  expect(state.ignore).toContain(unit(mini));
-  for (const m of [state.own, state.actual, state.upstream]) expect(m[unit(mini)]).toBeUndefined();
   await f.put("A", { ...a, [mini]: true });
-  await execute(f.env, { mode: "import" });
+  await execute(f.env, { mode: "import", target: { id: "A", resource: "settings" } });
   expect((await f.get("A"))[stateKey]).toBe(a[stateKey]);
   const next = await f.get("A");
   delete next[mini];
@@ -33,20 +29,19 @@ test("a local toggle never enters B or shadows ancestors, even in a diamond", as
   await execute(f.env);
   expect((await f.get("A"))[mini]).toBeUndefined();
 });
-test("ignore immediately forgets tracked membership. Re-entering a unit uses first import while others remain inherited", async () => {
+test("removing an ignore compares all current differences", async () => {
   const f = await fixture({ R: { ...root, font: 1, x: 1 }, W: sources("R") });
   await execute(f.env);
   await f.put("W", { ...(await f.get("W")), font: 2, [settings]: { ignore: ["font"] } });
   await execute(f.env);
   const w = await f.get("W");
-  expect(decode(w)?.actual[unit("font")]).toBeUndefined();
+  expect(w.font).toBe(2);
   await f.put("R", { ...root, font: 3, x: 2 });
   await f.put("W", { ...w, [settings]: {} });
-  expect(preview(await snapshot(f.env)).pending).toBe(0);
-  await execute(f.env, { mode: "import" });
-  expect((await f.get("W"))[settings]).toEqual({ override: { font: 2 } });
+  await execute(f.env, { mode: "import", target: { id: "W", resource: "settings" } });
+  expect((await f.get("W"))[settings]).toEqual({ override: { font: 2, x: 1 } });
   await execute(f.env);
-  expect(await f.get("W")).toMatchObject({ font: 2, x: 2 });
+  expect(await f.get("W")).toMatchObject({ font: 2, x: 1 });
 });
 test("preserve ignored children, comments, shared keys, language scopes and out of scope MCP", async () => {
   const f = await fixture({
@@ -100,9 +95,9 @@ test("ordinary ignored extensions stay local when installed or missing and never
   await execute({ ...f.env, run });
   expect(batch.plans.map((p) => p.ops.missing)).toEqual([[], [key]]);
   const saved = await f.get("W");
-  expect(decode(saved)?.actual).toEqual({});
+  expect(saved[stateKey]).toBeUndefined();
   await f.installed("W", []);
-  await execute({ ...f.env, run }, { mode: "import" });
+  await execute({ ...f.env, run }, { mode: "import", target: { id: "W", resource: "settings" } });
   expect((await f.get("W"))[ext]).toEqual({ ignore: [key, local] });
   expect(run).not.toHaveBeenCalled();
 });

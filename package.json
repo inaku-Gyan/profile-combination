@@ -56,21 +56,6 @@
         "title": "Manage Profiles"
       },
       {
-        "command": "profileCombination.apply",
-        "category": "Profile Combination",
-        "title": "Apply Definitions"
-      },
-      {
-        "command": "profileCombination.import",
-        "category": "Profile Combination",
-        "title": "Import Current Settings"
-      },
-      {
-        "command": "profileCombination.showCliGuide",
-        "category": "Profile Combination",
-        "title": "Show CLI Guide"
-      },
-      {
         "command": "profileCombination.confirmSettings",
         "category": "Profile Combination",
         "title": "Confirm Settings Changes",
@@ -372,12 +357,6 @@
           },
           "additionalProperties": false
         },
-        "profileCombination.state": {
-          "type": "string",
-          "default": "",
-          "scope": "window",
-          "description": "Profile Combination uses this field to detect edits. Leave it unchanged. It may contain readable setting values and sync across devices."
-        },
         "profileCombination.root": {
           "type": "boolean",
           "default": false,
@@ -387,9 +366,6 @@
       }
     }
   },
-  "activationEvents": [
-    "onUri"
-  ],
   "extensionKind": [
     "ui"
   ],

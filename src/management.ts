@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { check, controlKey, parseSettings, withRole, withoutControls } from "./config.js";
+import { check, managedControl, parseSettings, withRole, withoutControls } from "./config.js";
 import { bindingKey, ownedBy } from "./graph.js";
 import { builtIn, writable, type Profile } from "./profiles.js";
 import { fileOf, snapshot, type Snapshot } from "./snapshot.js";
@@ -27,7 +27,7 @@ export async function enroll(snap: Snapshot, id: string, kind: unknown) {
 // Use the saved declarations, including links hidden by a cycle, an invalid
 // rule or a shared extension list. A stale binding alone is not a reference.
 export function unmanageStatus(snap: Snapshot, p: Profile) {
-  if (p.id === builtIn || p.sharedSettings) return;
+  if (p.id === builtIn || p.sharedSettings || p.sharedExtensions) return;
   const dependents: string[] = [];
   const unchecked: string[] = [];
   for (const { p: owner } of snap.items.values()) {
@@ -44,7 +44,7 @@ export function unmanageStatus(snap: Snapshot, p: Profile) {
   let problem = "";
   if (p.identityConflict) problem = "Resolve the duplicate name or custom ID first.";
   else if (p.unsaved) problem = "Save or discard pending user settings edits first.";
-  else if (!Object.keys(p.data).some(controlKey))
+  else if (!Object.keys(p.data).some(managedControl))
     problem = "Repair settings.json and refresh before you stop managing this profile.";
   else if (unchecked.length)
     problem =
@@ -79,7 +79,7 @@ export async function unmanage(snap: Snapshot, id: string) {
     const file = fileOf(p);
     const text = withoutControls(original);
     const remaining = Object.fromEntries(
-      Object.entries(p.data).filter(([key]) => !controlKey(key)),
+      Object.entries(p.data).filter(([key]) => !managedControl(key)),
     );
     check(
       isDeepStrictEqual({ ...parseSettings(text) }, remaining),

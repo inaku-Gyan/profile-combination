@@ -26,7 +26,7 @@ export function stopManagement(
     const description = div("grow", el("h3", "", "Stop managing this profile"));
     if (!trigger.disabled)
       description.append(
-        note("Remove the definition and sync state. Keep your settings and installed extensions."),
+        note("Remove the definition. Keep your settings and installed extensions."),
       );
     area.replaceChildren(div("line stop-row", description, trigger));
     if (changed.length)
@@ -68,9 +68,9 @@ export function stopManagement(
       question,
       div(
         "note",
-        "This removes all ",
+        "This removes the ",
         el("code", "", "profileCombination.*"),
-        " fields, including rules and sync state, and clears this profile’s local source bindings. This cannot be undone.",
+        " rules and clears this profile’s local source bindings. This cannot be undone.",
       ),
       note("The profile, its current settings and installed extensions will stay in place."),
       div("tools", button("Stop managing", confirm, "stop-button"), back),

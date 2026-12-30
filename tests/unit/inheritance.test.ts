@@ -73,15 +73,15 @@ test("missing, ambiguous, unbound and circular branches leave verified links vis
 test("a long link reserves intermediate slots and shared extension targets have no incoming extension links", async () => {
   const f = await fixture({
     Middle: { [refs]: [{ builtin: "default", settings: true, extensions: true }] },
-    Last: { [refs]: [source("Middle"), { builtin: "default", settings: true, extensions: true }] },
+    Last: { [refs]: [source("Middle"), { builtin: "default", settings: true, extensions: false }] },
     Shared: { [refs]: [source("Middle", false, true)] },
   });
   await f.register(
-    f.entries.map((e) => ({ ...e, useDefaultFlags: { extensions: e.name !== "Middle" } })),
+    f.entries.map((e) => ({ ...e, useDefaultFlags: { extensions: e.name === "Shared" } })),
   );
   const tree = (await Session.start(f.env)).view().tree;
   const rows = levels(tree.edges, "all");
-  expect(tree.standalone).toEqual(["Shared"]);
+  expect(tree.standalone).toEqual([]);
   expect(rows[0]?.nodes).toEqual([builtIn]);
   expect(rows[1]?.nodes).toHaveLength(2);
   const through = rows[1]?.nodes.find((s) => typeof s !== "string");

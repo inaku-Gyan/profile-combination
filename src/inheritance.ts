@@ -31,8 +31,7 @@ export function inheritance(catalog: Catalog, bindings: Bindings) {
         const from = resolveSource(catalog, p, source, bindings);
         if (seen.has(from.id)) throw new Error("Duplicate source " + from.name + ".");
         seen.add(from.id);
-        const extensions = source.extensions && !p.sharedExtensions;
-        if (!extensions && !source.settings) return;
+        if (!source.extensions && !source.settings) return;
         connected.add(p.id);
         connected.add(from.id);
         edges.push({
@@ -40,7 +39,7 @@ export function inheritance(catalog: Catalog, bindings: Bindings) {
           target: p.id,
           order: index + 1,
           settings: source.settings,
-          extensions,
+          extensions: source.extensions,
         });
       } catch (error) {
         issues.push(p.name + " · Source " + (index + 1) + " · " + reason(error));

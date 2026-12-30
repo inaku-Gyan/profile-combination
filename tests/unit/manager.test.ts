@@ -14,7 +14,7 @@ const enroll = (id: string, role = "target") => ({ action: "enroll", id, role })
 test("the manager reads native icons across roles and falls back to the VS Code gear", async () => {
   const f = await fixture({
     Base: root,
-    Work: sources("Base", "Shared"),
+    Work: sources("Base"),
     Shared: {},
     Scratch: {},
     Other: {},
@@ -30,8 +30,8 @@ test("the manager reads native icons across roles and falls back to the VS Code 
   );
   const session = await Session.start(f.env);
   const view = session.view();
-  expect(view.profiles.map((p) => p.icon)).toEqual([undefined, "rocket", "zap", "book"]);
-  expect(view.unmanaged.map((p) => p.icon)).toEqual(["snake", undefined, "unknown-icon"]);
+  expect(view.profiles.map((p) => p.icon)).toEqual([undefined, "rocket", "zap"]);
+  expect(view.unmanaged.map((p) => p.icon)).toEqual(["book", "snake", undefined, "unknown-icon"]);
   expect(JSON.stringify(view)).not.toContain("private/icon");
   expect(view.errors).toEqual([]);
   expect(profileGlyph("rocket")).toBe("\ueb44");
@@ -45,13 +45,16 @@ test("changing only an icon refreshes the display without invalidating apply or 
   const session = await Session.start(f.env);
   const changeIcons = (icon: unknown) => f.register(f.entries.map((e) => ({ ...e, icon })));
   await changeIcons("mic");
-  await session.handle({ action: "apply" }, ui);
+  await session.handle(
+    { action: "applySettings", id: "Work" },
+    { ...ui, reviewSettings: async () => true },
+  );
   expect((await f.get("Work")).font).toBe(14);
   expect(session.view().profiles.find((p) => p.id === "Work")?.icon).toBe("mic");
   await changeIcons("terminal-linux");
   await session.handle({ action: "refresh" }, ui);
   expect(session.view().unmanaged[0]?.icon).toBe("terminal-linux");
-  expect(session.view().plans[0]?.baseline).toBe(false);
+  expect(session.view().plans[0]?.changed).toBe(false);
   await changeIcons({ path: "external" });
   await session.handle(enroll("Scratch", "root"), ui);
   expect(await f.get("Scratch")).toEqual(root);
@@ -83,21 +86,21 @@ test("only the manager lists unconfigured profiles, without exposing or validati
     ["Default", "shared"],
     ["Base", "root"],
     ["Work", "target"],
-    ["Shared", "shared"],
     ["Notes", "inactive"],
     ["Broken", "inactive"],
   ]);
-  expect(view.errors.map((e) => e.id)).toEqual(["Broken"]);
+  expect(view.errors.map((e) => e.id)).toEqual(["Work", "Broken"]);
   expect(view.unmanaged.map((p) => [p.id, p.shared])).toEqual([
+    ["Shared", true],
     ["Scratch", false],
     ["Unused", true],
   ]);
   expect(JSON.stringify(view)).not.toContain("secret");
-  expect(view.plans.map((p) => p.id)).toEqual(["Work"]);
+  expect(view.plans).toEqual([]);
   const snap = await snapshot(f.env);
   expect(snap.catalog.unmanaged).toBeUndefined();
   expect([...snap.items.keys()]).toEqual(view.profiles.map((p) => p.id));
-  expect((await validate(f.env)).checked).toBe(6);
+  expect((await validate(f.env)).checked).toBe(5);
 });
 
 test("broken global rules leave Default accessible for repair and block the preview", async () => {
@@ -141,8 +144,10 @@ test("enrollment rejects invalid messages, shared settings, duplicates, dirty fi
   let dirty = false;
   const s = await Session.start({ ...f.env, dirty: () => dirty });
   const open = vi.fn(async () => {});
-  await s.handle({ action: "json", id: "D" }, { ...ui, open });
-  expect(open).toHaveBeenCalledWith(f.path("Default"), true);
+  await expect(s.handle({ action: "json", id: "D" }, { ...ui, open })).rejects.toThrow(
+    /independent/,
+  );
+  expect(open).not.toHaveBeenCalled();
   for (const msg of [
     enroll(builtIn),
     enroll("A", "wrong"),
@@ -226,7 +231,10 @@ test("the editor can opt in and release empty declarations without implicitly en
   expect((await f.get("W")).x).toBe(true);
 });
 test("only explicit Apply preview probes the Marketplace and cancellation or changed versions do not install", async () => {
-  const f = await fixture({ W: { "profileCombination.extensions": { install: ["org.tool"] } } });
+  const f = await fixture({
+    W: { "profileCombination.extensions": { install: ["org.tool"] } },
+    Child: { "profileCombination.sources": [{ profile: "W", settings: false, extensions: true }] },
+  });
   let version = "1";
   const run = vi.fn();
   const probe = vi.fn(() => async (id: string) => ({
@@ -240,9 +248,9 @@ test("only explicit Apply preview probes the Marketplace and cancellation or cha
   }));
   const s = await Session.start({ ...f.env, run, probe });
   await s.handle({ action: "refresh" }, ui);
-  await s.handle({ action: "mode", mode: "import" }, ui);
+  await expect(s.handle({ action: "mode", mode: "import" }, ui)).rejects.toThrow();
   expect(probe).not.toHaveBeenCalled();
-  await s.handle({ action: "mode", mode: "apply" }, ui);
+  await s.handle({ action: "preview", id: "W", resource: "extensions" }, ui);
   expect(probe).toHaveBeenCalledTimes(1);
   expect(s.view().plans[0]?.summary.extensions[0]).toMatchObject({
     action: "install",
@@ -251,11 +259,14 @@ test("only explicit Apply preview probes the Marketplace and cancellation or cha
   expect(s.view().canApply).toBe(true);
   await expect(s.handle({ action: "force", enabled: true }, ui)).rejects.toThrow();
   const activity = vi.fn();
-  await s.handle({ action: "apply" }, { ...ui, activity, confirm: async () => false });
+  await s.handle({ action: "refresh" }, ui);
+  await s.handle({ action: "preview", id: "W", resource: "extensions" }, ui);
   expect(activity).not.toHaveBeenCalled();
   version = "2";
-  await expect(s.handle({ action: "apply" }, { ...ui, activity })).rejects.toThrow(/changed/);
+  await expect(
+    s.handle({ action: "apply", planId: s.view().planId }, { ...ui, activity }),
+  ).rejects.toThrow(/changed/);
   expect(activity).toHaveBeenCalledWith(expect.stringContaining("Rechecking"));
-  expect(s.view().invalidated).toBe(true);
+  expect(s.view().canApply).toBe(false);
   expect(run).not.toHaveBeenCalled();
 });

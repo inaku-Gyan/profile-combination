@@ -33,7 +33,7 @@ test("verified local metadata covers missing and shared entries without entering
   await setManifest(join(f.extensions, "pub.shared-1"), { name: "shared", displayName: "Global" });
   const after = await snapshot(f.env);
   expect(stamp(after.items.get("Base")!)).toBe(stamp(before.items.get("Base")!));
-  const session = await Session.start(f.env, "import");
+  const session = await Session.start(f.env);
   const msg = await session.panelMessage();
   expect(msg.view.profiles.find((p) => p.name === "Work")?.missing).toEqual(["pub.tool"]);
   expect(msg.view.globalExtensions).toEqual(["pub.shared"]);
@@ -74,7 +74,7 @@ test("missing and invalid metadata never expose external resources or file links
   expect(await listings(await snapshot(f.env))).toEqual({});
 });
 
-test("a new root owns its extensions even before its former target baseline is cleared", async () => {
+test("a new root immediately supplies its installed extensions", async () => {
   const f = await fixture({
     Base: root,
     Work: { "profileCombination.sources": [source("Base", false, true)] },
@@ -83,7 +83,6 @@ test("a new root owns its extensions even before its former target baseline is c
   await f.installed("Work", ["pub.tool"]);
   const session = await Session.start(f.env);
   const ui = { confirm: async () => true, open: async () => {} };
-  await session.handle({ action: "apply" }, ui);
   const work = () => session.view().profiles.find((p) => p.name === "Work");
   expect(work()?.inherited).toEqual(["pub.tool"]);
   await session.handle({ action: "save", id: "Work", config: { root: true } }, ui);
@@ -91,6 +90,5 @@ test("a new root owns its extensions even before its former target baseline is c
     role: "root",
     owned: ["pub.tool"],
     inherited: [],
-    clearing: true,
   });
 });

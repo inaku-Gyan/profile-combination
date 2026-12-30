@@ -13,7 +13,6 @@ import {
   type Profile,
 } from "./profiles.js";
 import type { Probe } from "./requirements.js";
-import { readState, type State, type StateIssue } from "./state.js";
 import { settings } from "./units.js";
 
 export interface Environment {
@@ -32,8 +31,6 @@ export interface Local {
   raw: Units;
   ignore: Set<string>;
   issues: RuleIssue[];
-  state: State | undefined;
-  stateIssue?: StateIssue;
   installed: Inventory;
   extensionIssue: string;
   skipped: string[];
@@ -53,14 +50,6 @@ export function fileOf(p: Profile) {
 }
 export function eligible(item: Local) {
   return role(item.p) === "target";
-}
-export function rebuildCandidate(item: Local) {
-  const enabled = scope(item.p);
-  return (
-    eligible(item) &&
-    (enabled.settings || enabled.extensions) &&
-    (item.stateIssue?.kind === "legacy" || item.stateIssue?.kind === "corrupt")
-  );
 }
 export function stamp(item: Local, resource?: Resource) {
   return fingerprint([
@@ -106,11 +95,6 @@ export async function readSnapshot(
   for (const p of catalog.profiles.values()) {
     const skipped: string[] = [];
     const raw = settings(p.data, catalog.rules, catalog.shared, skipped);
-    // State never defines a source edge. Keep its diagnostics separate so
-    // the manager can still resolve identities and draw the saved graph.
-    const baseline = readState(p.id !== builtIn && !p.sharedSettings ? p.data : {});
-    if (p.config.root && baseline.stateIssue?.kind === "legacy")
-      baseline.stateIssue.message = `Older profileCombination.state v${baseline.stateIssue.version}. Apply definitions to clear this root’s former target state.`;
     if (
       p.text === undefined &&
       !p.sharedSettings &&
@@ -123,7 +107,6 @@ export async function readSnapshot(
       p,
       ignore: effectiveIgnore(catalog, p),
       issues: [],
-      ...baseline,
       skipped,
       raw,
       installed: new Map(),
@@ -137,24 +120,18 @@ export async function readSnapshot(
     try {
       check(env.extensions, "Cannot locate the local extensions directory.");
       check(!globalIssue, globalIssue);
-      if (p.sharedExtensions) item.installed = global;
-      else {
-        const list = await inventory(
-          env.extensions,
-          p.id === builtIn ? env.extensions : p.dir,
-          env.builtin,
-        );
-        // A newly created independent profile can have no manifest before its first install.
-        check(
-          list ||
-            (p.id !== builtIn &&
-              !item.stateIssue &&
-              !Object.keys(item.state?.actual ?? {}).some((k) => !k.startsWith("["))),
-          "Cannot verify the installed extensions list for " + p.name + ".",
-        );
-        item.installed = list ?? new Map();
-        if (p.id === builtIn) for (const [k, v] of item.installed) global.set(k, v);
-      }
+      const list = await inventory(
+        env.extensions,
+        p.id === builtIn ? env.extensions : p.dir,
+        env.builtin,
+      );
+      // A newly created independent profile can have no manifest before its first install.
+      check(
+        list || (p.id !== builtIn && !p.config.root),
+        "Cannot verify the installed extensions list for " + p.name + ".",
+      );
+      item.installed = list ?? new Map();
+      if (p.id === builtIn) for (const [k, v] of item.installed) global.set(k, v);
       for (const [k, v] of extensionValues(item.installed, global, skipped)) raw.set(k, v);
     } catch (e) {
       item.extensionIssue =
@@ -175,8 +152,7 @@ export async function readSnapshot(
     if (eligible(item)) {
       const enabled = scope(item.p);
       for (const key of item.raw.keys())
-        if (setting(key) ? !enabled.settings : !enabled.extensions && !item.p.sharedExtensions)
-          item.raw.delete(key);
+        if (setting(key) ? !enabled.settings : !enabled.extensions) item.raw.delete(key);
     }
   }
   return { env, catalog, items, bindings, globalExtensions };

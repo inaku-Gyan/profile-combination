@@ -12,7 +12,7 @@ import {
   globalConfig,
   resourceNames,
   controlNames,
-  controlKey,
+  managedControl,
   language,
   settingsTree,
   sharedKey,
@@ -28,7 +28,6 @@ import {
   readProfiles,
   role,
   selectProfiles,
-  trimShared,
   sharedSettings,
   type Catalog,
   type Profile,
@@ -41,8 +40,7 @@ import {
   type Environment,
   type Snapshot,
 } from "./snapshot.js";
-import { stateKey } from "./state.js";
-import { showKey, pathOf, unit } from "./units.js";
+import { pathOf, unit } from "./units.js";
 
 export type Category = "error" | "warning" | "blocker";
 export interface Finding {
@@ -81,7 +79,7 @@ function location(p: Profile, span: TextSpan) {
 }
 
 // Missing properties point at their enclosing object. Never put a setting
-// value or the encoded state into the diagnostic text.
+// value into the diagnostic text.
 function token(root: Node, path: JSONPath, key: boolean) {
   let node = root;
   for (const step of path) {
@@ -94,7 +92,7 @@ function token(root: Node, path: JSONPath, key: boolean) {
 
 function checkPlacement(p: Profile, report: ReportIssue) {
   function inspect(name: string, path: string[]) {
-    if (!controlKey(name)) return;
+    if (!managedControl(name)) return;
     const warn = (message: string) => report(p, "warning", message, path, true);
     if (path.length > 1) warn("Move " + name + " out of the language block. It is ignored here.");
     else if (!controlNames.has(name))
@@ -105,7 +103,7 @@ function checkPlacement(p: Profile, report: ReportIssue) {
         path,
         true,
       );
-    else if (p.id === builtIn && [sourcesKey, idKey, stateKey, rootKey].includes(name))
+    else if (p.id === builtIn && [sourcesKey, idKey, rootKey].includes(name))
       warn("Default is a source only. Move " + name + " to an ordinary profile.");
     else if (p.id !== builtIn && globalKeys.includes(name))
       warn("Move " + name + " to Default's settings.json.");
@@ -176,22 +174,6 @@ function references(catalog: Catalog, bindings: Bindings, report: ReportIssue) {
 
 function readiness(snap: Snapshot, report: ReportIssue) {
   const batch = preview(snap);
-  for (const conflict of preview(snap, { mode: "import" }).conflicts) {
-    const p = snap.items.get(conflict.path.at(-1)!)!.p;
-    const names = conflict.path.map((id) => snap.items.get(id)!.p.name);
-    const key = conflict.key;
-    const path = isExtension(key) ? [sourcesKey] : pathOf(key);
-    report(
-      p,
-      "blocker",
-      "Choose how to resolve " +
-        showKey(key) +
-        " before importing current settings. " +
-        names.join(" → "),
-      Object.hasOwn(p.data, path[0]!) ? path : [sourcesKey],
-      true,
-    );
-  }
   for (const plan of batch.plans) {
     for (const { reason, ids } of groupedProblems(plan.ops.skipped))
       report(
@@ -213,12 +195,7 @@ function readiness(snap: Snapshot, report: ReportIssue) {
     if (batch.invalidDependencies.has(id)) continue;
     const p = snap.items.get(id)!.p;
     // Invalid references and files already have precise diagnostics.
-    if (
-      p.problems.length ||
-      snap.items.get(id)?.stateIssue?.message === problem ||
-      problem === "A required profile is unavailable."
-    )
-      continue;
+    if (p.problems.length || problem === "A required profile is unavailable.") continue;
     if (
       ![...snap.items.values()].some(
         (item) => item.p.problems.length && problem.startsWith(item.p.name + ": "),
@@ -261,12 +238,8 @@ export async function validate(
   };
   const base = profiles.get(builtIn)!;
   for (const p of profiles.values()) {
-    if (p.id !== builtIn && !p.sharedExtensions) files.add(join(p.dir, "extensions.json"));
-    if (!p.sharedSettings) for (const message of p.problems) report(p, "error", message);
-    if (p.sharedSettings) {
-      p.data = base.data;
-      continue;
-    }
+    if (p.id !== builtIn) files.add(join(p.dir, "extensions.json"));
+    for (const message of p.problems) report(p, "error", message);
     const file = fileOf(p);
     files.add(file);
 
@@ -317,9 +290,6 @@ export async function validate(
       p === base,
     );
   }
-  trimShared(profiles);
-  for (const p of profiles.values())
-    if (p.sharedSettings) for (const message of p.problems) report(p, "error", message);
   references(catalog, bindings, report);
   // Use the same read-only inputs as sync, with the editor overlay already applied.
   const { dirty: _dirty, ...clean } = env;
@@ -327,17 +297,7 @@ export async function validate(
   const snap = await readSnapshot(clean, catalog, bindings);
   for (const p of profiles.values()) {
     for (const message of p.problems.slice(initial.get(p)))
-      report(p, "error", message, [stateKey], true);
-    if (p.sharedSettings) continue; // The same settings file was checked on Default.
-    const stateIssue = snap.items.get(p.id)!.stateIssue;
-    if (stateIssue)
-      report(
-        p,
-        stateIssue.kind === "legacy" ? "warning" : "error",
-        stateIssue.message,
-        [stateKey],
-        true,
-      );
+      report(p, "error", message, [sourcesKey], true);
     for (const issue of snap.items.get(p.id)!.issues) {
       const owner = globalKeys.includes(issue.name) ? base : p;
       const options = owner.data[issue.name];

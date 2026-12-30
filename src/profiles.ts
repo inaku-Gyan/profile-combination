@@ -5,7 +5,7 @@ import {
   check,
   config,
   configured,
-  controlKey,
+  managedControl,
   controlNames,
   fromSettings,
   object,
@@ -187,7 +187,7 @@ export function sharedSettings(data: Document, application: Iterable<string> = [
     for (const key of common) shared.add(key as string);
   }
   check(
-    ![...shared].some((key) => key.startsWith(prefix) && !globalKeys.includes(key)),
+    ![...shared].some((key) => managedControl(key) && !globalKeys.includes(key)),
     "Profile Combination controls cannot be applied to all profiles.",
   );
   return shared;
@@ -196,6 +196,7 @@ export function sharedSettings(data: Document, application: Iterable<string> = [
 // Normalized configuration contains empty defaults. Only a field present in
 // the user file (including an empty declaration) can opt a resource in.
 export function scope(p: Profile) {
+  if (p.sharedSettings || p.sharedExtensions) return { settings: false, extensions: false };
   function manages(name: "settings" | "extensions", field: string) {
     const options = p.data[prefix + name];
     return (
@@ -204,22 +205,18 @@ export function scope(p: Profile) {
     );
   }
   return {
-    settings: !p.sharedSettings && manages("settings", "override"),
-    extensions: !p.sharedExtensions && manages("extensions", "install"),
+    settings: manages("settings", "override"),
+    extensions: manages("extensions", "install"),
   };
 }
 
 export function role(p: Profile) {
-  if (p.id === builtIn || p.sharedSettings) return "shared";
+  if (p.id === builtIn) return "shared";
+  if (p.sharedSettings || p.sharedExtensions) return "inactive";
   const { root } = p.config;
   const resources = scope(p);
   if (root) return "root";
-  if (
-    Object.hasOwn(p.data, prefix + "sources") ||
-    Object.hasOwn(p.data, prefix + "state") ||
-    resources.settings ||
-    resources.extensions
-  )
+  if (Object.hasOwn(p.data, prefix + "sources") || resources.settings || resources.extensions)
     return "target";
   return "inactive";
 }
@@ -231,7 +228,10 @@ export function selectProfiles(
 ) {
   const drafts = new Set<Profile>();
   for (const [id, p] of profiles) {
-    if (p.sharedSettings) continue;
+    if (p.sharedSettings || p.sharedExtensions) {
+      profiles.delete(id);
+      continue;
+    }
     const draft = buffer?.(join(p.dir, "settings.json"));
     const missing =
       p.text === undefined &&
@@ -254,18 +254,6 @@ export function selectProfiles(
   return drafts;
 }
 
-// Profiles sharing Default's file cannot opt in independently. Read their
-// native extension lists only when a definition actually names them.
-export function trimShared(profiles: Map<string, Profile>) {
-  const referenced = new Set(
-    [...profiles.values()].flatMap((p) =>
-      p.config.sources.flatMap((s) => ("profile" in s ? [s.profile] : [])),
-    ),
-  );
-  for (const [id, p] of profiles)
-    if (p.sharedSettings && !referenced.has(p.name)) profiles.delete(id);
-}
-
 export async function discover(
   user: string,
   application: Iterable<string> = [],
@@ -284,23 +272,18 @@ export async function discover(
         p.unsaved = true;
         p.problems.push("Unsaved settings. Save or discard changes first.");
       }
-      if (p.sharedSettings) p.data = base.data;
-      else if (p.text !== undefined) p.data = parseSettings(p.text);
-      if (!p.sharedSettings)
-        for (const name of Object.keys(p.data))
-          if (controlKey(name) && !controlNames.has(name))
-            p.problems.push(
-              "Unknown Profile Combination setting " + name + ". Check the spelling.",
-            );
-      if (!p.sharedSettings)
-        p.config = fromSettings(
-          p.data,
-          ([field], msg) => {
-            if (field === "sources") p.uncertainScope = true;
-            p.problems.push(msg);
-          },
-          p === base,
-        );
+      if (p.text !== undefined) p.data = parseSettings(p.text);
+      for (const name of Object.keys(p.data))
+        if (managedControl(name) && !controlNames.has(name))
+          p.problems.push("Unknown Profile Combination setting " + name + ". Check the spelling.");
+      p.config = fromSettings(
+        p.data,
+        ([field], msg) => {
+          if (field === "sources") p.uncertainScope = true;
+          p.problems.push(msg);
+        },
+        p === base,
+      );
     } catch (e) {
       p.uncertainScope = true;
       p.problems.push(reason(e));
@@ -308,7 +291,6 @@ export async function discover(
     const key = p.config.id;
     if (key) aliases.set(key, (aliases.get(key) ?? 0) + 1);
   }
-  trimShared(profiles);
   if (unmanaged) for (const id of profiles.keys()) unmanaged.delete(id);
   else check(!base.problems.length, "Cannot read Default settings. " + base.problems.join(" "));
   for (const p of profiles.values())
@@ -345,9 +327,10 @@ async function readProfile(
     config: config({}),
     problems: [],
   };
+  if (sharedSettings || sharedExtensions) return p;
   try {
     await checkDir(dir);
-    if (!sharedSettings) p.text = await readOptional(join(dir, "settings.json"));
+    p.text = await readOptional(join(dir, "settings.json"));
   } catch (e) {
     p.uncertainScope = true;
     p.problems.push(reason(e));
@@ -357,7 +340,7 @@ async function readProfile(
 
 export function writable(p: Profile) {
   check(
-    p.id !== builtIn && !p.sharedSettings && !p.problems.length,
+    p.id !== builtIn && !p.sharedSettings && !p.sharedExtensions && !p.problems.length,
     p.name + " is unavailable. " + p.problems.join(" "),
   );
 }

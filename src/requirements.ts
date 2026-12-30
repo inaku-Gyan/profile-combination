@@ -1,6 +1,5 @@
 import { extensionId, setting } from "./identifiers.js";
 import type { Installed, Inventory } from "./extensions.js";
-import type { Units } from "./graph.js";
 
 export type Probes = ReadonlyMap<string, Installed | string>;
 export type Probe = (id: string) => Promise<Installed>;
@@ -107,23 +106,4 @@ export function expand(
   }
   for (const id of direct) if (!setting(id)) visit(id, []);
   return { ids, reasons, problems, contradictions, installs };
-}
-
-// Omit a new personal requirement only if retained roots prove it redundant.
-// Keep cycles without a known root, and never fold an explicit user choice.
-export function redundant(
-  input: Inputs,
-  own: Units,
-  fixed: ReadonlySet<string>,
-  upstream: Units,
-  removed: ReadonlySet<string>,
-) {
-  const candidates = [...own.keys()].filter((k) => !setting(k) && !fixed.has(k));
-  if (!candidates.length) return [];
-  const direct = new Set([...upstream.keys(), ...own.keys()].filter((k) => !setting(k)));
-  const all = expand(input, direct, removed);
-  const maybe = candidates.filter((k) => all.reasons.has(k));
-  for (const k of maybe) direct.delete(k);
-  const known = expand(input, direct, removed);
-  return maybe.filter((k) => known.ids.has(k));
 }

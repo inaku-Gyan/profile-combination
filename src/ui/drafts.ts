@@ -15,7 +15,6 @@ export class Drafts {
   empty = { settings: false, extensions: false };
   overrides = "";
   settingInput = { ignore: "", remove: "" };
-  choices: Record<string, string> = {};
   adding = false;
   newID = "";
   newRule: Rule = "install";
@@ -57,7 +56,6 @@ export class Drafts {
       this.selectedExtensions.clear();
     }
     if (part === "settings") {
-      this.choices = {};
       this.settingInput = { ignore: "", remove: "" };
     }
   }

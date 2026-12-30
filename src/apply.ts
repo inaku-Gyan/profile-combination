@@ -6,7 +6,6 @@ import {
   config,
   parseSettings,
   object,
-  type Document,
   fromSettings,
   patch,
   prefix,
@@ -17,12 +16,27 @@ import {
 } from "./config.js";
 import { filtered, ruleIssues } from "./ignore.js";
 import { operations, type Operation } from "./extensions.js";
-import { fingerprint, ownedBy, trace, type Bindings, type Graph, type Resource } from "./graph.js";
+import {
+  bindingKey,
+  fingerprint,
+  ownedBy,
+  trace,
+  type Bindings,
+  type Graph,
+  type Resource,
+} from "./graph.js";
 import { builtIn, writable, role } from "./profiles.js";
 import { fileOf, snapshot, stamp, type Snapshot } from "./snapshot.js";
-import { decode, encode, stateKey } from "./state.js";
 import { settings, settingsEdits, settingContent, valueAt, pathOf, showKey } from "./units.js";
-import { prepare, planId, groupedProblems, type Batch, type Plan } from "./plan.js";
+import {
+  prepare,
+  planId,
+  groupedProblems,
+  targetIds,
+  hasChanges,
+  type Batch,
+  type Plan,
+} from "./plan.js";
 
 function configEdits(before: Config, after: Config): Edit[] {
   const edits: Edit[] = [];
@@ -59,8 +73,11 @@ async function writeProfile(snap: Snapshot, id: string, edits: Edit[]) {
 // A completed profile keeps its own direct bindings even if a later step fails.
 function directBindings(previous: Bindings, graph: Graph): Bindings {
   const id = graph.root.id;
+  // A scoped trace sees only one resource. Preserve bindings used by the
+  // other resource, but drop sources removed in a hand-edited settings file.
+  const references = new Set(graph.root.config.sources.map((source) => bindingKey(id, source)));
   return Object.fromEntries([
-    ...Object.entries(previous).filter(([key]) => graph.resource || !ownedBy(key, id)),
+    ...Object.entries(previous).filter(([key]) => !ownedBy(key, id) || references.has(key)),
     ...Object.entries(graph.bindings).filter(([key]) => ownedBy(key, id)),
   ]);
 }
@@ -101,11 +118,31 @@ export async function saveConfig(
   await locked(env, async () => {
     const current = await snapshot(env);
     verify(snap, current, [id], resource);
-    const { p, stateIssue } = current.items.get(id)!;
-    check(
-      !stateIssue || stateIssue.kind === "legacy" || stateIssue.kind === "corrupt",
-      stateIssue?.message ?? "Invalid sync state.",
-    );
+    const { p } = current.items.get(id)!;
+    if (id === builtIn || (p.config.root && resource)) {
+      check(
+        resource && !rebind && !p.problems.length,
+        "Only local ignore rules can be edited here.",
+      );
+      const restricted = {
+        ...p.config,
+        [resource]: { ...p.config[resource], ignore: next[resource].ignore },
+      };
+      check(isDeepStrictEqual(next, restricted), "Only local ignore rules can be edited here.");
+      const issues = ruleIssues(
+        current.catalog,
+        { ...p, config: next },
+        current.globalExtensions,
+      ).filter((i) => i.name.endsWith(resource));
+      check(!issues.length, issues.map((i) => i.message).join(" "));
+      const text = patch(p.text ?? "{}\n", configEdits(p.config, next));
+      check(
+        isDeepStrictEqual(fromSettings(parseSettings(text), undefined, id === builtIn), next),
+        "Could not verify ignore rules.",
+      );
+      await replace(fileOf(p), p.text, text, env);
+      return;
+    }
     writable(p);
     check(
       !next.id || ![...current.items.values()].some((i) => i.p !== p && i.p.config.id === next.id),
@@ -178,25 +215,36 @@ export interface Result {
   status?: "completed" | "failed" | "skipped" | "notRun";
   message: string;
 }
-function verifyBatch(expected: Snapshot, now: Snapshot, graph?: Graph) {
-  if (graph?.resource) {
-    const ids = graph.order.map((p) => p.id);
-    verify(expected, now, ids, graph.resource);
-    const current = trace(
-      now.catalog,
-      now.items.get(graph.root.id)!.p,
-      now.bindings,
-      graph.resource,
-    );
+function verifyBatch(expected: Snapshot, now: Snapshot, batch: Batch) {
+  if (batch.target) {
+    const { resource } = batch.target;
+    const ids = new Set(batch.plans.map((p) => p.item.p.id));
     check(
-      isDeepStrictEqual(graph.bindings, current.bindings),
-      "The profile sources changed. Refresh first.",
+      batch.plans.length === ids.size && isDeepStrictEqual(ids, targetIds(now, batch.target)),
+      "The downstream profile scope changed. Refresh the preview.",
     );
-    for (const id of new Set([builtIn, ...ids])) {
+    const inputs = new Set([
+      batch.target.id,
+      builtIn,
+      ...batch.plans.flatMap((plan) => plan.graph.order.map((p) => p.id)),
+    ]);
+    verify(expected, now, [...inputs], resource);
+    for (const id of inputs) {
       const item = now.items.get(id)!;
       check(
-        !item.issues.some((i) => i.name.endsWith(graph.resource!)),
+        !item.issues.some((i) => i.name.endsWith(resource)),
         "Cannot verify " + item.p.name + ".",
+      );
+    }
+    for (const { graph, item } of batch.plans) {
+      check(
+        graph.resource === resource && graph.root.id === item.p.id,
+        "Invalid profile operation.",
+      );
+      const current = trace(now.catalog, now.items.get(item.p.id)!.p, now.bindings, resource);
+      check(
+        isDeepStrictEqual(graph.bindings, current.bindings),
+        "The profile sources changed. Refresh first.",
       );
     }
     return;
@@ -211,23 +259,13 @@ function verifyBatch(expected: Snapshot, now: Snapshot, graph?: Graph) {
 }
 
 function checkedText(snap: Snapshot, plan: Plan, mode: Batch["mode"]) {
-  const { item, state, actual, config: next } = plan;
+  const { item, actual, config: next } = plan;
   const p = item.p;
   writable(p);
-  const edits: Edit[] = [];
-  if (state) {
-    if (mode === "apply" && plan.graph.resource !== "extensions")
-      edits.push(...settingsEdits(p.data, item.raw, actual));
-    edits.push(...configEdits(p.config, next));
-    if (!item.state || fingerprint(item.state) !== fingerprint(state))
-      edits.push({ path: [stateKey], value: encode(state, actual) });
-  } else {
-    check(
-      p.config.root && mode === "apply" && (item.state || item.stateIssue?.kind === "legacy"),
-      "Unexpected root change.",
-    );
-    edits.push({ path: [stateKey], value: undefined });
-  }
+  check(role(p) === "target" && p.text !== undefined, "Invalid profile target.");
+  if (plan.graph.resource === "extensions") return p.text;
+  const edits =
+    mode === "apply" ? settingsEdits(p.data, item.raw, actual) : configEdits(p.config, next);
   const text = patch(p.text!, edits);
   const candidate = parseSettings(text);
   const { rules, shared } = snap.catalog;
@@ -250,25 +288,10 @@ function checkedText(snap: Snapshot, plan: Plan, mode: Batch["mode"]) {
       "This edit would change the ignored setting " + showKey(key) + " in " + p.name + ".",
     );
   }
-  if (plan.graph.resource === "extensions") {
-    const withoutState = (data: Document) => ({ ...data, [stateKey]: undefined });
-    check(
-      isDeepStrictEqual(withoutState(candidate), withoutState(p.data)),
-      "An extension operation cannot edit settings or rules.",
-    );
-  }
-  const saved = decode(candidate);
   check(
-    state
-      ? saved &&
-          fingerprint(saved) === fingerprint(state) &&
-          (plan.graph.resource === "extensions" ||
-            settingContent(
-              state.tracksSettings
-                ? filtered(settings(candidate, rules, shared), item.ignore)
-                : new Map(),
-            ) === state.content)
-      : !saved,
+    settingContent(filtered(settings(candidate, rules, shared), item.ignore)) ===
+      settingContent(actual) ||
+      (!plan.graph.resource && !plan.rows.some((r) => r.key.startsWith("[")) && text === p.text),
     "The settings edit does not match the reviewed result for " + p.name + ".",
   );
   return text;
@@ -282,33 +305,13 @@ export function sizeWarning(text: string) {
 }
 
 export async function preflight(snap: Snapshot, batch: Batch) {
-  check(!batch.pending, "Resolve all conflicts first.");
   check(!batch.errors.size, "No safe operations. Fix reported problems first.");
   const now = await snapshot(snap.env);
-  if (batch.target) {
-    const [plan] = batch.plans;
-    check(
-      batch.plans.length === 1 &&
-        plan?.item.p.id === batch.target.id &&
-        plan.graph.resource === batch.target.resource &&
-        !batch.force,
-      "Invalid profile operation.",
-    );
-  } else
-    check(
-      batch.plans.every((p) => !p.graph.resource),
-      "Incomplete profile batch.",
-    );
-  verifyBatch(snap, now, batch.plans[0]?.graph);
-  const ids = new Set(batch.plans.map((plan) => plan.item.p.id));
-  if (!batch.target)
-    for (const { p, state, stateIssue } of now.items.values()) {
-      if (
-        role(p) === "target" ||
-        (p.config.root && (state || stateIssue?.kind === "legacy") && batch.mode === "apply")
-      )
-        check(ids.has(p.id), "Incomplete profile batch.");
-    }
+  check(
+    batch.mode === "apply" || (batch.target?.resource === "settings" && !batch.target.downstream),
+    "Invalid import scope.",
+  );
+  verifyBatch(snap, now, batch);
   const texts = new Map<string, string>();
   for (const plan of batch.plans) {
     const { p, ignore } = plan.item;
@@ -340,7 +343,7 @@ export async function preflight(snap: Snapshot, batch: Batch) {
   return texts;
 }
 
-async function changeExtension(expected: Snapshot, plan: Plan, op: Operation) {
+async function changeExtension(expected: Snapshot, batch: Batch, plan: Plan, op: Operation) {
   const { id, name } = plan.item.p;
   const item = expected.items.get(id)!;
   const { env } = expected;
@@ -424,7 +427,7 @@ async function changeExtension(expected: Snapshot, plan: Plan, op: Operation) {
     );
   }
   expected.items.set(id, updated);
-  verifyBatch(expected, after, plan.graph);
+  verifyBatch(expected, after, batch);
 }
 
 interface Step {
@@ -459,30 +462,23 @@ function steps(expected: Snapshot, batch: Batch, texts: Map<string, string>) {
   let bindings = expected.bindings;
   for (const plan of batch.plans) {
     const { id, name } = plan.item.p;
-    if (plan.ops.skipped.size) continue;
+    if (!hasChanges(plan)) continue;
     for (const install of plan.expansion?.installs ?? []) {
       if (batch.mode === "apply")
         result.push({
           name,
           label: "Install " + install.id + " @ " + install.version,
-          run: () => changeExtension(expected, plan, { id: install.id, install }),
+          run: () => changeExtension(expected, batch, plan, { id: install.id, install }),
         });
     }
     for (const op of plan.ops.actions)
       result.push({
         name,
         label: "Remove " + op.id,
-        run: () => changeExtension(expected, plan, op),
+        run: () => changeExtension(expected, batch, plan, op),
       });
     if (texts.get(id) !== plan.item.p.text)
-      write(
-        id,
-        !plan.state
-          ? "Clear the former target baseline"
-          : batch.mode === "apply"
-            ? "Apply definitions"
-            : "Import current settings",
-      );
+      write(id, batch.mode === "apply" ? "Apply settings" : "Import settings");
     const next = directBindings(bindings, plan.graph);
     if (!isDeepStrictEqual(next, bindings)) {
       bindings = next;
@@ -525,7 +521,7 @@ export async function apply(
     if (recheck && batch.mode === "apply") {
       activity?.("Rechecking the confirmed plan and extension requirements…");
       const current = await snapshot(snap.env);
-      verifyBatch(snap, current, batch.plans[0]?.graph);
+      verifyBatch(snap, current, batch);
       const fresh = await prepare(current, undefined, batch.target);
       check(
         fresh.planId === batch.planId,
@@ -544,7 +540,7 @@ export async function apply(
       }
       try {
         activity?.(name + " · " + label);
-        verifyBatch(expected, await snapshot(snap.env), batch.plans[0]?.graph);
+        verifyBatch(expected, await snapshot(snap.env), batch);
         await step.run();
         report.push({ name, status: "completed", ok: true, message: "Completed · " + label });
       } catch (error) {

@@ -50,7 +50,7 @@ export function applyExtensions(
       );
       if (failure && (action === "install" || failure.ids.length === 1))
         row.append(note(failure.reason));
-      if (entry.replacesLocal) row.append(tag("Replaces a local change"));
+      if (entry.replacesLocal) row.append(tag("Removes the installed extension"));
       group.append(row);
     }
     part.append(group);

@@ -5,7 +5,7 @@ import { test, expect, vi } from "vite-plus/test";
 import { apply, preflight, saveConfig } from "../../src/apply.js";
 import { preview, prepare } from "../../src/plan.js";
 import { snapshot } from "../../src/snapshot.js";
-import { decode, stateKey } from "../../src/state.js";
+const stateKey = "profileCombination.state";
 import { fixture, root, source, sources, execute } from "./fixtures.js";
 
 const settings = "profileCombination.settings",
@@ -32,10 +32,7 @@ test("scoped settings ignore missing extensions, unrelated branches and unselect
   await f.put("Bad", { ...sources("Still missing"), x: 12 });
   await apply(snap, batch, true);
   expect(await f.get("Work")).toMatchObject({ ...work, theme: "dark" });
-  expect(decode(await f.get("Work"))).toMatchObject({
-    tracksSettings: true,
-    tracksExtensions: false,
-  });
+  expect((await f.get("Work"))[stateKey]).toBeUndefined();
   expect(env.probe).not.toHaveBeenCalled();
   expect(env.run).not.toHaveBeenCalled();
   expect(await f.get("Bad")).toEqual({ ...sources("Still missing"), x: 12 });
@@ -53,7 +50,7 @@ test("a saved upstream target supplies its rules even during a focused import", 
   expect(await f.get("Base")).toEqual(base);
   expect(await f.get("Child")).toEqual(sources("Work"));
 });
-test("each resource advances only its own baseline, preserving unapplied local edits and original bindings", async () => {
+test("each resource preserves unapplied local edits and original bindings", async () => {
   const f = await fixture({
     Base: { ...root, x: 1 },
     Tools: root,
@@ -62,8 +59,7 @@ test("each resource advances only its own baseline, preserving unapplied local e
   await f.installed("Tools", ["dev.one"]);
   await f.installed("Work", ["dev.one"]);
   await execute(f.env);
-  const first = await f.get("Work"),
-    initial = decode(first)!;
+  const first = await f.get("Work");
   await f.put("Work", { ...first, x: 2 });
   await f.installed("Work", ["dev.one", "dev.extra"]);
   const run = vi.fn(async () => f.installed("Work", ["dev.one"]));
@@ -72,13 +68,13 @@ test("each resource advances only its own baseline, preserving unapplied local e
   const next = await f.get("Work");
   expect(next.x).toBe(2);
   expect(run).toHaveBeenCalledTimes(1);
-  expect(decode(next)).toEqual(initial);
+  expect(next).toEqual({ ...first, x: 2 });
   expect(Object.keys((await snapshot(env)).bindings)).toHaveLength(2);
   await f.installed("Work", []);
   await execute(env, { target, mode: "import" });
   const saved = await f.get("Work");
   expect(saved[settings]).toEqual({ override: { x: 2 } });
-  expect(decode(saved)!.actual["dev.one"]).toBe("installed");
+  expect(saved[stateKey]).toBeUndefined();
   expect(Object.keys((await snapshot(env)).bindings)).toHaveLength(2);
   expect(run).toHaveBeenCalledTimes(1);
 });
@@ -86,11 +82,7 @@ test("an extension-only first sync never marks settings accepted, even on legacy
   const legacy = deflateRawSync(JSON.stringify({ v: 2 })).toString("base64");
   const f = await fixture({ Base: { ...root, x: 1 }, Work: { ...both, x: 5, [stateKey]: legacy } });
   await execute(f.env, { target: ext });
-  expect(decode(await f.get("Work"))).toMatchObject({
-    tracksExtensions: true,
-    tracksSettings: false,
-    actual: {},
-  });
+  expect((await f.get("Work"))[stateKey]).toBe(legacy);
   await execute(f.env, { target, mode: "import" });
   expect((await f.get("Work"))[settings]).toEqual({ override: { x: 5 } });
 });
@@ -98,7 +90,7 @@ test("preflight checks the selected source and rejects a stale or incomplete pla
   const f = await fixture({ Base: { ...root, x: 1 }, Work: both });
   const snap = await snapshot(f.env);
   const batch = preview(snap, { target });
-  await expect(preflight(snap, { ...batch, plans: [] })).rejects.toThrow(/Invalid profile/);
+  await expect(preflight(snap, { ...batch, plans: [] })).rejects.toThrow(/scope changed/);
   await f.put("Base", { ...root, x: 2 });
   await expect(apply(snap, batch)).rejects.toThrow(/changed since preview/);
   expect(await f.get("Work")).toEqual(both);
@@ -158,4 +150,21 @@ test("a focused operation cannot enable an unselected resource or write a read-o
     expect(batch.errors.size).toBe(1);
     await expect(apply(snap, batch)).rejects.toThrow(/No safe operations/);
   }
+});
+
+test("scoped writes forget removed references but keep the other resource's bindings", async () => {
+  const tools = source("Tools", false, true);
+  const f = await fixture({
+    Base: { ...root, x: 1 },
+    New: { ...root, x: 2 },
+    Tools: root,
+    Work: { "profileCombination.sources": [source("Base"), tools] },
+  });
+  await execute(f.env);
+  await f.put("Work", {
+    ...(await f.get("Work")),
+    "profileCombination.sources": [source("New"), tools],
+  });
+  await execute(f.env, { target });
+  expect(Object.values((await snapshot(f.env)).bindings).sort()).toEqual(["New", "Tools"]);
 });
