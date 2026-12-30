@@ -206,12 +206,12 @@ main > label {
 main > label input {
   max-width: 340px;
 }
-.overrides {
+.json-input {
   width: 100%;
   display: block;
   resize: vertical;
-  padding: 10px;
-  margin: 8px 0 16px;
+  margin: 8px 0 0;
+  tab-size: 2;
   font: var(--vscode-editor-font-size, 13px)/1.5 var(--vscode-editor-font-family, monospace);
 }
 button,
@@ -222,7 +222,7 @@ select {
 button,
 input:not([type="checkbox"]),
 select,
-.overrides {
+.json-input {
   border: 1px solid var(--vscode-input-border, transparent);
   border-radius: 5px;
   padding: 5px 11px;
@@ -231,7 +231,7 @@ select,
 }
 input:not([type="checkbox"]),
 select,
-.overrides {
+.json-input {
   background: var(--vscode-input-background, #8882);
   color: var(--vscode-input-foreground, inherit);
   flex: 1;
@@ -669,6 +669,7 @@ main > .heading .filter {
 }
 .toast .grow {
   align-self: center;
+  white-space: pre-line;
 }
 .toast .dismiss {
   position: sticky;
@@ -1296,22 +1297,39 @@ main > .heading .filter {
   gap: 12px 22px;
   margin: 16px 0;
 }
-.profile-section .chip {
-  background: var(--panel);
-  padding: 0 4px 0 9px;
-  display: inline-flex;
-  max-width: 100%;
-  margin: 7px 6px 0 0;
-  border: 1px solid var(--line);
-  border-radius: 4px;
+.json-field {
+  min-width: 0;
+}
+.json-field .line {
+  gap: 8px;
+  align-items: baseline;
+}
+.json-label {
+  font-weight: 600;
+}
+.json-field .muted {
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 0.87em;
+  margin: 0;
+}
+.json-field .note {
+  margin-top: 3px;
+}
+.json-error {
+  color: var(--vscode-errorForeground, #ef8787);
+  font-size: 0.95em;
+}
+.json-input[aria-invalid="true"] {
+  border-color: var(--vscode-inputValidation-errorBorder, #d66565);
+}
+.global-summary {
+  margin-top: 8px;
+  flex-wrap: wrap;
 }
 .profile-section .check .glyph {
   color: var(--subtle);
   margin-left: 4px;
   cursor: help;
-}
-.profile-section .tools input {
-  min-width: 40px;
 }
 .profile-section .check {
   margin-top: 0;

@@ -1,6 +1,8 @@
 import type { View } from "../review.js";
 import { alertBox, button, checkbox, count, div, el, icon, note, profileIcon, tag } from "./dom.js";
-import { labels, sections, type Drafts } from "./drafts.js";
+import { labels, tabsFor, type Drafts } from "./drafts.js";
+import { jsonEditor, mergeExample } from "./jsonEditor.js";
+import type { Field } from "../jsonFields.js";
 import { extensionRows } from "./extensionRows.js";
 import { extensionEditor } from "./extensionEditor.js";
 import type { extensionBrowser } from "./extensions.js";
@@ -32,7 +34,7 @@ export function profileEditor(
   if (p.builtin && editor.tab === "metadata") editor.tab = "settings";
   const { tab, config: draft } = editor;
   const root = p.config.root || p.builtin;
-  const availableTabs = p.builtin ? sections.filter((key) => key !== "metadata") : sections;
+  const availableTabs = tabsFor(p.builtin);
   const review = state.settingsReview?.id === p.id ? state.settingsReview : undefined;
   const entries = extensionRows(
     p.inventory,
@@ -54,20 +56,32 @@ export function profileEditor(
   const bar = div("line section-head", el("h3", "grow", labels[tab]));
   const actions = div("section-actions");
   const hint = div("note section-hint");
-  const overrides = el("textarea", "overrides");
+  const inputs: ReturnType<typeof jsonEditor>[] = [];
+  let updateWarning: (() => void) | undefined;
+  function field(key: Field) {
+    const source = tab === "global" ? editor.globalFields! : editor.settingsFields;
+    const control = jsonEditor(key, source, () => {
+      change();
+      updateWarning?.();
+    });
+    if (editor.dirty.has(tab)) control.validate();
+    inputs.push(control);
+    return control.panel;
+  }
   const extensionUI =
     tab === "extensions"
       ? extensionEditor(p, state, editor, entries, extensions, changed)
       : undefined;
   function save() {
-    try {
-      const config = editor.payload();
-      editor.saving = tab;
-      send("save", { id: p.id, config, part: tab, empty: editor.empty });
-    } catch {
-      overrides.setCustomValidity("Enter a JSON object or edit the JSONC file directly.");
-      overrides.reportValidity();
+    const invalid = inputs.filter((item) => !item.validate(true));
+    if (invalid.length) {
+      invalid[0]!.input.focus();
+      return;
     }
+    const config = editor.payload();
+    editor.saving = tab;
+    if (tab === "global") send("saveGlobalRules", { id: p.id, config });
+    else send("save", { id: p.id, config, part: tab, empty: editor.empty });
   }
   function change() {
     if (editor.dirty.has(tab)) return;
@@ -107,7 +121,9 @@ export function profileEditor(
       b.append(
         key === "metadata"
           ? profileIcon("settings-gear")
-          : icon(key === "settings" ? "json" : "extension"),
+          : key === "global"
+            ? profileIcon("globe")
+            : icon(key === "settings" ? "json" : "extension"),
         label,
       );
       const changes =
@@ -139,7 +155,7 @@ export function profileEditor(
     }
     const dirty = editor.dirty.has(tab);
     const saveButton = tool(
-      "Save " + (tab === "extensions" ? "rules" : tab),
+      "Save " + (tab === "extensions" ? "rules" : tab === "global" ? "global rules" : tab),
       "save",
       save,
       dirty ? "primary" : "",
@@ -156,6 +172,11 @@ export function profileEditor(
     actions.replaceChildren(saves);
     hint.textContent = "";
     if (tab === "metadata") return;
+    if (tab === "global") {
+      hint.textContent =
+        "These rules affect all managed profiles, even those that don’t inherit from Default. Apply changes separately.";
+      return;
+    }
     const resource = tab;
     const effects = p.effects[resource];
     const ready = editor.canSync(resource);
@@ -239,6 +260,8 @@ export function profileEditor(
       actions.append(importButton);
     }
     if (effects.problem) hint.textContent = effects.problem;
+    else if (editor.dirty.has("global"))
+      hint.textContent = "Save or discard your global rules before applying.";
     else if (root)
       hint.textContent =
         "This root supplies its current " + tab + ". Only ignore rules can be changed here.";
@@ -287,26 +310,18 @@ export function profileEditor(
     if (!draft.root || draft.sources.length) section.append(editSources());
     return;
   }
+  if (tab === "global") {
+    section.append(
+      div("columns", field("settingsIgnore"), field("extensionsIgnore")),
+      field("mergeRules"),
+      mergeExample(),
+    );
+    return;
+  }
   if (tab === "settings") {
     if (review && editor.canSync(tab)) section.append(comparison(review));
-    if (!root) {
-      overrides.rows = 9;
-      overrides.spellcheck = false;
-      overrides.setAttribute("aria-label", "Setting overrides as JSON");
-      overrides.value = editor.overrides;
-      overrides.oninput = () => {
-        overrides.setCustomValidity("");
-        editor.overrides = overrides.value;
-        change();
-      };
-      section.append(
-        note("Local overrides as a JSON object. Delete an entry to follow its source."),
-        overrides,
-      );
-    }
-    const lists = div("columns", editRules("ignore"));
-    if (!root) lists.append(editRules("remove"));
-    section.append(lists);
+    if (root) section.append(field("ignore"));
+    else section.append(field("override"), div("columns", field("ignore"), field("remove")));
   } else if (extensionUI) section.append(extensionUI.area);
   if (!root) {
     const keep = checkbox(
@@ -327,16 +342,21 @@ export function profileEditor(
     keep.setAttribute("aria-description", info);
     keep.append(hint);
     section.append(keep);
-    if (
-      !p.config.sources.some((s) => s[tab]) &&
-      (editor.empty[tab] || draft[tab].remove.length) &&
-      !(tab === "settings"
-        ? Object.keys(draft.settings.override).length
-        : draft.extensions.install.length)
-    )
-      hint.after(
-        alertBox("Applying this definition clears all managed " + tab + " in " + p.name + "."),
+    if (!p.config.sources.some((s) => s[tab])) {
+      const warning = alertBox(
+        "Applying this definition clears all managed " + tab + " in " + p.name + ".",
       );
+      section.append(warning);
+      updateWarning = () => {
+        const clears =
+          tab === "settings"
+            ? editor.clearsSettings()
+            : !draft.extensions.install.length &&
+              (editor.empty.extensions || !!draft.extensions.remove.length);
+        warning.hidden = !clears;
+      };
+      updateWarning();
+    }
   }
 
   function editSources() {
@@ -410,73 +430,5 @@ export function profileEditor(
         note("No sources selected. Use local rules to manage this profile independently."),
       );
     return list;
-  }
-  function editRules(field: "ignore" | "remove") {
-    const label = field === "ignore" ? "Ignore" : "Remove & block inheritance";
-    const panel = div(
-      "grow",
-      el("h3", "", label),
-      note(
-        field === "ignore"
-          ? "Keep local, even when missing."
-          : "Remove on apply and prevent inheritance.",
-      ),
-    );
-    const items = draft.settings[field];
-    for (const [i, entry] of items.entries()) {
-      const name = Array.isArray(entry) ? entry.join(" › ") : entry;
-      panel.append(
-        div(
-          "chip",
-          el("code", "grow", name),
-          button(
-            "×",
-            () => {
-              items.splice(i, 1);
-              changed();
-            },
-            "icon",
-            "Clear " + field + " rule for " + name,
-          ),
-        ),
-      );
-    }
-    const input = el("input");
-    input.placeholder = "Setting or JSON path array";
-    input.value = editor.settingInput[field];
-    input.setAttribute("aria-label", label + " · settings");
-    const add = () => {
-      const value = input.value.trim();
-      if (!value) return;
-      if (value.startsWith("[")) {
-        try {
-          const path: unknown = JSON.parse(value);
-          if (
-            !Array.isArray(path) ||
-            !path.length ||
-            !path.every((s) => typeof s === "string" && s.length > 0)
-          )
-            throw new Error();
-          draft.settings[field].push(path);
-        } catch {
-          input.setCustomValidity('Use a path like ["files.exclude","**/*.js"].');
-          input.reportValidity();
-          return;
-        }
-      } else items.push(value);
-      editor.settingInput[field] = "";
-      changed();
-    };
-    input.oninput = () => {
-      editor.settingInput[field] = input.value;
-      input.setCustomValidity("");
-    };
-    input.onkeydown = (e) => {
-      if (e.key === "Enter") add();
-    };
-    panel.children[1]!.after(
-      div("tools", input, button("Add", add, "", "Add settings " + field + " rule")),
-    );
-    return panel;
   }
 }

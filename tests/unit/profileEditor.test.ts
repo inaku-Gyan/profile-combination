@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { readFile, writeFile } from "node:fs/promises";
 import { test, expect } from "vite-plus/test";
 import { Session, type View } from "../../src/session.js";
-import { Drafts } from "../../src/ui/drafts.js";
+import { Drafts, tabsFor } from "../../src/ui/drafts.js";
 import { extensionRows, moveRules, ruleMoves } from "../../src/ui/extensionRows.js";
 import { sourceChoices } from "../../src/ui/sourceMenu.js";
 import { fixture, root, source, sources } from "./fixtures.js";
@@ -57,9 +57,11 @@ test("drafts survive tab switches, discards and independent saves with invalid J
   editor.config.id = "my-work";
   editor.dirty.add("metadata");
   editor.tab = "settings";
-  editor.overrides = "{";
+  editor.settingsFields.values.override = "{";
   editor.dirty.add("settings");
-  expect(() => editor.payload()).toThrow();
+  await expect(
+    session.handle({ action: "save", id: "Work", part: editor.tab, config: editor.payload() }, ui),
+  ).rejects.toThrow(/JSONC/);
   editor.tab = "extensions";
   moveRules(editor.config.extensions, new Set(["dev.sample"]), "install");
   editor.dirty.add("extensions");
@@ -76,14 +78,77 @@ test("drafts survive tab switches, discards and independent saves with invalid J
   editor.sync(work(session.view()));
   expect(editor.canSync("extensions")).toBe(false);
   expect(editor.config.id).toBe("my-work");
-  expect(editor.overrides).toBe("{");
+  expect(editor.settingsFields.values.override).toBe("{");
   editor.finish("metadata");
   editor.sync(work(session.view()));
   expect(editor.config.id).toBe("");
-  expect(editor.overrides).toBe("{");
+  expect(editor.settingsFields.values.override).toBe("{");
   expect(editor.canSync("extensions")).toBe(true);
   expect(editor.canSync("settings")).toBe(false);
   expect((await f.get("Work"))[ext]).toMatchObject({ install: ["dev.sample"], ignore: [] });
+});
+test("only Default has global rules and its three tabs retain independent drafts", async () => {
+  const f = await fixture({ Default: {}, Work: sources(), Base: root });
+  const session = await Session.start(f.env);
+  const builtin = () => session.view().profiles.find((p) => p.builtin)!;
+  for (const p of session.view().profiles) {
+    expect(tabsFor(p.builtin)).toEqual(
+      p.builtin ? ["settings", "extensions", "global"] : ["metadata", "settings", "extensions"],
+    );
+  }
+  const editor = new Drafts();
+  editor.sync(builtin());
+  editor.tab = "global";
+  editor.globalFields!.values.mergeRules = '{"x":"deep",}';
+  editor.dirty.add("global");
+  expect(editor.canSync("settings")).toBe(false);
+  expect(editor.canSync("extensions")).toBe(false);
+  editor.settingsFields.values.ignore = "[";
+  editor.dirty.add("settings");
+  editor.config.extensions.ignore.push("pub.local");
+  editor.dirty.add("extensions");
+  await session.afterValidation(() => true);
+  editor.sync(builtin());
+  await session.handle(
+    { action: "saveGlobalRules", id: builtin().id, config: editor.payload() },
+    ui,
+  );
+  editor.finish("global");
+  editor.sync(builtin());
+  expect(session.view().mergeRules).toEqual({ x: "deep" });
+  expect(editor.settingsFields.values.ignore).toBe("[");
+  expect(editor.config.extensions.ignore).toEqual(["pub.local"]);
+  expect(await f.get("Default")).toEqual({
+    "profileCombination.global.settings": { mergeRules: { x: "deep" } },
+  });
+  editor.finish("settings");
+  editor.sync(builtin());
+  expect(editor.canSync("settings")).toBe(true);
+  expect(editor.canSync("extensions")).toBe(false);
+  editor.globalFields!.values.mergeRules = "{";
+  editor.dirty.add("global");
+  editor.finish("global");
+  editor.sync(builtin());
+  expect(editor.globalFields!.values.mergeRules).toBe('{"x":"deep",}');
+});
+
+test("the empty-scope warning follows the current JSONC and Keep managing switch", async () => {
+  const f = await fixture({ Work: sources() });
+  const editor = new Drafts();
+  editor.sync(work((await Session.start(f.env)).view()));
+  const { values } = editor.settingsFields;
+  expect(editor.clearsSettings()).toBe(false);
+  values.remove = '["font",]';
+  expect(editor.clearsSettings()).toBe(true);
+  values.override = '{"word":false,}';
+  expect(editor.clearsSettings()).toBe(false);
+  values.remove = "  ";
+  values.override = "  ";
+  expect(editor.clearsSettings()).toBe(false);
+  editor.empty.settings = true;
+  expect(editor.clearsSettings()).toBe(true);
+  values.override = "{";
+  expect(editor.clearsSettings()).toBe(false);
 });
 test("the list uses current sources before a first apply and restores inherited rows on clearing local rules", async () => {
   const f = await fixture({

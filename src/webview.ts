@@ -123,7 +123,7 @@ function cleanOnly(b: HTMLButtonElement) {
   b.disabled = dirty();
   return b;
 }
-function select(p: Candidate) {
+function select(p: Candidate, tab: Drafts["tab"] = "metadata") {
   if (dirty()) {
     warn("Save or discard your edits before switching profiles.");
     return;
@@ -134,6 +134,7 @@ function select(p: Candidate) {
   treeOpen = false;
   mode = "manage";
   editor = new Drafts();
+  editor.tab = tab;
   error = "";
   render(true);
 }
@@ -322,32 +323,40 @@ function discard() {
   error = "";
   render(true);
 }
-function globalRules() {
+function globalRules(p: Profile, kind: "settings" | "extensions") {
   const base = state.profiles.find((profile) => profile.builtin)!;
-  const open = cleanOnly(button("Open Default settings", () => inspect("json", base.id)));
-  const panel = el(
-    "section",
-    "",
-    div("line", el("h3", "grow", "Global rules"), open),
-    note("Global ignores apply to every profile."),
+  const items = state.globalIgnore[kind];
+  const rules = kind === "settings" ? Object.keys(state.mergeRules) : [];
+  const panel = details("shared-" + p.id + kind, "Global rules", items.length + rules.length);
+  const edit = button("Edit global rules", () => {
+    if (p.builtin) document.getElementById("section-global")?.click();
+    else select(base, "global");
+  });
+  const message = base.problems.length
+    ? "Open Default’s JSON to resolve its configuration issues."
+    : items.length || rules.length
+      ? "These rules apply to every managed profile."
+      : "No global rules for " + kind + ".";
+  panel.append(
+    div(
+      "line global-summary",
+      el("span", "grow muted", message),
+      p.builtin ? edit : cleanOnly(edit),
+    ),
   );
-  for (const kind of ["settings", "extensions"] as const) {
-    const items = state.globalIgnore[kind];
-    if (items.length) {
-      panel.append(
-        div(
-          "rule-list",
-          text("Global · " + kind),
-          ...items.map((v) =>
-            kind === "extensions" && typeof v === "string"
-              ? extensions.entry(v)
-              : el("code", "", Array.isArray(v) ? v.join(" › ") : v),
-          ),
+  if (items.length) {
+    panel.append(
+      div(
+        "rule-list",
+        text("Ignored " + kind),
+        ...items.map((v) =>
+          kind === "extensions" && typeof v === "string"
+            ? extensions.entry(v)
+            : el("code", "", Array.isArray(v) ? v.join(" › ") : v),
         ),
-      );
-    }
+      ),
+    );
   }
-  const rules = Object.keys(state.mergeRules);
   if (rules.length) {
     const group = details("merge-rules", "Custom merge rules", rules.length);
     group.append(el("pre", "value", JSON.stringify(state.mergeRules, null, 2)));
@@ -396,18 +405,13 @@ function manage(p: Profile) {
         for (const id of issue.ids) group.append(el("code", "chip", id));
         panel.append(group);
       }
-  } else panel.append(extensions.inventory(p, state.globalExtensions));
-  if (stop) panel.append(stop.area);
-  if (writable && editor.tab !== "metadata") {
-    const rules = details(
-      "shared-" + p.id,
-      "Global rules",
-      state.globalIgnore[editor.tab].length +
-        (editor.tab === "settings" ? Object.keys(state.mergeRules).length : 0),
-    );
-    rules.append(globalRules());
-    panel.append(rules);
+  } else {
+    if (dirty()) panel.append(button("Discard unsaved changes", discard));
+    panel.append(extensions.inventory(p, state.globalExtensions));
   }
+  if (stop) panel.append(stop.area);
+  if (writable && (editor.tab === "settings" || editor.tab === "extensions"))
+    panel.append(globalRules(p, editor.tab));
   return panel;
 }
 function chain(plan: Plan) {

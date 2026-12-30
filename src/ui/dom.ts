@@ -133,10 +133,11 @@ export function rememberExpansion(node: HTMLDetailsElement) {
   const summary = node.querySelector("summary")!;
   expanded.set(summary.dataset.group!, node.open);
 }
-export function details(id: string, label: string, size: number, show = false) {
+export function details(id: string, label: string, size?: number, show = false) {
   const node = el("details");
   node.open = expanded.get(id) ?? show;
-  const summary = el("summary", "", icon("chevron"), label, count(size));
+  const summary = el("summary", "", icon("chevron"), label);
+  if (size !== undefined) summary.append(count(size));
   summary.dataset.group = id;
   node.append(summary);
   node.ontoggle = () => {

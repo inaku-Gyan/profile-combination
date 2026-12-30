@@ -1,27 +1,37 @@
 import type { Section } from "../apply.js";
 import type { Config } from "../config.js";
+import { fieldSpecs, parseField, type FieldSource } from "../jsonFields.js";
 import type { View } from "../review.js";
 import type { ExtensionRow, Rule } from "./extensionRows.js";
 
 type Profile = View["profiles"][number];
-export const labels = { metadata: "Metadata", settings: "Settings", extensions: "Extensions" };
-export const sections = Object.keys(labels) as Section[];
+type Tab = Section | "global";
+export const labels = {
+  metadata: "Metadata",
+  settings: "Settings",
+  extensions: "Extensions",
+  global: "Global rules",
+};
+export const sections = Object.keys(labels) as Tab[];
+export function tabsFor(builtin: boolean) {
+  return sections.filter((key) => key !== (builtin ? "metadata" : "global"));
+}
 
 export class Drafts {
-  tab: Section = "metadata";
-  dirty = new Set<Section>();
-  saving: Section | undefined;
+  tab: Tab = "metadata";
+  dirty = new Set<Tab>();
+  saving: Tab | undefined;
   config!: Config;
   empty = { settings: false, extensions: false };
-  overrides = "";
-  settingInput = { ignore: "", remove: "" };
+  settingsFields!: FieldSource;
+  globalFields: FieldSource | undefined;
   adding = false;
   newID = "";
   newRule: Rule = "install";
   search = "";
   differences = false;
   selectedExtensions = new Set<string>();
-  scroll: Partial<Record<Section, number>> = {};
+  scroll: Partial<Record<Tab, number>> = {};
   sync(p: Profile) {
     if (!this.config) this.config = structuredClone(p.config);
     else if (!this.dirty.has("metadata")) {
@@ -30,9 +40,10 @@ export class Drafts {
     }
     if (!this.dirty.has("settings")) {
       this.config.settings = structuredClone(p.config.settings);
-      this.overrides = JSON.stringify(p.config.settings.override, null, 2);
+      this.settingsFields = structuredClone(p.settingsFields);
       this.empty.settings = p.explicit.settings;
     }
+    if (!this.dirty.has("global")) this.globalFields = structuredClone(p.globalFields);
     if (!this.dirty.has("extensions")) {
       this.config.extensions = structuredClone(p.config.extensions);
       this.empty.extensions = p.explicit.extensions;
@@ -49,26 +60,33 @@ export class Drafts {
     for (const id of this.selectedExtensions)
       if (!available.has(id)) this.selectedExtensions.delete(id);
   }
-  finish(part: Section) {
+  finish(part: Tab) {
     this.dirty.delete(part);
     if (part === "extensions") {
       this.cancelAdd();
       this.selectedExtensions.clear();
-    }
-    if (part === "settings") {
-      this.settingInput = { ignore: "", remove: "" };
     }
   }
   payload() {
     const { id, root, sources, extensions } = this.config;
     if (this.tab === "metadata") return { id, root, sources };
     if (this.tab === "extensions") return { extensions };
-    const value: unknown = JSON.parse(this.overrides);
-    if (!value || typeof value !== "object" || Array.isArray(value))
-      throw new Error("Expected a JSON object.");
-    return { settings: { ...this.config.settings, override: value } };
+    if (this.tab === "global") return { ...this.globalFields! };
+    return { ...this.settingsFields, keep: this.empty.settings };
+  }
+  clearsSettings() {
+    const { override, remove } = this.settingsFields.values;
+    if (override === undefined || remove === undefined) return false;
+    try {
+      return (
+        parseField(override, fieldSpecs.override).empty &&
+        (this.empty.settings || !parseField(remove, fieldSpecs.remove).empty)
+      );
+    } catch {
+      return false;
+    }
   }
   canSync(part: Section) {
-    return !this.dirty.has("metadata") && !this.dirty.has(part);
+    return !this.dirty.has("metadata") && !this.dirty.has("global") && !this.dirty.has(part);
   }
 }
